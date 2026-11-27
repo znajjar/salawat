@@ -1,0 +1,119 @@
+package com.salawat.app.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.salawat.app.ui.screens.GroupHubScreen
+import com.salawat.app.ui.screens.GroupSettingsScreen
+import com.salawat.app.ui.screens.LeaderboardScreen
+import com.salawat.app.ui.screens.SignInScreen
+import com.salawat.app.ui.screens.TodayPrayersScreen
+
+@Composable
+fun SalawatApp(viewModel: SalawatViewModel) {
+    val state by viewModel.uiState.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    LaunchedEffect(state.errorMessage, state.statusMessage) {
+        val msg = state.errorMessage ?: state.statusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearMessages()
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (state.currentUser != null && state.activeGroup != null) {
+                NavigationBar {
+                    MainTab.entries.forEach { tab ->
+                        val icon = when (tab) {
+                            MainTab.TODAY -> Icons.Default.CheckCircle
+                            MainTab.LEADERBOARD -> Icons.Default.DateRange
+                            MainTab.GROUP -> Icons.Default.Settings
+                        }
+                        NavigationBarItem(
+                            selected = state.activeTab == tab,
+                            onClick = { viewModel.selectTab(tab) },
+                            icon = { Icon(icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) }
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when {
+                state.currentUser == null -> {
+                    SignInScreen(
+                        state = state,
+                        onServerUrlChanged = viewModel::setServerUrl,
+                        onCheckServer = viewModel::checkServer,
+                        onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                        onDevSignIn = viewModel::signInDev
+                    )
+                }
+                state.activeGroup == null -> {
+                    GroupHubScreen(
+                        state = state,
+                        onOpenGroup = viewModel::openGroup,
+                        onJoinInvite = viewModel::joinInviteInput,
+                        onCreateGroup = viewModel::createGroup,
+                        onSignOut = viewModel::signOut
+                    )
+                }
+                else -> {
+                    when (state.activeTab) {
+                        MainTab.TODAY -> TodayPrayersScreen(
+                            state = state,
+                            onChangeDate = viewModel::changeDate,
+                            onRefresh = viewModel::refreshSchedule,
+                            onPrayedNow = viewModel::logPrayerNow,
+                            onLogAtTime = viewModel::logPrayerAtLocalTime,
+                            onDeleteLog = viewModel::deletePrayerLog,
+                            onSwitchGroup = viewModel::leaveActiveGroupView
+                        )
+                        MainTab.LEADERBOARD -> LeaderboardScreen(
+                            state = state,
+                            onChangeMonth = viewModel::changeMonth,
+                            onRefresh = viewModel::refreshLeaderboard
+                        )
+                        MainTab.GROUP -> GroupSettingsScreen(
+                            state = state,
+                            onGenerateInvite = viewModel::generateInvite,
+                            onSaveScoring = viewModel::saveScoringConfig,
+                            onSaveGroupDetails = viewModel::saveGroupDetails,
+                            onSwitchGroup = viewModel::leaveActiveGroupView,
+                            onSignOut = viewModel::signOut
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

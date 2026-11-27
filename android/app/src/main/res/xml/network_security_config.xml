@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allows HTTP for self-hosted LAN / emulator development servers.
+         Tighten to HTTPS-only in production once your server is behind TLS. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

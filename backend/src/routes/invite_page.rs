@@ -1,0 +1,134 @@
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    response::Html,
+};
+use chrono::Utc;
+use rusqlite::OptionalExtension;
+
+use crate::error::AppError;
+use crate::routes::groups::url_encode;
+use crate::routes::AppState;
+
+fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub async fn invite_landing(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> Result<(StatusCode, Html<String>), AppError> {
+    let normalized = code.trim().to_ascii_uppercase();
+    let now = Utc::now();
+
+    let info = state.db.with_conn(|conn| {
+        let row: Option<(String, Option<String>, Option<i64>, i64, i64)> = conn
+            .query_row(
+                "SELECT g.name, gi.expires_at, gi.max_uses, gi.uses, gi.revoked
+                 FROM group_invites gi
+                 JOIN groups g ON g.id = gi.group_id
+                 WHERE UPPER(gi.code) = ?1",
+                rusqlite::params![normalized],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        Ok(row)
+    })?;
+
+    let (status, title, subtitle, app_link, show_actions) = match info {
+        None => (
+            StatusCode::NOT_FOUND,
+            "Invite Not Found".to_string(),
+            "This invite link does not exist or may have been mistyped.".to_string(),
+            String::new(),
+            false,
+        ),
+        Some((group_name, expires_at, max_uses, uses, revoked)) => {
+            let expired = expires_at
+                .as_deref()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc) < now)
+                .unwrap_or(false);
+            let maxed = max_uses.map(|m| uses >= m).unwrap_or(false);
+
+            if revoked != 0 || expired || maxed {
+                (
+                    StatusCode::GONE,
+                    format!("Invite to {}", html_escape(&group_name)),
+                    "This invite link has expired or reached its usage limit. Ask the group admin for a fresh link.".to_string(),
+                    String::new(),
+                    false,
+                )
+            } else {
+                let encoded_server = url_encode(&state.config.public_base_url);
+                let link = format!("salawat://join?code={normalized}&server={encoded_server}");
+                (
+                    StatusCode::OK,
+                    format!("Join {}", html_escape(&group_name)),
+                    "Tap below to open this invitation in the Salawat Android app, or paste the invite code directly inside the app.".to_string(),
+                    link,
+                    true,
+                )
+            }
+        }
+    };
+
+    let actions_html = if show_actions {
+        format!(
+            r#"<a class="btn" href="{app_link}">Open in Salawat App</a>
+               <div class="code-box">
+                 <div class="label">Invite Code</div>
+                 <div class="code">{code}</div>
+                 <div class="label" style="margin-top:12px;">Server URL</div>
+                 <div class="server">{server}</div>
+               </div>"#,
+            app_link = html_escape(&app_link),
+            code = html_escape(&normalized),
+            server = html_escape(&state.config.public_base_url),
+        )
+    } else {
+        String::new()
+    };
+
+    let html = format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title} - Salawat</title>
+  <style>
+    body {{ font-family: system-ui, -apple-system, sans-serif; background:#f4f7f5; color:#14241e; margin:0; padding:24px; display:flex; justify-content:center; align-items:center; min-height:100vh; }}
+    .card {{ background:#fff; border-radius:16px; padding:28px; max-width:420px; width:100%; box-shadow:0 8px 30px rgba(0,0,0,0.08); text-align:center; }}
+    h1 {{ margin:0 0 10px; font-size:24px; color:#0f6b56; }}
+    p {{ margin:0 0 22px; color:#495c55; line-height:1.5; }}
+    .btn {{ display:inline-block; background:#0f6b56; color:#fff; text-decoration:none; padding:14px 22px; border-radius:12px; font-weight:600; font-size:16px; }}
+    .code-box {{ margin-top:22px; background:#f4f7f5; border-radius:12px; padding:14px; }}
+    .label {{ font-size:12px; text-transform:uppercase; letter-spacing:0.06em; color:#647770; }}
+    .code {{ font-family: monospace; font-size:22px; font-weight:700; letter-spacing:0.12em; margin-top:4px; }}
+    .server {{ font-family: monospace; font-size:13px; word-break:break-all; margin-top:4px; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>{title}</h1>
+    <p>{subtitle}</p>
+    {actions_html}
+  </div>
+</body>
+</html>"#
+    );
+
+    Ok((status, Html(html)))
+}

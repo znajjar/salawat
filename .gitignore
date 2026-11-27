@@ -1,0 +1,22 @@
+# Rust backend
+backend/target/
+backend/*.db
+backend/*.db-wal
+backend/*.db-shm
+backend/data/
+.env
+backend/.env
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# IDEs & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

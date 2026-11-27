@@ -1,0 +1,366 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrayerName {
+    Fajr,
+    Dhuhr,
+    Asr,
+    Maghrib,
+    Isha,
+}
+
+impl PrayerName {
+    pub const ALL: [PrayerName; 5] = [
+        PrayerName::Fajr,
+        PrayerName::Dhuhr,
+        PrayerName::Asr,
+        PrayerName::Maghrib,
+        PrayerName::Isha,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PrayerName::Fajr => "fajr",
+            PrayerName::Dhuhr => "dhuhr",
+            PrayerName::Asr => "asr",
+            PrayerName::Maghrib => "maghrib",
+            PrayerName::Isha => "isha",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "fajr" => Some(PrayerName::Fajr),
+            "dhuhr" => Some(PrayerName::Dhuhr),
+            "asr" => Some(PrayerName::Asr),
+            "maghrib" => Some(PrayerName::Maghrib),
+            "isha" => Some(PrayerName::Isha),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalculationMethodDto {
+    MuslimWorldLeague,
+    NorthAmerica,
+    UmmAlQura,
+    Egyptian,
+    Karachi,
+    Dubai,
+    MoonsightingCommittee,
+    Kuwait,
+    Qatar,
+    Singapore,
+    Tehran,
+    Turkey,
+}
+
+impl CalculationMethodDto {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::MuslimWorldLeague => "muslim_world_league",
+            Self::NorthAmerica => "north_america",
+            Self::UmmAlQura => "umm_al_qura",
+            Self::Egyptian => "egyptian",
+            Self::Karachi => "karachi",
+            Self::Dubai => "dubai",
+            Self::MoonsightingCommittee => "moonsighting_committee",
+            Self::Kuwait => "kuwait",
+            Self::Qatar => "qatar",
+            Self::Singapore => "singapore",
+            Self::Tehran => "tehran",
+            Self::Turkey => "turkey",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "muslim_world_league" => Some(Self::MuslimWorldLeague),
+            "north_america" => Some(Self::NorthAmerica),
+            "umm_al_qura" => Some(Self::UmmAlQura),
+            "egyptian" => Some(Self::Egyptian),
+            "karachi" => Some(Self::Karachi),
+            "dubai" => Some(Self::Dubai),
+            "moonsighting_committee" => Some(Self::MoonsightingCommittee),
+            "kuwait" => Some(Self::Kuwait),
+            "qatar" => Some(Self::Qatar),
+            "singapore" => Some(Self::Singapore),
+            "tehran" => Some(Self::Tehran),
+            "turkey" => Some(Self::Turkey),
+            _ => None,
+        }
+    }
+
+    pub fn to_salah_method(self) -> salah::Method {
+        match self {
+            Self::MuslimWorldLeague => salah::Method::MuslimWorldLeague,
+            Self::NorthAmerica => salah::Method::NorthAmerica,
+            Self::UmmAlQura => salah::Method::UmmAlQura,
+            Self::Egyptian => salah::Method::Egyptian,
+            Self::Karachi => salah::Method::Karachi,
+            Self::Dubai => salah::Method::Dubai,
+            Self::MoonsightingCommittee => salah::Method::MoonsightingCommittee,
+            Self::Kuwait => salah::Method::Kuwait,
+            Self::Qatar => salah::Method::Qatar,
+            Self::Singapore => salah::Method::Singapore,
+            Self::Tehran => salah::Method::Tehran,
+            Self::Turkey => salah::Method::Turkey,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MadhabDto {
+    Shafi,
+    Hanafi,
+}
+
+impl MadhabDto {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Shafi => "shafi",
+            Self::Hanafi => "hanafi",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "shafi" => Some(Self::Shafi),
+            "hanafi" => Some(Self::Hanafi),
+            _ => None,
+        }
+    }
+
+    pub fn to_salah_madhab(self) -> salah::Madhab {
+        match self {
+            Self::Shafi => salah::Madhab::Shafi,
+            Self::Hanafi => salah::Madhab::Hanafi,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ScoreStep {
+    pub within_minutes: u32,
+    pub points: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DecayCurve {
+    Linear,
+    Power { exponent: f64 },
+    Stepped { steps: Vec<ScoreStep> },
+    Flat,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PrayerScoringRule {
+    pub max_points: i32,
+    pub min_points: i32,
+    pub grace_minutes: u32,
+    pub curve: DecayCurve,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GroupScoringConfig {
+    pub fajr: PrayerScoringRule,
+    pub dhuhr: PrayerScoringRule,
+    pub asr: PrayerScoringRule,
+    pub maghrib: PrayerScoringRule,
+    pub isha: PrayerScoringRule,
+    pub late_points: i32,
+}
+
+impl Default for GroupScoringConfig {
+    fn default() -> Self {
+        let standard = PrayerScoringRule {
+            max_points: 100,
+            min_points: 20,
+            grace_minutes: 15,
+            curve: DecayCurve::Linear,
+        };
+        Self {
+            fajr: PrayerScoringRule {
+                max_points: 150,
+                min_points: 30,
+                grace_minutes: 15,
+                curve: DecayCurve::Linear,
+            },
+            dhuhr: standard.clone(),
+            asr: standard.clone(),
+            maghrib: standard.clone(),
+            isha: standard,
+            late_points: 0,
+        }
+    }
+}
+
+impl GroupScoringConfig {
+    pub fn rule_for(&self, prayer: PrayerName) -> &PrayerScoringRule {
+        match prayer {
+            PrayerName::Fajr => &self.fajr,
+            PrayerName::Dhuhr => &self.dhuhr,
+            PrayerName::Asr => &self.asr,
+            PrayerName::Maghrib => &self.maghrib,
+            PrayerName::Isha => &self.isha,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.late_points < 0 {
+            return Err("late_points must be >= 0".to_string());
+        }
+        for prayer in PrayerName::ALL {
+            let rule = self.rule_for(prayer);
+            let name = prayer.as_str();
+            if rule.min_points < 0 {
+                return Err(format!("{name}: min_points must be >= 0"));
+            }
+            if rule.max_points < rule.min_points {
+                return Err(format!("{name}: max_points must be >= min_points"));
+            }
+            match &rule.curve {
+                DecayCurve::Linear | DecayCurve::Flat => {}
+                DecayCurve::Power { exponent } => {
+                    if !exponent.is_finite() || *exponent <= 0.0 || *exponent > 20.0 {
+                        return Err(format!(
+                            "{name}: power exponent must be > 0 and <= 20"
+                        ));
+                    }
+                }
+                DecayCurve::Stepped { steps } => {
+                    if steps.is_empty() {
+                        return Err(format!("{name}: stepped curve requires at least 1 step"));
+                    }
+                    for step in steps {
+                        if step.points < 0 {
+                            return Err(format!("{name}: step points must be >= 0"));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserDto {
+    pub id: String,
+    pub email: Option<String>,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthResponse {
+    pub token: String,
+    pub user: UserDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub member_count: i64,
+    pub timezone: String,
+    pub calculation_method: CalculationMethodDto,
+    pub madhab: MadhabDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemberDto {
+    pub user_id: String,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub avatar_url: Option<String>,
+    pub role: String,
+    pub joined_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupDetailDto {
+    pub id: String,
+    pub name: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub timezone: String,
+    pub calculation_method: CalculationMethodDto,
+    pub madhab: MadhabDto,
+    pub scoring_config: GroupScoringConfig,
+    pub my_role: String,
+    pub members: Vec<MemberDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InviteDto {
+    pub code: String,
+    pub web_link: String,
+    pub app_link: String,
+    pub expires_at: Option<String>,
+    pub max_uses: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrayerLogDto {
+    pub id: String,
+    pub group_id: String,
+    pub user_id: String,
+    pub prayer_date: String,
+    pub prayer: PrayerName,
+    pub prayed_at: String,
+    pub logged_at: String,
+    pub window_start: String,
+    pub window_end: String,
+    pub points: i32,
+    pub is_late: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrayerWindowDto {
+    pub prayer: PrayerName,
+    pub window_start: String,
+    pub window_end: String,
+    pub rule: PrayerScoringRule,
+    pub log: Option<PrayerLogDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DailyScheduleResponse {
+    pub group_id: String,
+    pub date: String,
+    pub timezone: String,
+    pub late_points: i32,
+    pub prayers: Vec<PrayerWindowDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LeaderboardEntryDto {
+    pub rank: usize,
+    pub user_id: String,
+    pub display_name: String,
+    pub role: String,
+    pub total_points: i64,
+    pub prayers_logged: i64,
+    pub on_time_count: i64,
+    pub late_count: i64,
+    pub per_prayer_points: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LeaderboardResponse {
+    pub group_id: String,
+    pub month: String,
+    pub timezone: String,
+    pub is_month_complete: bool,
+    pub winner_user_id: Option<String>,
+    pub entries: Vec<LeaderboardEntryDto>,
+}

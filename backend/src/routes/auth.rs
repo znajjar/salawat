@@ -1,0 +1,224 @@
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use chrono::Utc;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::auth::{create_session, verify_google_id_token, AuthUser};
+use crate::error::AppError;
+use crate::models::{AuthResponse, UserDto};
+use crate::routes::AppState;
+
+#[derive(Serialize)]
+pub struct HealthResponse {
+    pub status: &'static str,
+}
+
+pub async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse { status: "ok" })
+}
+
+#[derive(Serialize)]
+pub struct PublicConfigResponse {
+    pub google_auth_enabled: bool,
+    pub dev_auth_enabled: bool,
+    pub public_base_url: String,
+}
+
+pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigResponse> {
+    Json(PublicConfigResponse {
+        google_auth_enabled: state.config.google_client_id.is_some(),
+        dev_auth_enabled: state.config.allow_dev_auth,
+        public_base_url: state.config.public_base_url.clone(),
+    })
+}
+
+#[derive(Deserialize)]
+pub struct GoogleAuthRequest {
+    pub id_token: String,
+}
+
+pub async fn google_login(
+    State(state): State<AppState>,
+    Json(body): Json<GoogleAuthRequest>,
+) -> Result<Json<AuthResponse>, AppError> {
+    if body.id_token.trim().is_empty() {
+        return Err(AppError::BadRequest("id_token is required".to_string()));
+    }
+
+    let claims = verify_google_id_token(&state, body.id_token.trim()).await?;
+    let fallback_name = claims
+        .email
+        .as_deref()
+        .and_then(|e| e.split('@').next())
+        .unwrap_or("Salawat User");
+    let display_name = claims
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_name)
+        .to_string();
+
+    let user = upsert_user(
+        &state,
+        &claims.sub,
+        claims.email,
+        display_name,
+        claims.picture,
+    )?;
+
+    let token = create_session(&state.db, &user.id)?;
+    Ok(Json(AuthResponse { token, user }))
+}
+
+#[derive(Deserialize)]
+pub struct DevAuthRequest {
+    pub display_name: String,
+    pub email: Option<String>,
+}
+
+pub async fn dev_login(
+    State(state): State<AppState>,
+    Json(body): Json<DevAuthRequest>,
+) -> Result<Json<AuthResponse>, AppError> {
+    if !state.config.allow_dev_auth {
+        return Err(AppError::Forbidden(
+            "Dev authentication is disabled on this server".to_string(),
+        ));
+    }
+
+    let display_name = body.display_name.trim().to_string();
+    if display_name.is_empty() {
+        return Err(AppError::BadRequest(
+            "display_name cannot be empty".to_string(),
+        ));
+    }
+
+    let clean_email = body
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+
+    let sub_key = clean_email
+        .clone()
+        .unwrap_or_else(|| display_name.to_ascii_lowercase());
+    let dev_sub = format!("dev:{sub_key}");
+
+    let user = upsert_user(&state, &dev_sub, clean_email, display_name, None)?;
+    let token = create_session(&state.db, &user.id)?;
+    Ok(Json(AuthResponse { token, user }))
+}
+
+fn upsert_user(
+    state: &AppState,
+    google_sub: &str,
+    email: Option<String>,
+    display_name: String,
+    avatar_url: Option<String>,
+) -> Result<UserDto, AppError> {
+    let now = Utc::now().to_rfc3339();
+    state.db.with_conn(|conn| {
+        let existing: Option<(String, Option<String>, String, Option<String>)> = conn
+            .query_row(
+                "SELECT id, email, display_name, avatar_url FROM users WHERE google_sub = ?1",
+                rusqlite::params![google_sub],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+
+        if let Some((id, existing_email, _existing_name, existing_avatar)) = existing {
+            let next_email = email.or(existing_email);
+            let next_avatar = avatar_url.or(existing_avatar);
+            conn.execute(
+                "UPDATE users SET email = ?1, display_name = ?2, avatar_url = ?3 WHERE id = ?4",
+                rusqlite::params![next_email, display_name, next_avatar, id],
+            )?;
+            Ok(UserDto {
+                id,
+                email: next_email,
+                display_name,
+                avatar_url: next_avatar,
+            })
+        } else {
+            let id = Uuid::new_v4().to_string();
+            conn.execute(
+                "INSERT INTO users (id, google_sub, email, display_name, avatar_url, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![id, google_sub, email, display_name, avatar_url, now],
+            )?;
+            Ok(UserDto {
+                id,
+                email,
+                display_name,
+                avatar_url,
+            })
+        }
+    })
+}
+
+pub async fn me(auth: AuthUser) -> Json<UserDto> {
+    Json(auth.user)
+}
+
+#[derive(Deserialize)]
+pub struct UpdateMeRequest {
+    pub display_name: String,
+}
+
+pub async fn update_me(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<UpdateMeRequest>,
+) -> Result<Json<UserDto>, AppError> {
+    let display_name = body.display_name.trim().to_string();
+    if display_name.is_empty() {
+        return Err(AppError::BadRequest(
+            "display_name cannot be empty".to_string(),
+        ));
+    }
+
+    state.db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE users SET display_name = ?1 WHERE id = ?2",
+            rusqlite::params![display_name, auth.user.id],
+        )?;
+        Ok(())
+    })?;
+
+    let mut updated = auth.user;
+    updated.display_name = display_name;
+    Ok(Json(updated))
+}
+
+#[derive(Deserialize)]
+pub struct LogoutQuery {
+    pub all_sessions: Option<bool>,
+}
+
+pub async fn logout(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(query): Query<LogoutQuery>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    state.db.with_conn(|conn| {
+        if query.all_sessions.unwrap_or(false) {
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = ?1",
+                rusqlite::params![auth.user.id],
+            )?;
+        } else {
+            conn.execute(
+                "DELETE FROM sessions WHERE token = ?1",
+                rusqlite::params![auth.token],
+            )?;
+        }
+        Ok(())
+    })?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
