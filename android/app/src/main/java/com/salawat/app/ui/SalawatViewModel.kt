@@ -43,7 +43,6 @@ enum class MainTab(val label: String) {
 data class SalawatUiState(
     val serverUrl: String = "",
     val serverConfig: ServerConfig? = null,
-    val checkingServer: Boolean = false,
     val isLoading: Boolean = false,
     val currentUser: User? = null,
     val groups: List<GroupSummary> = emptyList(),
@@ -151,39 +150,6 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(themeMode = mode) }
     }
 
-    fun setServerUrl(url: String) {
-        val clean = url.trim().trimEnd('/')
-        store.serverUrl = clean
-        _uiState.update { it.copy(serverUrl = clean) }
-    }
-
-    fun checkServer(urlOverride: String? = null) {
-        val target = (urlOverride ?: _uiState.value.serverUrl).trim().trimEnd('/')
-        if (target.isEmpty()) return
-        setServerUrl(target)
-        viewModelScope.launch {
-            _uiState.update { it.copy(checkingServer = true, errorMessage = null) }
-            try {
-                val cfg = api.getConfig(target)
-                _uiState.update {
-                    it.copy(
-                        checkingServer = false,
-                        serverConfig = cfg,
-                        statusMessage = "Connected to server"
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        checkingServer = false,
-                        serverConfig = null,
-                        errorMessage = "Could not reach server: ${e.message}"
-                    )
-                }
-            }
-        }
-    }
-
     private fun bootstrap() {
         viewModelScope.launch {
             val baseUrl = store.serverUrl
@@ -191,7 +157,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 val cfg = api.getConfig(baseUrl)
                 _uiState.update { it.copy(serverConfig = cfg) }
             } catch (_: Exception) {
-                // Server may not be reachable on initial launch; user can adjust URL
+                // Backend may be temporarily unreachable; subsequent actions will surface errors
             }
 
             val token = store.authToken ?: return@launch
@@ -229,10 +195,6 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     fun handleInviteUri(uri: Uri?) {
         if (uri == null) return
         val parsed = InviteLinkParser.parse(uri.toString()) ?: return
-        if (!parsed.serverUrl.isNullOrBlank()) {
-            setServerUrl(parsed.serverUrl)
-            checkServer(parsed.serverUrl)
-        }
         store.pendingInviteCode = parsed.code
         _uiState.update {
             it.copy(
@@ -407,9 +369,6 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         if (parsed == null) {
             _uiState.update { it.copy(errorMessage = "Invalid invite link or code") }
             return
-        }
-        if (!parsed.serverUrl.isNullOrBlank()) {
-            setServerUrl(parsed.serverUrl)
         }
         val token = store.authToken ?: run {
             store.pendingInviteCode = parsed.code

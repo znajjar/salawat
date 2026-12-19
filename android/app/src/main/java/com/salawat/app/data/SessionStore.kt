@@ -6,15 +6,7 @@ import com.salawat.app.BuildConfig
 class SessionStore(context: Context) {
     private val prefs = context.getSharedPreferences("salawat_prefs", Context.MODE_PRIVATE)
 
-    var serverUrl: String
-        get() = prefs.getString(KEY_SERVER_URL, BuildConfig.DEFAULT_SERVER_URL)
-            ?.trim()
-            ?.trimEnd('/')
-            ?.ifEmpty { BuildConfig.DEFAULT_SERVER_URL }
-            ?: BuildConfig.DEFAULT_SERVER_URL
-        set(value) {
-            prefs.edit().putString(KEY_SERVER_URL, value.trim().trimEnd('/')).apply()
-        }
+    val serverUrl: String = BuildConfig.DEFAULT_SERVER_URL.trimEnd('/')
 
     var authToken: String?
         get() = prefs.getString(KEY_AUTH_TOKEN, null)
@@ -48,7 +40,6 @@ class SessionStore(context: Context) {
     }
 
     companion object {
-        private const val KEY_SERVER_URL = "server_url"
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_ACTIVE_GROUP_ID = "active_group_id"
         private const val KEY_PENDING_INVITE = "pending_invite"

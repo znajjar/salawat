@@ -40,13 +40,10 @@ import com.salawat.app.ui.components.AppSettingsDialog
 @Composable
 fun SignInScreen(
     state: SalawatUiState,
-    onServerUrlChanged: (String) -> Unit,
-    onCheckServer: (String) -> Unit,
     onGoogleSignIn: () -> Unit,
     onDevSignIn: (String, String?) -> Unit,
     onThemeModeChanged: (ThemeMode) -> Unit
 ) {
-    var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var devName by remember { mutableStateOf("") }
     var devEmail by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -98,49 +95,6 @@ fun SignInScreen(
                         text = "Sign in below and you will automatically join the group.",
                         style = MaterialTheme.typography.bodySmall
                     )
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Backend Server", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = serverInput,
-                    onValueChange = {
-                        serverInput = it
-                        onServerUrlChanged(it)
-                    },
-                    label = { Text("Server URL") },
-                    placeholder = { Text("http://10.0.2.2:8080") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { onCheckServer(serverInput) },
-                        enabled = !state.checkingServer
-                    ) {
-                        Text(if (state.checkingServer) "Checking..." else "Connect")
-                    }
-                    state.serverConfig?.let { cfg ->
-                        val label = buildString {
-                            append("Connected")
-                            if (cfg.googleAuthEnabled) append(" • Google OK")
-                            if (cfg.devAuthEnabled) append(" • Dev Auth ON")
-                        }
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
                 }
             }
         }

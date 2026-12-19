@@ -486,7 +486,7 @@ fun GroupSettingsScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Account & Server", style = MaterialTheme.typography.titleMedium)
+                            Text("Account", style = MaterialTheme.typography.titleMedium)
                             state.currentUser?.let { user ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -516,11 +516,6 @@ fun GroupSettingsScreen(
                                     }
                                 }
                             }
-                            Text(
-                                text = "Server: ${state.serverUrl}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

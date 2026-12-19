@@ -73,8 +73,6 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                 state.currentUser == null -> {
                     SignInScreen(
                         state = state,
-                        onServerUrlChanged = viewModel::setServerUrl,
-                        onCheckServer = viewModel::checkServer,
                         onGoogleSignIn = { viewModel.signInWithGoogle(context) },
                         onDevSignIn = viewModel::signInDev,
                         onThemeModeChanged = viewModel::setThemeMode

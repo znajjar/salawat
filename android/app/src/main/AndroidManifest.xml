@@ -31,17 +31,16 @@
                     android:scheme="salawat" />
             </intent-filter>
 
-            <!-- Optional HTTPS App Links: uncomment and set your domain + assetlinks.json
-            <intent-filter android:autoVerify="true">
+            <!-- Direct HTTPS invite link handling for hudhud.znajjar.dev/join/<code> -->
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:host="your-domain.example.com"
+                    android:host="hudhud.znajjar.dev"
                     android:pathPrefix="/join/"
                     android:scheme="https" />
             </intent-filter>
-            -->
         </activity>
     </application>
 
