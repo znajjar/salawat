@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -22,6 +24,8 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -39,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.DEFAULT_CITY_PRESETS
 import com.salawat.app.data.MadhabOption
+import com.salawat.app.data.ThemeMode
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.AppSettingsDialog
 import java.time.ZoneId
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -56,12 +62,14 @@ fun GroupHubScreen(
         method: CalculationMethodOption,
         madhab: MadhabOption
     ) -> Unit,
+    onThemeModeChanged: (ThemeMode) -> Unit,
     onSignOut: () -> Unit
 ) {
     var inviteInput by remember(state.pendingInviteCode) {
         mutableStateOf(state.pendingInviteCode.orEmpty())
     }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -75,7 +83,7 @@ fun GroupHubScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Salaam, ${state.currentUser?.displayName.orEmpty()}",
                     style = MaterialTheme.typography.headlineSmall,
@@ -87,8 +95,13 @@ fun GroupHubScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TextButton(onClick = onSignOut) {
-                Text("Sign Out")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { showSettingsDialog = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "App settings")
+                }
+                TextButton(onClick = onSignOut) {
+                    Text("Sign Out")
+                }
             }
         }
 
@@ -186,6 +199,14 @@ fun GroupHubScreen(
                 showCreateDialog = false
                 onCreateGroup(name, lat, lon, tz, method, madhab)
             }
+        )
+    }
+
+    if (showSettingsDialog) {
+        AppSettingsDialog(
+            themeMode = state.themeMode,
+            onThemeModeChanged = onThemeModeChanged,
+            onDismiss = { showSettingsDialog = false }
         )
     }
 }
