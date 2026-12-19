@@ -52,6 +52,23 @@ class ApiClient {
         return parseUser(json)
     }
 
+    suspend fun updateMe(
+        baseUrl: String,
+        token: String,
+        displayName: String? = null,
+        avatarUrl: String? = null
+    ): User {
+        val payload = JSONObject()
+        if (displayName != null) {
+            payload.put("display_name", displayName)
+        }
+        if (avatarUrl != null) {
+            payload.put("avatar_url", avatarUrl)
+        }
+        val json = executeJson("PATCH", baseUrl, "/api/me", token = token, body = payload)
+        return parseUser(json)
+    }
+
     suspend fun logout(baseUrl: String, token: String) {
         try {
             executeJson("POST", baseUrl, "/api/auth/logout", token = token, body = JSONObject())
@@ -266,6 +283,7 @@ class ApiClient {
                         rank = e.getInt("rank"),
                         userId = e.getString("user_id"),
                         displayName = e.getString("display_name"),
+                        avatarUrl = e.optString("avatar_url").takeIf { it.isNotEmpty() && it != "null" },
                         role = e.getString("role"),
                         totalPoints = e.getInt("total_points"),
                         prayersLogged = e.getInt("prayers_logged"),

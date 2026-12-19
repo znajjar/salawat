@@ -280,6 +280,7 @@ data class LeaderboardEntry(
     val rank: Int,
     val userId: String,
     val displayName: String,
+    val avatarUrl: String? = null,
     val role: String,
     val totalPoints: Int,
     val prayersLogged: Int,

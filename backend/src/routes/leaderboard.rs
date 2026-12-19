@@ -22,6 +22,7 @@ pub struct LeaderboardQuery {
 struct MemberAccum {
     user_id: String,
     display_name: String,
+    avatar_url: Option<String>,
     role: String,
     total_points: i64,
     prayers_logged: i64,
@@ -55,7 +56,7 @@ pub async fn get_leaderboard(
 
         // Include ALL group members (admin + regular members) so admin competes equally.
         let mut member_stmt = conn.prepare(
-            "SELECT u.id, u.display_name, gm.role
+            "SELECT u.id, u.display_name, u.avatar_url, gm.role
              FROM group_members gm
              JOIN users u ON u.id = gm.user_id
              WHERE gm.group_id = ?1",
@@ -64,13 +65,14 @@ pub async fn get_leaderboard(
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
             ))
         })?;
 
         let mut map: HashMap<String, MemberAccum> = HashMap::new();
         for row in member_rows {
-            let (user_id, display_name, role) = row?;
+            let (user_id, display_name, avatar_url, role) = row?;
             let mut per_prayer_points = BTreeMap::new();
             for p in PrayerName::ALL {
                 per_prayer_points.insert(p.as_str().to_string(), 0);
@@ -80,6 +82,7 @@ pub async fn get_leaderboard(
                 MemberAccum {
                     user_id,
                     display_name,
+                    avatar_url,
                     role,
                     total_points: 0,
                     prayers_logged: 0,
@@ -138,6 +141,7 @@ pub async fn get_leaderboard(
                 rank: idx + 1,
                 user_id: m.user_id,
                 display_name: m.display_name,
+                avatar_url: m.avatar_url,
                 role: m.role,
                 total_points: m.total_points,
                 prayers_logged: m.prayers_logged,

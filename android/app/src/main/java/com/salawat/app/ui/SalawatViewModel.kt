@@ -54,6 +54,8 @@ data class SalawatUiState(
     val latestInvite: InviteResponse? = null,
     val pendingInviteCode: String? = null,
     val activeTab: MainTab = MainTab.TODAY,
+    val showAvatarCreator: Boolean = false,
+    val savingAvatar: Boolean = false,
     val errorMessage: String? = null,
     val statusMessage: String? = null
 )
@@ -76,6 +78,69 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, statusMessage = null) }
+    }
+
+    fun openAvatarCreator() {
+        if (_uiState.value.currentUser == null) return
+        _uiState.update { it.copy(showAvatarCreator = true, errorMessage = null) }
+    }
+
+    fun closeAvatarCreator() {
+        if (_uiState.value.savingAvatar) return
+        _uiState.update { it.copy(showAvatarCreator = false) }
+    }
+
+    fun saveAvatar(avatarUrl: String) {
+        val token = store.authToken ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(savingAvatar = true, errorMessage = null) }
+            try {
+                val updatedUser = api.updateMe(
+                    baseUrl = _uiState.value.serverUrl,
+                    token = token,
+                    avatarUrl = avatarUrl
+                )
+                _uiState.update { state ->
+                    val patchedGroup = state.activeGroup?.let { group ->
+                        group.copy(
+                            members = group.members.map { member ->
+                                if (member.userId == updatedUser.id) {
+                                    member.copy(avatarUrl = updatedUser.avatarUrl)
+                                } else {
+                                    member
+                                }
+                            }
+                        )
+                    }
+                    val patchedLeaderboard = state.leaderboard?.let { lb ->
+                        lb.copy(
+                            entries = lb.entries.map { entry ->
+                                if (entry.userId == updatedUser.id) {
+                                    entry.copy(avatarUrl = updatedUser.avatarUrl)
+                                } else {
+                                    entry
+                                }
+                            }
+                        )
+                    }
+                    state.copy(
+                        currentUser = updatedUser,
+                        activeGroup = patchedGroup,
+                        leaderboard = patchedLeaderboard,
+                        savingAvatar = false,
+                        showAvatarCreator = false,
+                        statusMessage = "Avatar saved"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        savingAvatar = false,
+                        errorMessage = e.message ?: "Failed to save avatar"
+                    )
+                }
+            }
+        }
     }
 
     fun setServerUrl(url: String) {

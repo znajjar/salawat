@@ -40,6 +40,7 @@ import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.DEFAULT_CITY_PRESETS
 import com.salawat.app.data.MadhabOption
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.UserAvatar
 import java.time.ZoneId
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -56,6 +57,7 @@ fun GroupHubScreen(
         method: CalculationMethodOption,
         madhab: MadhabOption
     ) -> Unit,
+    onCustomizeAvatar: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var inviteInput by remember(state.pendingInviteCode) {
@@ -75,17 +77,31 @@ fun GroupHubScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(
-                    text = "Salaam, ${state.currentUser?.displayName.orEmpty()}",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                UserAvatar(
+                    displayName = state.currentUser?.displayName.orEmpty(),
+                    avatarUrl = state.currentUser?.avatarUrl,
+                    size = 52.dp,
+                    showEditBadge = true,
+                    borderColor = MaterialTheme.colorScheme.primary,
+                    onClick = onCustomizeAvatar
                 )
-                Text(
-                    text = state.currentUser?.email ?: state.serverUrl,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column {
+                    Text(
+                        text = "Salaam, ${state.currentUser?.displayName.orEmpty()}",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = state.currentUser?.email ?: state.serverUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             TextButton(onClick = onSignOut) {
                 Text("Sign Out")

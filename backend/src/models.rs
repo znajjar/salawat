@@ -347,6 +347,7 @@ pub struct LeaderboardEntryDto {
     pub rank: usize,
     pub user_id: String,
     pub display_name: String,
+    pub avatar_url: Option<String>,
     pub role: String,
     pub total_points: i64,
     pub prayers_logged: i64,

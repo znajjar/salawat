@@ -23,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +50,7 @@ import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.ScoreStep
 import com.salawat.app.data.previewPoints
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.UserAvatar
 
 private enum class CurveKind(val label: String) {
     LINEAR("Linear"),
@@ -73,6 +75,7 @@ fun GroupSettingsScreen(
         method: CalculationMethodOption,
         madhab: MadhabOption
     ) -> Unit,
+    onCustomizeAvatar: () -> Unit,
     onSwitchGroup: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -104,6 +107,45 @@ fun GroupSettingsScreen(
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
+
+        // My Profile & DiceBear Avatar card
+        state.currentUser?.let { user ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UserAvatar(
+                        displayName = user.displayName,
+                        avatarUrl = user.avatarUrl,
+                        size = 60.dp,
+                        showEditBadge = true,
+                        borderColor = MaterialTheme.colorScheme.primary,
+                        onClick = onCustomizeAvatar
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = user.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        user.email?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    FilledTonalButton(onClick = onCustomizeAvatar) {
+                        Text("Edit Avatar")
+                    }
+                }
+            }
+        }
 
         // Invite card (Admin)
         if (group.isAdmin) {
@@ -190,14 +232,25 @@ fun GroupSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(member.displayName, fontWeight = FontWeight.Medium)
-                            member.email?.let {
-                                Text(
-                                    text = it,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            UserAvatar(
+                                displayName = member.displayName,
+                                avatarUrl = member.avatarUrl,
+                                size = 40.dp
+                            )
+                            Column {
+                                Text(member.displayName, fontWeight = FontWeight.Medium)
+                                member.email?.let {
+                                    Text(
+                                        text = it,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                         Text(

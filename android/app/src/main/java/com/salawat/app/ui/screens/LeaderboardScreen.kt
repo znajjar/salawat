@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.salawat.app.data.LeaderboardEntry
 import com.salawat.app.data.PrayerName
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.UserAvatar
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -101,18 +102,32 @@ fun LeaderboardScreen(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = if (lb.isMonthComplete) "Month Winner" else "Current Leader",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UserAvatar(
+                            displayName = winner.displayName,
+                            avatarUrl = winner.avatarUrl,
+                            size = 52.dp,
+                            borderColor = MaterialTheme.colorScheme.secondary
                         )
-                        Text(
-                            text = "${winner.displayName} — ${winner.totalPoints} pts",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
+                        Column {
+                            Text(
+                                text = if (lb.isMonthComplete) "Month Winner" else "Current Leader",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = "${winner.displayName} — ${winner.totalPoints} pts",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
                     }
                 }
             }
@@ -153,6 +168,7 @@ private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -167,6 +183,12 @@ private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    UserAvatar(
+                        displayName = entry.displayName,
+                        avatarUrl = entry.avatarUrl,
+                        size = 40.dp,
+                        borderColor = if (isMe) MaterialTheme.colorScheme.primary else null
+                    )
                     Column {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(

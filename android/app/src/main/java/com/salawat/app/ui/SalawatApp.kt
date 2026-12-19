@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.salawat.app.ui.screens.AvatarCreatorScreen
 import com.salawat.app.ui.screens.GroupHubScreen
 import com.salawat.app.ui.screens.GroupSettingsScreen
 import com.salawat.app.ui.screens.LeaderboardScreen
@@ -44,7 +45,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (state.currentUser != null && state.activeGroup != null) {
+            if (state.currentUser != null && state.activeGroup != null && !state.showAvatarCreator) {
                 NavigationBar {
                     MainTab.entries.forEach { tab ->
                         val icon = when (tab) {
@@ -78,12 +79,21 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         onDevSignIn = viewModel::signInDev
                     )
                 }
+                state.showAvatarCreator -> {
+                    AvatarCreatorScreen(
+                        currentUser = state.currentUser!!,
+                        isSaving = state.savingAvatar,
+                        onClose = viewModel::closeAvatarCreator,
+                        onSave = viewModel::saveAvatar
+                    )
+                }
                 state.activeGroup == null -> {
                     GroupHubScreen(
                         state = state,
                         onOpenGroup = viewModel::openGroup,
                         onJoinInvite = viewModel::joinInviteInput,
                         onCreateGroup = viewModel::createGroup,
+                        onCustomizeAvatar = viewModel::openAvatarCreator,
                         onSignOut = viewModel::signOut
                     )
                 }
@@ -96,7 +106,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onPrayedNow = viewModel::logPrayerNow,
                             onLogAtTime = viewModel::logPrayerAtLocalTime,
                             onDeleteLog = viewModel::deletePrayerLog,
-                            onSwitchGroup = viewModel::leaveActiveGroupView
+                            onSwitchGroup = viewModel::leaveActiveGroupView,
+                            onCustomizeAvatar = viewModel::openAvatarCreator
                         )
                         MainTab.LEADERBOARD -> LeaderboardScreen(
                             state = state,
@@ -108,6 +119,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onGenerateInvite = viewModel::generateInvite,
                             onSaveScoring = viewModel::saveScoringConfig,
                             onSaveGroupDetails = viewModel::saveGroupDetails,
+                            onCustomizeAvatar = viewModel::openAvatarCreator,
                             onSwitchGroup = viewModel::leaveActiveGroupView,
                             onSignOut = viewModel::signOut
                         )

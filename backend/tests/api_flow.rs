@@ -213,3 +213,100 @@ async fn full_group_invite_scoring_and_leaderboard_flow() {
     assert_eq!(entries[1]["display_name"], "Bilal");
     assert_eq!(entries[1]["total_points"], 50);
 }
+
+#[tokio::test]
+async fn update_dicebear_avatar_propagates_and_validates() {
+    let app = test_app();
+
+    // Sign in
+    let (status, auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Yusuf", "email": "yusuf@example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = auth["token"].as_str().unwrap().to_string();
+
+    // Update avatar_url alone (without resending display_name)
+    let dicebear_url = "https://api.dicebear.com/9.x/adventurer/png?seed=Yusuf&size=256&backgroundType=solid&backgroundColor=a7f2d9";
+    let (status, updated) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me",
+        Some(&token),
+        Some(json!({ "avatar_url": dicebear_url })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["display_name"], "Yusuf");
+    assert_eq!(updated["avatar_url"], dicebear_url);
+
+    // Reject invalid scheme
+    let (status, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me",
+        Some(&token),
+        Some(json!({ "avatar_url": "javascript:alert(1)" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Re-login preserves custom avatar
+    let (status, relogin) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Yusuf", "email": "yusuf@example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(relogin["user"]["avatar_url"], dicebear_url);
+
+    // Create group and check avatar appears in group detail & leaderboard
+    let (status, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&token),
+        Some(json!({
+            "name": "Avatar Group",
+            "latitude": 21.4225,
+            "longitude": 39.8262,
+            "timezone": "Asia/Riyadh",
+            "calculation_method": "umm_al_qura",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(group["members"][0]["avatar_url"], dicebear_url);
+
+    let group_id = group["id"].as_str().unwrap();
+    let (status, lb) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2026-11"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(lb["entries"][0]["avatar_url"], dicebear_url);
+
+    // Clearing avatar_url with empty string resets to null
+    let (status, cleared) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me",
+        Some(&token),
+        Some(json!({ "avatar_url": "" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cleared["avatar_url"].is_null());
+}

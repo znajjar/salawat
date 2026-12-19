@@ -134,7 +134,7 @@ fn upsert_user(
 
         if let Some((id, existing_email, _existing_name, existing_avatar)) = existing {
             let next_email = email.or(existing_email);
-            let next_avatar = avatar_url.or(existing_avatar);
+            let next_avatar = existing_avatar.or(avatar_url);
             conn.execute(
                 "UPDATE users SET email = ?1, display_name = ?2, avatar_url = ?3 WHERE id = ?4",
                 rusqlite::params![next_email, display_name, next_avatar, id],
@@ -168,7 +168,32 @@ pub async fn me(auth: AuthUser) -> Json<UserDto> {
 
 #[derive(Deserialize)]
 pub struct UpdateMeRequest {
-    pub display_name: String,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+fn validate_avatar_url(raw: &str) -> Result<Option<String>, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > 2048 {
+        return Err(AppError::BadRequest(
+            "avatar_url must be at most 2048 characters".to_string(),
+        ));
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AppError::BadRequest(
+            "avatar_url cannot contain whitespace or control characters".to_string(),
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("https://") && !lower.starts_with("http://") {
+        return Err(AppError::BadRequest(
+            "avatar_url must start with https:// or http://".to_string(),
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
 }
 
 pub async fn update_me(
@@ -176,23 +201,35 @@ pub async fn update_me(
     auth: AuthUser,
     Json(body): Json<UpdateMeRequest>,
 ) -> Result<Json<UserDto>, AppError> {
-    let display_name = body.display_name.trim().to_string();
-    if display_name.is_empty() {
-        return Err(AppError::BadRequest(
-            "display_name cannot be empty".to_string(),
-        ));
-    }
+    let next_display_name = match body.display_name {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(AppError::BadRequest(
+                    "display_name cannot be empty".to_string(),
+                ));
+            }
+            trimmed
+        }
+        None => auth.user.display_name.clone(),
+    };
+
+    let next_avatar_url = match body.avatar_url {
+        Some(raw) => validate_avatar_url(&raw)?,
+        None => auth.user.avatar_url.clone(),
+    };
 
     state.db.with_conn(|conn| {
         conn.execute(
-            "UPDATE users SET display_name = ?1 WHERE id = ?2",
-            rusqlite::params![display_name, auth.user.id],
+            "UPDATE users SET display_name = ?1, avatar_url = ?2 WHERE id = ?3",
+            rusqlite::params![next_display_name, next_avatar_url, auth.user.id],
         )?;
         Ok(())
     })?;
 
     let mut updated = auth.user;
-    updated.display_name = display_name;
+    updated.display_name = next_display_name;
+    updated.avatar_url = next_avatar_url;
     Ok(Json(updated))
 }
 

@@ -40,6 +40,7 @@ import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.UserAvatar
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -54,7 +55,8 @@ fun TodayPrayersScreen(
     onPrayedNow: (PrayerName) -> Unit,
     onLogAtTime: (PrayerName, Int, Int) -> Unit,
     onDeleteLog: (String) -> Unit,
-    onSwitchGroup: () -> Unit
+    onSwitchGroup: () -> Unit,
+    onCustomizeAvatar: () -> Unit
 ) {
     val group = state.activeGroup ?: return
     val schedule = state.schedule
@@ -92,8 +94,23 @@ fun TodayPrayersScreen(
                     Text("Switch Group")
                 }
             }
-            IconButton(onClick = onRefresh) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh schedule")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh schedule")
+                }
+                state.currentUser?.let { user ->
+                    UserAvatar(
+                        displayName = user.displayName,
+                        avatarUrl = user.avatarUrl,
+                        size = 42.dp,
+                        showEditBadge = true,
+                        borderColor = MaterialTheme.colorScheme.primary,
+                        onClick = onCustomizeAvatar
+                    )
+                }
             }
         }
 
