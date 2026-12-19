@@ -18,19 +18,32 @@ enum class PrayerName(val apiKey: String, val label: String) {
     }
 }
 
-enum class CalculationMethodOption(val apiKey: String, val label: String) {
-    MUSLIM_WORLD_LEAGUE("muslim_world_league", "Muslim World League"),
-    UMM_AL_QURA("umm_al_qura", "Umm al-Qura (Makkah)"),
-    NORTH_AMERICA("north_america", "ISNA (North America)"),
-    EGYPTIAN("egyptian", "Egyptian General Authority"),
-    KARACHI("karachi", "Univ. of Islamic Sciences, Karachi"),
-    DUBAI("dubai", "Dubai"),
-    MOONSIGHTING_COMMITTEE("moonsighting_committee", "Moonsighting Committee"),
-    KUWAIT("kuwait", "Kuwait"),
-    QATAR("qatar", "Qatar"),
-    SINGAPORE("singapore", "Singapore"),
-    TEHRAN("tehran", "Tehran"),
-    TURKEY("turkey", "Turkey (Diyanet)");
+enum class CalculationMethodOption(
+    val apiKey: String,
+    val label: String,
+    val summary: String = ""
+) {
+    JORDAN_AWQAF(
+        "jordan_awqaf",
+        "Jordan Ministry of Awqaf",
+        "Fajr 18° · Maghrib 2.12° · Isha 18°"
+    ),
+    MUSLIM_WORLD_LEAGUE(
+        "muslim_world_league",
+        "Muslim World League (MWL)",
+        "Fajr 18° · Isha 17°"
+    ),
+    UMM_AL_QURA("umm_al_qura", "Umm al-Qura (Makkah)", "Fajr 18.5° · Isha 90m"),
+    NORTH_AMERICA("north_america", "ISNA (North America)", "Fajr 15° · Isha 15°"),
+    EGYPTIAN("egyptian", "Egyptian General Authority", "Fajr 19.5° · Isha 17.5°"),
+    KARACHI("karachi", "Univ. of Islamic Sciences, Karachi", "Fajr 18° · Isha 18°"),
+    DUBAI("dubai", "Dubai", "Fajr 18.2° · Isha 18.2°"),
+    MOONSIGHTING_COMMITTEE("moonsighting_committee", "Moonsighting Committee", "Fajr 18° · Isha 18°"),
+    KUWAIT("kuwait", "Kuwait", "Fajr 18° · Isha 17.5°"),
+    QATAR("qatar", "Qatar", "Fajr 18° · Isha 90m"),
+    SINGAPORE("singapore", "Singapore", "Fajr 20° · Isha 18°"),
+    TEHRAN("tehran", "Tehran", "Fajr 17.7° · Isha 14°"),
+    TURKEY("turkey", "Turkey (Diyanet)", "Fajr 18° · Isha 17°");
 
     companion object {
         fun fromApi(value: String): CalculationMethodOption =
@@ -48,24 +61,7 @@ enum class MadhabOption(val apiKey: String, val label: String) {
     }
 }
 
-data class CityPreset(
-    val name: String,
-    val latitude: Double,
-    val longitude: Double,
-    val timezone: String,
-    val method: CalculationMethodOption
-)
-
-val DEFAULT_CITY_PRESETS = listOf(
-    CityPreset("Amman", 31.9539, 35.9106, "Asia/Amman", CalculationMethodOption.MUSLIM_WORLD_LEAGUE),
-    CityPreset("Warsaw", 52.2297, 21.0122, "Europe/Warsaw", CalculationMethodOption.MUSLIM_WORLD_LEAGUE),
-    CityPreset("Makkah", 21.4225, 39.8262, "Asia/Riyadh", CalculationMethodOption.UMM_AL_QURA),
-    CityPreset("Riyadh", 24.7136, 46.6753, "Asia/Riyadh", CalculationMethodOption.UMM_AL_QURA),
-    CityPreset("Cairo", 30.0444, 31.2357, "Africa/Cairo", CalculationMethodOption.EGYPTIAN),
-    CityPreset("London", 51.5072, -0.1276, "Europe/London", CalculationMethodOption.MUSLIM_WORLD_LEAGUE),
-    CityPreset("New York", 40.7128, -74.0059, "America/New_York", CalculationMethodOption.NORTH_AMERICA),
-    CityPreset("Custom", 31.9539, 35.9106, "UTC", CalculationMethodOption.MUSLIM_WORLD_LEAGUE)
-)
+// City presets are now provided by WorldCities (ported from Falak).
 
 data class ServerConfig(
     val googleAuthEnabled: Boolean,

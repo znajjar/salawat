@@ -18,17 +18,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,7 +40,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.salawat.app.data.CalculationMethodOption
-import com.salawat.app.data.DEFAULT_CITY_PRESETS
 import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.GroupScoringConfig
 import com.salawat.app.data.MadhabOption
@@ -53,7 +50,21 @@ import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.previewPoints
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.AppSettingsCard
+import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.UserAvatar
+
+internal enum class SettingsTab(val label: String) {
+    GROUP("Group"),
+    ADMIN("Admin"),
+    APP("App")
+}
+
+internal fun visibleSettingsTabs(isAdmin: Boolean): List<SettingsTab> =
+    if (isAdmin) {
+        listOf(SettingsTab.GROUP, SettingsTab.ADMIN, SettingsTab.APP)
+    } else {
+        listOf(SettingsTab.GROUP, SettingsTab.APP)
+    }
 
 private enum class CurveKind(val label: String) {
     LINEAR("Linear"),
@@ -115,7 +126,6 @@ fun GroupSettingsScreen(
     var myMadhab by remember(group.id, group.myLocation) {
         mutableStateOf(group.myLocation.madhab)
     }
-    var myMethodExpanded by remember { mutableStateOf(false) }
 
     // Group default location & calculation settings (Admin)
     var groupName by remember(group.id, group.name) { mutableStateOf(group.name) }
@@ -124,495 +134,418 @@ fun GroupSettingsScreen(
     var tzText by remember(group.id, group.timezone) { mutableStateOf(group.timezone) }
     var method by remember(group.id, group.calculationMethod) { mutableStateOf(group.calculationMethod) }
     var madhab by remember(group.id, group.madhab) { mutableStateOf(group.madhab) }
-    var methodExpanded by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(
-            text = "Group & Settings",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
+    val availableTabs = remember(group.isAdmin) { visibleSettingsTabs(group.isAdmin) }
+    var selectedTab by remember(group.id, group.isAdmin) { mutableStateOf(SettingsTab.GROUP) }
+    val activeTab = if (selectedTab in availableTabs) selectedTab else SettingsTab.GROUP
+    val selectedTabIndex = availableTabs.indexOf(activeTab).coerceAtLeast(0)
 
-        // My Profile & DiceBear Avatar card
-        state.currentUser?.let { user ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    UserAvatar(
-                        displayName = user.displayName,
-                        avatarUrl = user.avatarUrl,
-                        size = 60.dp,
-                        showEditBadge = true,
-                        borderColor = MaterialTheme.colorScheme.primary,
-                        onClick = onCustomizeAvatar
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = user.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        user.email?.let {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = group.name,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
+            availableTabs.forEach { tab ->
+                Tab(
+                    selected = tab == activeTab,
+                    onClick = { selectedTab = tab },
+                    text = { Text(tab.label) }
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            when (activeTab) {
+                SettingsTab.GROUP -> {
+                    // Participant's own prayer location (editable by every member)
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("My Prayer Location & Times", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = it,
+                                text = if (group.myLocation.usesGroupDefault) {
+                                    "Currently using the group default (${group.myLocation.timezone}). Pick your own city if you live elsewhere."
+                                } else {
+                                    "Using your personal location (${group.myLocation.timezone})."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                    }
-                    FilledTonalButton(onClick = onCustomizeAvatar) {
-                        Text("Edit Avatar")
-                    }
-                }
-            }
-        }
 
-        AppSettingsCard(
-            themeMode = state.themeMode,
-            onThemeModeChanged = onThemeModeChanged
-        )
-
-        // Participant's own prayer location (editable by every member)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("My Prayer Location & Times", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = if (group.myLocation.usesGroupDefault) {
-                        "Currently using the group default (${group.myLocation.timezone}). Set your own city if you live elsewhere."
-                    } else {
-                        "Using your personal location (${group.myLocation.timezone})."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DEFAULT_CITY_PRESETS.filter { it.name != "Custom" }.forEach { preset ->
-                        FilterChip(
-                            selected = myTzText == preset.timezone &&
-                                myLatText.toDoubleOrNull() == preset.latitude &&
-                                myLonText.toDoubleOrNull() == preset.longitude,
-                            onClick = {
-                                myLatText = preset.latitude.toString()
-                                myLonText = preset.longitude.toString()
-                                myTzText = preset.timezone
-                                myMethod = preset.method
-                            },
-                            label = { Text(preset.name) }
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = myLatText,
-                        onValueChange = { myLatText = it },
-                        label = { Text("Latitude") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = myLonText,
-                        onValueChange = { myLonText = it },
-                        label = { Text("Longitude") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                OutlinedTextField(
-                    value = myTzText,
-                    onValueChange = { myTzText = it },
-                    label = { Text("Timezone (IANA)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                ExposedDropdownMenuBox(
-                    expanded = myMethodExpanded,
-                    onExpandedChange = { myMethodExpanded = !myMethodExpanded }
-                ) {
-                    OutlinedTextField(
-                        value = myMethod.label,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Calculation Method") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = myMethodExpanded) },
-                        modifier = Modifier
-                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = myMethodExpanded,
-                        onDismissRequest = { myMethodExpanded = false }
-                    ) {
-                        CalculationMethodOption.entries.forEach { opt ->
-                            DropdownMenuItem(
-                                text = { Text(opt.label) },
-                                onClick = {
-                                    myMethod = opt
-                                    myMethodExpanded = false
-                                }
+                            LocationEditorFields(
+                                latText = myLatText,
+                                lonText = myLonText,
+                                timezone = myTzText,
+                                method = myMethod,
+                                madhab = myMadhab,
+                                onLatChange = { myLatText = it },
+                                onLonChange = { myLonText = it },
+                                onTimezoneChange = { myTzText = it },
+                                onMethodChange = { myMethod = it },
+                                onMadhabChange = { myMadhab = it }
                             )
-                        }
-                    }
-                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MadhabOption.entries.forEach { m ->
-                        FilterChip(
-                            selected = myMadhab == m,
-                            onClick = { myMadhab = m },
-                            label = { Text(m.label) }
-                        )
-                    }
-                }
-
-                val myLat = myLatText.toDoubleOrNull()
-                val myLon = myLonText.toDoubleOrNull()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            if (myLat != null && myLon != null && myTzText.isNotBlank()) {
-                                onSaveMyLocation(myLat, myLon, myTzText.trim(), myMethod, myMadhab)
+                            val myLat = myLatText.trim().replace(',', '.').toDoubleOrNull()
+                            val myLon = myLonText.trim().replace(',', '.').toDoubleOrNull()
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (myLat != null && myLon != null && myTzText.isNotBlank()) {
+                                            onSaveMyLocation(myLat, myLon, myTzText.trim(), myMethod, myMadhab)
+                                        }
+                                    },
+                                    enabled = !state.isLoading && myLat != null && myLon != null && myTzText.isNotBlank(),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Save My Location")
+                                }
+                                if (!group.myLocation.usesGroupDefault) {
+                                    OutlinedButton(
+                                        onClick = onResetMyLocation,
+                                        enabled = !state.isLoading,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Use Default")
+                                    }
+                                }
                             }
-                        },
-                        enabled = !state.isLoading && myLat != null && myLon != null && myTzText.isNotBlank(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Save My Location")
-                    }
-                    if (!group.myLocation.usesGroupDefault) {
-                        OutlinedButton(
-                            onClick = onResetMyLocation,
-                            enabled = !state.isLoading,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Use Default")
                         }
                     }
-                }
-            }
-        }
 
-        // Invite card (Admin)
-        if (group.isAdmin) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Invite Siblings", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Create an invite link to add other devices to \"${group.name}\".",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = onGenerateInvite,
-                        enabled = !state.isLoading,
+                    // Members list
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Members (${group.members.size})",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            group.members.forEach { member ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        UserAvatar(
+                                            displayName = member.displayName,
+                                            avatarUrl = member.avatarUrl,
+                                            size = 40.dp
+                                        )
+                                        Column {
+                                            Text(member.displayName, fontWeight = FontWeight.Medium)
+                                            val locLabel = if (member.hasCustomLocation) {
+                                                "${member.timezone} (Custom)"
+                                            } else {
+                                                member.timezone
+                                            }
+                                            Text(
+                                                text = listOfNotNull(member.email, locLabel).joinToString(" • "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (member.role == "admin") "Admin (Competing)" else "Member",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Read-only scoring rules for non-admin members (admins configure them in the Admin tab)
+                    if (!group.isAdmin) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text("Scoring Rules", style = MaterialTheme.typography.titleMedium)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    PrayerName.entries.forEach { p ->
+                                        FilterChip(
+                                            selected = selectedPrayer == p,
+                                            onClick = { selectedPrayer = p },
+                                            label = { Text(p.label) }
+                                        )
+                                    }
+                                }
+                                PrayerScoringSummary(
+                                    prayer = selectedPrayer,
+                                    rule = editableScoring.ruleFor(selectedPrayer),
+                                    latePoints = editableScoring.latePoints
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onSwitchGroup,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Generate Invite Link")
+                        Text("Switch Group")
+                    }
+                }
+
+                SettingsTab.ADMIN -> {
+                    // Invite card (Admin)
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Invite Siblings", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Create an invite link to add other devices to \"${group.name}\".",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = onGenerateInvite,
+                                enabled = !state.isLoading,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Generate Invite Link")
+                            }
+
+                            state.latestInvite?.let { invite ->
+                                HorizontalDivider()
+                                Text(
+                                    text = "Code: ${invite.code}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Web Link: ${invite.webLink}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "App Deep Link: ${invite.appLink}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            val shareText =
+                                                "Join our Salawat group \"${group.name}\"!\n" +
+                                                    "Open link: ${invite.webLink}\n" +
+                                                    "Or app link: ${invite.appLink}\n" +
+                                                    "Invite code: ${invite.code}"
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, "Share Salawat Invite"))
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Share Link")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cb.setPrimaryClip(ClipData.newPlainText("Salawat Invite", invite.appLink))
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Copy Link")
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    state.latestInvite?.let { invite ->
-                        HorizontalDivider()
-                        Text(
-                            text = "Code: ${invite.code}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Web Link: ${invite.webLink}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = "App Deep Link: ${invite.appLink}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    val shareText =
-                                        "Join our Salawat group \"${group.name}\"!\n" +
-                                            "Open link: ${invite.webLink}\n" +
-                                            "Or app link: ${invite.appLink}\n" +
-                                            "Invite code: ${invite.code}"
-                                    val intent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, shareText)
-                                    }
-                                    context.startActivity(Intent.createChooser(intent, "Share Salawat Invite"))
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Share Link")
+                    // Scoring configuration (Admin)
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("Scoring Configuration", style = MaterialTheme.typography.titleMedium)
+
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                PrayerName.entries.forEach { p ->
+                                    FilterChip(
+                                        selected = selectedPrayer == p,
+                                        onClick = { selectedPrayer = p },
+                                        label = { Text(p.label) }
+                                    )
+                                }
                             }
+
+                            val currentRule = editableScoring.ruleFor(selectedPrayer)
+                            PrayerScoringEditor(
+                                prayer = selectedPrayer,
+                                rule = currentRule,
+                                latePoints = editableScoring.latePoints,
+                                onRuleChange = { updatedRule ->
+                                    editableScoring = editableScoring.withRule(selectedPrayer, updatedRule)
+                                },
+                                onLatePointsChange = { newLate ->
+                                    editableScoring = editableScoring.copy(latePoints = newLate)
+                                }
+                            )
+                            Button(
+                                onClick = { onSaveScoring(editableScoring) },
+                                enabled = !state.isLoading,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Save Scoring Rules")
+                            }
+                        }
+                    }
+
+                    // Group default location & calculation settings (Admin)
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Group Default Location & Method", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Used as the default for members who haven't set their own location.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = groupName,
+                                onValueChange = { groupName = it },
+                                label = { Text("Group Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            LocationEditorFields(
+                                latText = latText,
+                                lonText = lonText,
+                                timezone = tzText,
+                                method = method,
+                                madhab = madhab,
+                                onLatChange = { latText = it },
+                                onLonChange = { lonText = it },
+                                onTimezoneChange = { tzText = it },
+                                onMethodChange = { method = it },
+                                onMadhabChange = { madhab = it }
+                            )
+                            val lat = latText.trim().replace(',', '.').toDoubleOrNull()
+                            val lon = lonText.trim().replace(',', '.').toDoubleOrNull()
                             OutlinedButton(
                                 onClick = {
-                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cb.setPrimaryClip(ClipData.newPlainText("Salawat Invite", invite.appLink))
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Copy Link")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Members list
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Members (${group.members.size})",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                group.members.forEach { member ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            UserAvatar(
-                                displayName = member.displayName,
-                                avatarUrl = member.avatarUrl,
-                                size = 40.dp
-                            )
-                            Column {
-                                Text(member.displayName, fontWeight = FontWeight.Medium)
-                                val locLabel = if (member.hasCustomLocation) {
-                                    "${member.timezone} (Custom)"
-                                } else {
-                                    member.timezone
-                                }
-                                Text(
-                                    text = listOfNotNull(member.email, locLabel).joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Text(
-                            text = if (member.role == "admin") "Admin (Competing)" else "Member",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
-
-        // Scoring editor (Admin editable, Member read-only)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = if (group.isAdmin) "Scoring Configuration (Admin)" else "Scoring Rules",
-                    style = MaterialTheme.typography.titleMedium
-                )
-
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PrayerName.entries.forEach { p ->
-                        FilterChip(
-                            selected = selectedPrayer == p,
-                            onClick = { selectedPrayer = p },
-                            label = { Text(p.label) }
-                        )
-                    }
-                }
-
-                val currentRule = editableScoring.ruleFor(selectedPrayer)
-                if (group.isAdmin) {
-                    PrayerScoringEditor(
-                        prayer = selectedPrayer,
-                        rule = currentRule,
-                        latePoints = editableScoring.latePoints,
-                        onRuleChange = { updatedRule ->
-                            editableScoring = editableScoring.withRule(selectedPrayer, updatedRule)
-                        },
-                        onLatePointsChange = { newLate ->
-                            editableScoring = editableScoring.copy(latePoints = newLate)
-                        }
-                    )
-                    Button(
-                        onClick = { onSaveScoring(editableScoring) },
-                        enabled = !state.isLoading,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Save Scoring Rules")
-                    }
-                } else {
-                    PrayerScoringSummary(
-                        prayer = selectedPrayer,
-                        rule = currentRule,
-                        latePoints = editableScoring.latePoints
-                    )
-                }
-            }
-        }
-
-        // Location & calculation settings (Admin)
-        if (group.isAdmin) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Group Default Location & Method (Admin)", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Used as the default for members who haven't set their own location.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DEFAULT_CITY_PRESETS.filter { it.name != "Custom" }.forEach { preset ->
-                            FilterChip(
-                                selected = tzText == preset.timezone &&
-                                    latText.toDoubleOrNull() == preset.latitude &&
-                                    lonText.toDoubleOrNull() == preset.longitude,
-                                onClick = {
-                                    latText = preset.latitude.toString()
-                                    lonText = preset.longitude.toString()
-                                    tzText = preset.timezone
-                                    method = preset.method
-                                },
-                                label = { Text(preset.name) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = groupName,
-                        onValueChange = { groupName = it },
-                        label = { Text("Group Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = latText,
-                            onValueChange = { latText = it },
-                            label = { Text("Latitude") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = lonText,
-                            onValueChange = { lonText = it },
-                            label = { Text("Longitude") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = tzText,
-                        onValueChange = { tzText = it },
-                        label = { Text("Timezone (IANA)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    ExposedDropdownMenuBox(
-                        expanded = methodExpanded,
-                        onExpandedChange = { methodExpanded = !methodExpanded }
-                    ) {
-                        OutlinedTextField(
-                            value = method.label,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Calculation Method") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = methodExpanded) },
-                            modifier = Modifier
-                                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth()
-                        )
-                        ExposedDropdownMenu(
-                            expanded = methodExpanded,
-                            onDismissRequest = { methodExpanded = false }
-                        ) {
-                            CalculationMethodOption.entries.forEach { opt ->
-                                DropdownMenuItem(
-                                    text = { Text(opt.label) },
-                                    onClick = {
-                                        method = opt
-                                        methodExpanded = false
+                                    if (groupName.isNotBlank() && lat != null && lon != null && tzText.isNotBlank()) {
+                                        onSaveGroupDetails(groupName.trim(), lat, lon, tzText.trim(), method, madhab)
                                     }
-                                )
+                                },
+                                enabled = !state.isLoading && groupName.isNotBlank() && lat != null && lon != null && tzText.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Save Group Defaults")
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MadhabOption.entries.forEach { m ->
-                            FilterChip(
-                                selected = madhab == m,
-                                onClick = { madhab = m },
-                                label = { Text(m.label) }
+                }
+
+                SettingsTab.APP -> {
+                    AppSettingsCard(
+                        themeMode = state.themeMode,
+                        onThemeModeChanged = onThemeModeChanged
+                    )
+
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Account & Server", style = MaterialTheme.typography.titleMedium)
+                            state.currentUser?.let { user ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    UserAvatar(
+                                        displayName = user.displayName,
+                                        avatarUrl = user.avatarUrl,
+                                        size = 56.dp,
+                                        showEditBadge = true,
+                                        borderColor = MaterialTheme.colorScheme.primary,
+                                        onClick = onCustomizeAvatar
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(user.displayName, fontWeight = FontWeight.Medium)
+                                        user.email?.let {
+                                            Text(
+                                                text = it,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    FilledTonalButton(onClick = onCustomizeAvatar) {
+                                        Text("Edit Avatar")
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Server: ${state.serverUrl}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                    }
-                    val lat = latText.toDoubleOrNull()
-                    val lon = lonText.toDoubleOrNull()
-                    OutlinedButton(
-                        onClick = {
-                            if (groupName.isNotBlank() && lat != null && lon != null && tzText.isNotBlank()) {
-                                onSaveGroupDetails(groupName.trim(), lat, lon, tzText.trim(), method, madhab)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onSwitchGroup,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("All Groups")
+                                }
+                                OutlinedButton(
+                                    onClick = onSignOut,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Sign Out")
+                                }
                             }
-                        },
-                        enabled = !state.isLoading && groupName.isNotBlank() && lat != null && lon != null && tzText.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Save Location & Method")
+                        }
                     }
                 }
             }
-        }
 
-        // Account footer
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = onSwitchGroup,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("All Groups")
-            }
-            OutlinedButton(
-                onClick = onSignOut,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Sign Out")
-            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 

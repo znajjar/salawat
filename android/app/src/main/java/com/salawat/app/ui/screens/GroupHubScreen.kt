@@ -3,8 +3,6 @@ package com.salawat.app.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,16 +16,10 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,15 +33,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.salawat.app.data.CalculationMethodOption
-import com.salawat.app.data.DEFAULT_CITY_PRESETS
 import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.ThemeMode
+import com.salawat.app.data.WorldCities
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.AppSettingsDialog
+import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.UserAvatar
-import java.time.ZoneId
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupHubScreen(
     state: SalawatUiState,
@@ -227,20 +219,18 @@ fun GroupHubScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateGroupDialog(
     onDismiss: () -> Unit,
     onCreate: (String, Double, Double, String, CalculationMethodOption, MadhabOption) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var selectedPreset by remember { mutableStateOf(DEFAULT_CITY_PRESETS.first()) }
-    var latText by remember { mutableStateOf(selectedPreset.latitude.toString()) }
-    var lonText by remember { mutableStateOf(selectedPreset.longitude.toString()) }
-    var tzText by remember { mutableStateOf(ZoneId.systemDefault().id) }
-    var method by remember { mutableStateOf(selectedPreset.method) }
+    var latText by remember { mutableStateOf(WorldCities.DEFAULT.latitude.toString()) }
+    var lonText by remember { mutableStateOf(WorldCities.DEFAULT.longitude.toString()) }
+    var tzText by remember { mutableStateOf(WorldCities.DEFAULT.timezone) }
+    var method by remember { mutableStateOf(WorldCities.DEFAULT.suggestedMethod) }
     var madhab by remember { mutableStateOf(MadhabOption.SHAFI) }
-    var methodMenuExpanded by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -259,95 +249,29 @@ fun CreateGroupDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("City Preset", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DEFAULT_CITY_PRESETS.forEach { preset ->
-                        FilterChip(
-                            selected = selectedPreset.name == preset.name,
-                            onClick = {
-                                selectedPreset = preset
-                                if (preset.name != "Custom") {
-                                    latText = preset.latitude.toString()
-                                    lonText = preset.longitude.toString()
-                                    tzText = preset.timezone
-                                    method = preset.method
-                                }
-                            },
-                            label = { Text(preset.name) }
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = latText,
-                        onValueChange = { latText = it },
-                        label = { Text("Latitude") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = lonText,
-                        onValueChange = { lonText = it },
-                        label = { Text("Longitude") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                OutlinedTextField(
-                    value = tzText,
-                    onValueChange = { tzText = it },
-                    label = { Text("Timezone (IANA)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = "Default group location (each participant can set their own city later)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                ExposedDropdownMenuBox(
-                    expanded = methodMenuExpanded,
-                    onExpandedChange = { methodMenuExpanded = !methodMenuExpanded }
-                ) {
-                    OutlinedTextField(
-                        value = method.label,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Calculation Method") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = methodMenuExpanded) },
-                        modifier = Modifier
-                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = methodMenuExpanded,
-                        onDismissRequest = { methodMenuExpanded = false }
-                    ) {
-                        CalculationMethodOption.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                onClick = {
-                                    method = option
-                                    methodMenuExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Text("Asr Madhab", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MadhabOption.entries.forEach { m ->
-                        FilterChip(
-                            selected = madhab == m,
-                            onClick = { madhab = m },
-                            label = { Text(m.label) }
-                        )
-                    }
-                }
+                LocationEditorFields(
+                    latText = latText,
+                    lonText = lonText,
+                    timezone = tzText,
+                    method = method,
+                    madhab = madhab,
+                    onLatChange = { latText = it },
+                    onLonChange = { lonText = it },
+                    onTimezoneChange = { tzText = it },
+                    onMethodChange = { method = it },
+                    onMadhabChange = { madhab = it }
+                )
             }
         },
         confirmButton = {
-            val lat = latText.toDoubleOrNull()
-            val lon = lonText.toDoubleOrNull()
+            val lat = latText.trim().replace(',', '.').toDoubleOrNull()
+            val lon = lonText.trim().replace(',', '.').toDoubleOrNull()
             Button(
                 onClick = {
                     if (name.isNotBlank() && lat != null && lon != null && tzText.isNotBlank()) {

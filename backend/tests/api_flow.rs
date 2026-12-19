@@ -246,10 +246,10 @@ async fn per_participant_locations_warsaw_and_amman() {
         Some(&admin_token),
         Some(json!({
             "name": "Family",
-            "latitude": 31.9539,
-            "longitude": 35.9106,
+            "latitude": 31.9500,
+            "longitude": 35.9450,
             "timezone": "Asia/Amman",
-            "calculation_method": "muslim_world_league",
+            "calculation_method": "jordan_awqaf",
             "madhab": "shafi"
         })),
     )

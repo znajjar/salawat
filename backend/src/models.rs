@@ -46,6 +46,7 @@ impl PrayerName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CalculationMethodDto {
+    JordanAwqaf,
     MuslimWorldLeague,
     NorthAmerica,
     UmmAlQura,
@@ -63,6 +64,7 @@ pub enum CalculationMethodDto {
 impl CalculationMethodDto {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::JordanAwqaf => "jordan_awqaf",
             Self::MuslimWorldLeague => "muslim_world_league",
             Self::NorthAmerica => "north_america",
             Self::UmmAlQura => "umm_al_qura",
@@ -80,6 +82,7 @@ impl CalculationMethodDto {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "jordan_awqaf" => Some(Self::JordanAwqaf),
             "muslim_world_league" => Some(Self::MuslimWorldLeague),
             "north_america" => Some(Self::NorthAmerica),
             "umm_al_qura" => Some(Self::UmmAlQura),
@@ -96,20 +99,21 @@ impl CalculationMethodDto {
         }
     }
 
-    pub fn to_salah_method(self) -> salah::Method {
+    pub fn to_salah_method(self) -> Option<salah::Method> {
         match self {
-            Self::MuslimWorldLeague => salah::Method::MuslimWorldLeague,
-            Self::NorthAmerica => salah::Method::NorthAmerica,
-            Self::UmmAlQura => salah::Method::UmmAlQura,
-            Self::Egyptian => salah::Method::Egyptian,
-            Self::Karachi => salah::Method::Karachi,
-            Self::Dubai => salah::Method::Dubai,
-            Self::MoonsightingCommittee => salah::Method::MoonsightingCommittee,
-            Self::Kuwait => salah::Method::Kuwait,
-            Self::Qatar => salah::Method::Qatar,
-            Self::Singapore => salah::Method::Singapore,
-            Self::Tehran => salah::Method::Tehran,
-            Self::Turkey => salah::Method::Turkey,
+            Self::JordanAwqaf => None,
+            Self::MuslimWorldLeague => Some(salah::Method::MuslimWorldLeague),
+            Self::NorthAmerica => Some(salah::Method::NorthAmerica),
+            Self::UmmAlQura => Some(salah::Method::UmmAlQura),
+            Self::Egyptian => Some(salah::Method::Egyptian),
+            Self::Karachi => Some(salah::Method::Karachi),
+            Self::Dubai => Some(salah::Method::Dubai),
+            Self::MoonsightingCommittee => Some(salah::Method::MoonsightingCommittee),
+            Self::Kuwait => Some(salah::Method::Kuwait),
+            Self::Qatar => Some(salah::Method::Qatar),
+            Self::Singapore => Some(salah::Method::Singapore),
+            Self::Tehran => Some(salah::Method::Tehran),
+            Self::Turkey => Some(salah::Method::Turkey),
         }
     }
 }
