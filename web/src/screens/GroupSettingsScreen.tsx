@@ -76,9 +76,9 @@ interface SectionDef {
 }
 
 const ALL_SECTIONS: readonly SectionDef[] = [
-  { id: 'group', label: 'Group', subtitle: 'Location, members & rules', Icon: Users },
+  { id: 'group', label: 'Group', subtitle: 'Members, rules & actions', Icon: Users },
   { id: 'admin', label: 'Admin', subtitle: 'Invites, scoring & defaults', Icon: ShieldCheck },
-  { id: 'app', label: 'App', subtitle: 'Reminders, theme & account', Icon: SlidersHorizontal },
+  { id: 'app', label: 'App', subtitle: 'Location, reminders & theme', Icon: SlidersHorizontal },
 ];
 
 function validateCoordinates(lat: number | null, lon: number | null, tz: string): string | null {
@@ -460,93 +460,7 @@ export const GroupSettingsScreen: React.FC = () => {
           {/* ================= GROUP SECTION ================= */}
           {activeSection === 'group' && (
             <>
-              {/* 1. My Prayer Location & Times */}
-              <section className="card settings-card-stack">
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <MapPin size={18} className="text-primary" aria-hidden="true" />
-                    <h2 className="ss-section-title">My Prayer Location &amp; Times</h2>
-                  </div>
-                  <span
-                    className={`badge ${
-                      activeGroup.my_location.uses_group_default
-                        ? 'badge-secondary'
-                        : 'badge-primary'
-                    }`}
-                    style={{ fontSize: 12 }}
-                  >
-                    {activeGroup.my_location.uses_group_default
-                      ? `Group Default (${activeGroup.my_location.timezone})`
-                      : `Personal (${activeGroup.my_location.timezone})`}
-                  </span>
-                </div>
-
-                <p className="field-hint" style={{ margin: 0 }}>
-                  {activeGroup.my_location.uses_group_default
-                    ? `Using group default (${activeGroup.my_location.timezone}). Pick your own city if you live elsewhere.`
-                    : `Using your personal location (${activeGroup.my_location.timezone}).`}
-                </p>
-
-                <LocationEditor
-                  latText={myLatText}
-                  lonText={myLonText}
-                  timezone={myTz}
-                  method={myMethod}
-                  madhab={myMadhab}
-                  onLatChange={(v) => {
-                    setMyLatText(v);
-                    setMyLocError(null);
-                  }}
-                  onLonChange={(v) => {
-                    setMyLonText(v);
-                    setMyLocError(null);
-                  }}
-                  onTimezoneChange={(v) => {
-                    setMyTz(v);
-                    setMyLocError(null);
-                  }}
-                  onMethodChange={setMyMethod}
-                  onMadhabChange={setMyMadhab}
-                  showGeolocation
-                />
-
-                {myLocError && (
-                  <p className="field-hint text-error" role="alert" style={{ margin: 0 }}>
-                    {myLocError}
-                  </p>
-                )}
-
-                <div className="settings-btn-row">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void handleSaveMyLocation()}
-                    disabled={isLoading}
-                  >
-                    Save My Location
-                  </button>
-                  {!activeGroup.my_location.uses_group_default && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => void resetMyLocation()}
-                      disabled={isLoading}
-                    >
-                      Use Default
-                    </button>
-                  )}
-                </div>
-              </section>
-
-              {/* 2. Members List */}
+              {/* 1. Members List */}
               <section className="card settings-card-stack">
                 <h2 className="ss-section-title">Members ({activeGroup.members.length})</h2>
                 <div className="member-list">
@@ -892,7 +806,93 @@ export const GroupSettingsScreen: React.FC = () => {
           {/* ================= APP SECTION ================= */}
           {activeSection === 'app' && (
             <>
-              {/* 1. Prayer-End Reminder Notifications */}
+              {/* 1. My Prayer Location & Times */}
+              <section className="card settings-card-stack">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <MapPin size={18} className="text-primary" aria-hidden="true" />
+                    <h2 className="ss-section-title">My Prayer Location &amp; Times</h2>
+                  </div>
+                  <span
+                    className={`badge ${
+                      activeGroup.my_location.uses_group_default
+                        ? 'badge-secondary'
+                        : 'badge-primary'
+                    }`}
+                    style={{ fontSize: 12 }}
+                  >
+                    {activeGroup.my_location.uses_group_default
+                      ? `Group Default (${activeGroup.my_location.timezone})`
+                      : `Personal (${activeGroup.my_location.timezone})`}
+                  </span>
+                </div>
+
+                <p className="field-hint" style={{ margin: 0 }}>
+                  {activeGroup.my_location.uses_group_default
+                    ? `Using group default (${activeGroup.my_location.timezone}). Pick your own city if you live elsewhere.`
+                    : `Using your personal location (${activeGroup.my_location.timezone}).`}
+                </p>
+
+                <LocationEditor
+                  latText={myLatText}
+                  lonText={myLonText}
+                  timezone={myTz}
+                  method={myMethod}
+                  madhab={myMadhab}
+                  onLatChange={(v) => {
+                    setMyLatText(v);
+                    setMyLocError(null);
+                  }}
+                  onLonChange={(v) => {
+                    setMyLonText(v);
+                    setMyLocError(null);
+                  }}
+                  onTimezoneChange={(v) => {
+                    setMyTz(v);
+                    setMyLocError(null);
+                  }}
+                  onMethodChange={setMyMethod}
+                  onMadhabChange={setMyMadhab}
+                  showGeolocation
+                />
+
+                {myLocError && (
+                  <p className="field-hint text-error" role="alert" style={{ margin: 0 }}>
+                    {myLocError}
+                  </p>
+                )}
+
+                <div className="settings-btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleSaveMyLocation()}
+                    disabled={isLoading}
+                  >
+                    Save My Location
+                  </button>
+                  {!activeGroup.my_location.uses_group_default && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void resetMyLocation()}
+                      disabled={isLoading}
+                    >
+                      Use Default
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* 2. Prayer-End Reminder Notifications */}
               <ReminderSettingsCard
                 enabled={remindersEnabled}
                 minutesBeforeEnd={reminderMinutesBeforeEnd}

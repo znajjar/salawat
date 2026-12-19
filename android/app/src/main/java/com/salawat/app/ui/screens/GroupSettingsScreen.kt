@@ -193,63 +193,6 @@ fun GroupSettingsScreen(
         ) {
             when (activeTab) {
                 SettingsTab.GROUP -> {
-                    // Participant's own prayer location (editable by every member)
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("My Prayer Location & Times", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = if (group.myLocation.usesGroupDefault) {
-                                    "Currently using the group default (${group.myLocation.timezone}). Pick your own city if you live elsewhere."
-                                } else {
-                                    "Using your personal location (${group.myLocation.timezone})."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            LocationEditorFields(
-                                latText = myLatText,
-                                lonText = myLonText,
-                                timezone = myTzText,
-                                method = myMethod,
-                                madhab = myMadhab,
-                                onLatChange = { myLatText = it },
-                                onLonChange = { myLonText = it },
-                                onTimezoneChange = { myTzText = it },
-                                onMethodChange = { myMethod = it },
-                                onMadhabChange = { myMadhab = it }
-                            )
-
-                            val myLat = myLatText.trim().replace(',', '.').toDoubleOrNull()
-                            val myLon = myLonText.trim().replace(',', '.').toDoubleOrNull()
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        if (myLat != null && myLon != null && myTzText.isNotBlank()) {
-                                            onSaveMyLocation(myLat, myLon, myTzText.trim(), myMethod, myMadhab)
-                                        }
-                                    },
-                                    enabled = !state.isLoading && myLat != null && myLon != null && myTzText.isNotBlank(),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Save My Location")
-                                }
-                                if (!group.myLocation.usesGroupDefault) {
-                                    OutlinedButton(
-                                        onClick = onResetMyLocation,
-                                        enabled = !state.isLoading,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("Use Default")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // Members list
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
@@ -529,6 +472,63 @@ fun GroupSettingsScreen(
                 }
 
                 SettingsTab.APP -> {
+                    // Participant's own prayer location (editable by every member)
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("My Prayer Location & Times", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = if (group.myLocation.usesGroupDefault) {
+                                    "Currently using the group default (${group.myLocation.timezone}). Pick your own city if you live elsewhere."
+                                } else {
+                                    "Using your personal location (${group.myLocation.timezone})."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            LocationEditorFields(
+                                latText = myLatText,
+                                lonText = myLonText,
+                                timezone = myTzText,
+                                method = myMethod,
+                                madhab = myMadhab,
+                                onLatChange = { myLatText = it },
+                                onLonChange = { myLonText = it },
+                                onTimezoneChange = { myTzText = it },
+                                onMethodChange = { myMethod = it },
+                                onMadhabChange = { myMadhab = it }
+                            )
+
+                            val myLat = myLatText.trim().replace(',', '.').toDoubleOrNull()
+                            val myLon = myLonText.trim().replace(',', '.').toDoubleOrNull()
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (myLat != null && myLon != null && myTzText.isNotBlank()) {
+                                            onSaveMyLocation(myLat, myLon, myTzText.trim(), myMethod, myMadhab)
+                                        }
+                                    },
+                                    enabled = !state.isLoading && myLat != null && myLon != null && myTzText.isNotBlank(),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Save My Location")
+                                }
+                                if (!group.myLocation.usesGroupDefault) {
+                                    OutlinedButton(
+                                        onClick = onResetMyLocation,
+                                        enabled = !state.isLoading,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Use Default")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     ReminderSettingsCard(
                         enabled = state.remindersEnabled,
                         minutesBeforeEnd = state.reminderMinutesBeforeEnd,
