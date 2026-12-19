@@ -20,6 +20,7 @@ fn base_config() -> Config {
         port: 0,
         db_path: ":memory:".to_string(),
         public_base_url: "http://localhost:8080".to_string(),
+        pwa_base_url: None,
         google_client_id: None,
         allow_dev_auth: true,
         static_dir: None,
@@ -942,4 +943,133 @@ async fn static_dir_serves_pwa_assets_spa_fallback_and_headers() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let parsed: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(parsed["error"], "Not found");
+}
+
+#[tokio::test]
+async fn separate_pwa_subdomain_invites_and_landing_page() {
+    let mut cfg = base_config();
+    cfg.public_base_url = "https://hudhud.znajjar.dev".to_string();
+    cfg.pwa_base_url = Some("https://salawat.znajjar.dev".to_string());
+    let (_, app) = test_app_with_config(cfg);
+
+    let (status, admin_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Zeyad", "email": "zeyad@znajjar.dev" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let admin_token = admin_auth["token"].as_str().unwrap().to_string();
+
+    let (status, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&admin_token),
+        Some(json!({
+            "name": "Split Domain Family",
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let (status, invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let code = invite["code"].as_str().unwrap().to_string();
+    let expected_web_link = format!("https://salawat.znajjar.dev/join/{code}");
+    let expected_app_link =
+        format!("salawat://join?code={code}&server=https%3A%2F%2Fsalawat.znajjar.dev");
+    assert_eq!(invite["web_link"], expected_web_link.as_str());
+    assert_eq!(invite["app_link"], expected_app_link.as_str());
+
+    // Fallback server-rendered GET /join/{code} (STATIC_DIR unset) links to both PWA and Android app
+    let (status, _, bytes) =
+        send_request(&app, Method::GET, &format!("/join/{code}"), &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&bytes);
+    let expected_html_app_link =
+        format!("salawat://join?code={code}&amp;server=https%3A%2F%2Fsalawat.znajjar.dev");
+    assert!(html.contains(expected_web_link.as_str()));
+    assert!(html.contains("Open in Salawat Web (iPhone / iPad)"));
+    assert!(html.contains("Open in Salawat Android App"));
+    assert!(html.contains(expected_html_app_link.as_str()));
+    assert!(html.contains("https://hudhud.znajjar.dev"));
+}
+
+#[tokio::test]
+async fn default_invite_links_and_landing_page_without_pwa_base_url() {
+    let mut cfg = base_config();
+    cfg.public_base_url = "https://hudhud.znajjar.dev".to_string();
+    cfg.pwa_base_url = None;
+    let (_, app) = test_app_with_config(cfg);
+
+    let (status, admin_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Tariq", "email": "tariq@example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let admin_token = admin_auth["token"].as_str().unwrap().to_string();
+
+    let (status, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&admin_token),
+        Some(json!({
+            "name": "Same Origin Family",
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let (status, invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let code = invite["code"].as_str().unwrap().to_string();
+    let expected_web_link = format!("https://hudhud.znajjar.dev/join/{code}");
+    let expected_app_link =
+        format!("salawat://join?code={code}&server=https%3A%2F%2Fhudhud.znajjar.dev");
+    assert_eq!(invite["web_link"], expected_web_link.as_str());
+    assert_eq!(invite["app_link"], expected_app_link.as_str());
+
+    let (status, _, bytes) =
+        send_request(&app, Method::GET, &format!("/join/{code}"), &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&bytes);
+    let expected_html_app_link =
+        format!("salawat://join?code={code}&amp;server=https%3A%2F%2Fhudhud.znajjar.dev");
+    assert!(html.contains("Open in Salawat App"));
+    assert!(!html.contains("Open in Salawat Web (iPhone / iPad)"));
+    assert!(html.contains(expected_html_app_link.as_str()));
 }

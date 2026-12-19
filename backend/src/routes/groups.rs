@@ -552,8 +552,9 @@ pub async fn create_invite(
         Ok(())
     })?;
 
-    let encoded_server = url_encode(&state.config.public_base_url);
-    let web_link = format!("{}/join/{}", state.config.public_base_url, code);
+    let invite_base = state.config.effective_pwa_base_url();
+    let encoded_server = url_encode(invite_base);
+    let web_link = format!("{invite_base}/join/{code}");
     let app_link = format!("salawat://join?code={code}&server={encoded_server}");
 
     Ok((

@@ -207,6 +207,7 @@ mod tests {
             port: 0,
             db_path: ":memory:".to_string(),
             public_base_url: "http://localhost:8080".to_string(),
+            pwa_base_url: None,
             google_client_id: None,
             allow_dev_auth: true,
             static_dir: None,

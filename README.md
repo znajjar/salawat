@@ -45,7 +45,38 @@ docker run -d \
 ```
 *(Need an API-only image without the PWA? `backend/Dockerfile` remains available for backend-only builds from `backend/`.)*
 
-### Option B: Cargo (native binary)
+### Option B: Separate Subdomain Deployment (Docker on VPS)
+Host the Rust API backend and the standalone Salawat PWA in two separate Docker containers behind your reverse proxy (e.g., Caddy, Nginx, or Traefik) — for example, backend API on `https://hudhud.znajjar.dev` and PWA on `https://salawat.znajjar.dev`:
+
+1. **Backend API container (`backend/Dockerfile`)** — runs API-only (`STATIC_DIR` unset) with `PWA_BASE_URL` pointing both generated invite links (`web_link` and `app_link`) and `/join/{code}` web buttons to your PWA subdomain:
+   ```bash
+   docker build -t salawat-backend ./backend
+   docker run -d \
+     --name salawat-backend \
+     -p 127.0.0.1:8080:8080 \
+     -v salawat_data:/data \
+     -e PUBLIC_BASE_URL=https://hudhud.znajjar.dev \
+     -e PWA_BASE_URL=https://salawat.znajjar.dev \
+     -e GOOGLE_CLIENT_ID=your-web-client-id.apps.googleusercontent.com \
+     -e ALLOW_DEV_AUTH=false \
+     salawat-backend
+   ```
+   Proxy `https://hudhud.znajjar.dev` → `127.0.0.1:8080`.
+
+2. **Standalone PWA container (`web/Dockerfile`)** — serves the built SPA via Nginx on container port `80` and injects `API_BASE_URL` at container startup (into `/config.js`, no rebuild required to change the backend URL):
+   ```bash
+   docker build -t salawat-web ./web
+   docker run -d \
+     --name salawat-web \
+     -p 127.0.0.1:8081:80 \
+     -e API_BASE_URL=https://hudhud.znajjar.dev \
+     salawat-web
+   ```
+   Proxy `https://salawat.znajjar.dev` → `127.0.0.1:8081` (container port `80`).
+
+3. **Google Cloud Console**: add `https://salawat.znajjar.dev` to **Authorized JavaScript origins** and `https://salawat.znajjar.dev/auth/callback` to **Authorized redirect URIs** (see Section 2 below).
+
+### Option C: Cargo (native binary)
 ```bash
 cd backend
 cp .env.example .env
@@ -64,7 +95,8 @@ cargo test
 | `HOST` | `0.0.0.0` | Listen address |
 | `PORT` | `8080` | Listen port |
 | `DB_PATH` | `./data/salawat.db` | SQLite file path |
-| `PUBLIC_BASE_URL` | `http://localhost:8080` | Public URL used in generated invite links |
+| `PUBLIC_BASE_URL` | `http://localhost:8080` | Public URL of the backend API (also used as the fallback for generated invite links when `PWA_BASE_URL` is unset) |
+| `PWA_BASE_URL` | *(unset)* | Optional public URL of a standalone PWA hosted on a separate subdomain/origin (e.g. `https://salawat.znajjar.dev`). When set, both generated invite links (`web_link` and `app_link`) and fallback `/join/{code}` web buttons point here instead of `PUBLIC_BASE_URL`. |
 | `GOOGLE_CLIENT_ID` | *(empty)* | Google Cloud OAuth 2.0 **Web** Client ID (also exposed via `GET /api/config` for the PWA) |
 | `ALLOW_DEV_AUTH` | `false` (`true` in `.env.example`) | Enables `/api/auth/dev` testing login |
 | `STATIC_DIR` | *(unset)* | Optional path to the built PWA static bundle (`../web/dist` locally, `/app/static` in Docker). When unset, runs API-only + HTML `/join/{code}` landing page. |
@@ -78,13 +110,13 @@ cargo test
 3. Create OAuth 2.0 Client IDs under **APIs & Services → Credentials**:
    - **Web application** *(shared by the Backend, PWA, and Android token audience)*:
      - Add **Authorized JavaScript origins**:
-       - `https://<your-domain>`
+       - `https://<your-pwa-domain>` *(e.g. `https://salawat.znajjar.dev` when hosting the PWA on a separate subdomain, or your combined domain if self-hosted together)*
        - `http://localhost:5173` *(optional, for local Vite PWA dev)*
      - Add **Authorized redirect URIs**:
-       - `https://<your-domain>/auth/callback` *(required for iOS/iPadOS Home Screen standalone sign-in handoff and redirect fallback)*
+       - `https://<your-pwa-domain>/auth/callback` *(e.g. `https://salawat.znajjar.dev/auth/callback` — required for iOS/iPadOS Home Screen standalone sign-in handoff and redirect fallback)*
        - `http://localhost:5173/auth/callback` *(optional, for local Vite PWA dev)*
      - Copy its Client ID:
-       - Put it in `backend/.env` as `GOOGLE_CLIENT_ID=...` (and set `ALLOW_DEV_AUTH=false` for production). The PWA reads this public Client ID dynamically from `GET /api/config` — no frontend rebuild needed.
+       - Put it in `backend/.env` as `GOOGLE_CLIENT_ID=...` (and set `ALLOW_DEV_AUTH=false` for production). The PWA reads this public Client ID dynamically from `GET /api/config` on the backend (`API_BASE_URL`) — no frontend rebuild needed.
        - Put it in `android/local.properties` as `GOOGLE_WEB_CLIENT_ID=...`.
    - **Android** *(only needed for the native Android app)*: Set package name `com.salawat.app` and your signing key's SHA-1 fingerprint (from `gradlew signingReport` or Android Studio).
 4. Rebuild the Android app so `BuildConfig.GOOGLE_WEB_CLIENT_ID` picks up the Client ID.

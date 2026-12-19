@@ -23,6 +23,7 @@ import {
   shiftDate,
   shiftMonth,
 } from '../lib/prayerTime';
+import { getApiBaseUrl } from '../lib/runtimeConfig';
 import {
   cacheGet,
   cacheSet,
@@ -71,6 +72,7 @@ export interface ToastMessage {
 
 export interface AppContextValue {
   api: ApiClient;
+  apiBaseUrl: string;
   platform: PlatformInfo;
   isBootstrapping: boolean;
   isLoading: boolean;
@@ -265,13 +267,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setShowAvatarStudio(false);
   }, []);
 
+  const apiBaseUrl = useMemo(() => getApiBaseUrl(), []);
+
   const api = useMemo(
     () =>
       new ApiClient({
+        baseUrl: apiBaseUrl,
         getToken: getAuthToken,
         onUnauthorized: handleUnauthorized,
       }),
-    [handleUnauthorized]
+    [apiBaseUrl, handleUnauthorized]
   );
 
   const resolvedTheme: 'light' | 'dark' =
@@ -1155,6 +1160,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const value = useMemo<AppContextValue>(
     () => ({
       api,
+      apiBaseUrl,
       platform,
       isBootstrapping,
       isLoading,
@@ -1231,6 +1237,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeGroup,
       activeTab,
       api,
+      apiBaseUrl,
       cancelStandaloneGoogleHandoff,
       changeDate,
       changeMonth,

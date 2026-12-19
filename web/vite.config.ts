@@ -17,9 +17,11 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,webmanifest}'],
         // Splash screens are large and only requested by iOS at install time;
         // exclude them from the SW precache so initial install stays tiny & fast.
-        globIgnores: ['**/splash/**'],
+        // config.js is generated at container startup for runtime API_BASE_URL overrides
+        // and must never be precached or intercepted by the SW navigateFallback.
+        globIgnores: ['**/splash/**', 'config.js', '**/config.js'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/config\.js$/],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
