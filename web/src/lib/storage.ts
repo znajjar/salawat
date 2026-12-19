@@ -6,6 +6,9 @@ const KEYS = {
   PENDING_INVITE: 'salawat_pending_invite',
   THEME_MODE: 'salawat_theme_mode',
   INSTALL_DISMISSED: 'salawat_install_banner_dismissed',
+  DEVICE_REMINDERS_ENABLED: 'salawat_device_reminders_enabled',
+  REMINDER_MINUTES: 'salawat_reminder_minutes_before_end',
+  FOREGROUND_NOTIFIED_KEYS: 'salawat_foreground_notified_keys',
   CACHE_PREFIX: 'salawat_cache_v1:',
 } as const;
 
@@ -75,6 +78,46 @@ export function setInstallBannerDismissed(dismissed: boolean): void {
   safeSet(KEYS.INSTALL_DISMISSED, dismissed ? '1' : null);
 }
 
+export function getDeviceRemindersEnabled(): boolean {
+  return safeGet(KEYS.DEVICE_REMINDERS_ENABLED) === '1';
+}
+
+export function setDeviceRemindersEnabled(enabled: boolean): void {
+  safeSet(KEYS.DEVICE_REMINDERS_ENABLED, enabled ? '1' : null);
+}
+
+export function getCachedReminderMinutes(): number {
+  const raw = safeGet(KEYS.REMINDER_MINUTES);
+  const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 120) {
+    return 15;
+  }
+  return parsed;
+}
+
+export function setCachedReminderMinutes(minutes: number): void {
+  const clamped = Math.min(120, Math.max(1, Math.round(minutes)));
+  safeSet(KEYS.REMINDER_MINUTES, String(clamped));
+}
+
+export function getForegroundNotifiedKeys(): string[] {
+  const raw = safeGet(KEYS.FOREGROUND_NOTIFIED_KEYS);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markForegroundNotifiedKey(key: string): void {
+  const current = getForegroundNotifiedKeys();
+  if (current.includes(key)) return;
+  const next = [...current.slice(-39), key];
+  safeSet(KEYS.FOREGROUND_NOTIFIED_KEYS, JSON.stringify(next));
+}
+
 interface CacheEnvelope<T> {
   savedAt: number;
   data: T;
@@ -129,5 +172,7 @@ export function clearOfflineCache(): void {
 export function clearAuthStorage(): void {
   setAuthToken(null);
   setActiveGroupId(null);
+  setDeviceRemindersEnabled(false);
+  safeSet(KEYS.FOREGROUND_NOTIFIED_KEYS, null);
   clearOfflineCache();
 }

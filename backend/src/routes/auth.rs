@@ -32,6 +32,7 @@ pub struct PublicConfigResponse {
     pub google_client_id: Option<String>,
     pub dev_auth_enabled: bool,
     pub public_base_url: String,
+    pub vapid_public_key: Option<String>,
 }
 
 pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigResponse> {
@@ -40,6 +41,7 @@ pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigRe
         google_client_id: state.config.google_client_id.clone(),
         dev_auth_enabled: state.config.allow_dev_auth,
         public_base_url: state.config.public_base_url.clone(),
+        vapid_public_key: Some(state.vapid_keys.public_key_b64.clone()),
     })
 }
 

@@ -57,6 +57,8 @@ impl Db {
                     email TEXT,
                     display_name TEXT NOT NULL,
                     avatar_url TEXT,
+                    reminder_enabled INTEGER NOT NULL DEFAULT 0,
+                    reminder_minutes_before_end INTEGER NOT NULL DEFAULT 15,
                     created_at TEXT NOT NULL
                 );
 
@@ -124,6 +126,34 @@ impl Db {
 
                 CREATE INDEX IF NOT EXISTS idx_sessions_user
                     ON sessions (user_id);
+
+                CREATE TABLE IF NOT EXISTS app_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS push_subscriptions (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT UNIQUE NOT NULL,
+                    p256dh TEXT NOT NULL,
+                    auth TEXT NOT NULL,
+                    user_agent TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user
+                    ON push_subscriptions (user_id);
+
+                CREATE TABLE IF NOT EXISTS sent_reminders (
+                    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    prayer_date TEXT NOT NULL,
+                    prayer TEXT NOT NULL CHECK(prayer IN ('fajr', 'dhuhr', 'asr', 'maghrib', 'isha')),
+                    sent_at TEXT NOT NULL,
+                    PRIMARY KEY (group_id, user_id, prayer_date, prayer)
+                );
                 ",
             )?;
 
@@ -133,6 +163,15 @@ impl Db {
             Self::ensure_column(conn, "group_members", "timezone", "TEXT")?;
             Self::ensure_column(conn, "group_members", "calculation_method", "TEXT")?;
             Self::ensure_column(conn, "group_members", "madhab", "TEXT")?;
+
+            // Backwards-compatible migration for reminder settings on existing databases.
+            Self::ensure_column(conn, "users", "reminder_enabled", "INTEGER NOT NULL DEFAULT 0")?;
+            Self::ensure_column(
+                conn,
+                "users",
+                "reminder_minutes_before_end",
+                "INTEGER NOT NULL DEFAULT 15",
+            )?;
 
             Ok(())
         })

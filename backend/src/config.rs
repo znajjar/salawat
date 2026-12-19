@@ -11,6 +11,9 @@ pub struct Config {
     pub google_client_id: Option<String>,
     pub allow_dev_auth: bool,
     pub static_dir: Option<PathBuf>,
+    pub vapid_public_key: Option<String>,
+    pub vapid_private_key: Option<String>,
+    pub vapid_subject: Option<String>,
 }
 
 fn normalize_optional_base_url(raw: &str) -> Option<String> {
@@ -60,6 +63,21 @@ impl Config {
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
 
+        let vapid_public_key = env::var("VAPID_PUBLIC_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let vapid_private_key = env::var("VAPID_PRIVATE_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let vapid_subject = env::var("VAPID_SUBJECT")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
         Self {
             host,
             port,
@@ -69,6 +87,9 @@ impl Config {
             google_client_id,
             allow_dev_auth,
             static_dir,
+            vapid_public_key,
+            vapid_private_key,
+            vapid_subject,
         }
     }
 
@@ -78,6 +99,19 @@ impl Config {
             .map(|s| s.trim().trim_end_matches('/'))
             .filter(|s| !s.is_empty())
             .unwrap_or(self.public_base_url.as_str())
+    }
+
+    pub fn effective_vapid_subject(&self) -> String {
+        if let Some(sub) = self.vapid_subject.as_deref() {
+            if sub.starts_with("mailto:") || sub.starts_with("https://") {
+                return sub.to_string();
+            }
+        }
+        let base = self.effective_pwa_base_url();
+        if base.starts_with("https://") {
+            return base.to_string();
+        }
+        "mailto:notifications@salawat.app".to_string()
     }
 }
 
@@ -95,6 +129,9 @@ mod tests {
             google_client_id: None,
             allow_dev_auth: false,
             static_dir: None,
+            vapid_public_key: None,
+            vapid_private_key: None,
+            vapid_subject: None,
         }
     }
 

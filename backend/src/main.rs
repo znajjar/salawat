@@ -3,10 +3,11 @@ use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+use salawat_backend::build_app_state;
 use salawat_backend::config::Config;
 use salawat_backend::db::Db;
+use salawat_backend::reminders::spawn_reminder_scheduler;
 use salawat_backend::routes::build_router;
-use salawat_backend::build_app_state;
 
 #[tokio::main]
 async fn main() {
@@ -35,6 +36,7 @@ async fn main() {
     );
 
     let state = build_app_state(db, config);
+    let scheduler_handle = spawn_reminder_scheduler(state.clone());
     let app = build_router(state);
 
     let listener = TcpListener::bind(addr)
@@ -45,6 +47,8 @@ async fn main() {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("Server error");
+
+    scheduler_handle.abort();
 }
 
 async fn shutdown_signal() {

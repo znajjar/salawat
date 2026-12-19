@@ -22,6 +22,11 @@ import com.salawat.app.data.ServerConfig
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.User
+import com.salawat.app.notifications.MAX_REMINDER_MINUTES
+import com.salawat.app.notifications.MIN_REMINDER_MINUTES
+import com.salawat.app.notifications.PrayerReminderNotifications
+import com.salawat.app.notifications.PrayerReminderScheduler
+import com.salawat.app.notifications.clampReminderMinutes
 import com.salawat.app.util.InviteLinkParser
 import com.salawat.app.util.buildPrayedAtIso
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +62,9 @@ data class SalawatUiState(
     val showAvatarCreator: Boolean = false,
     val savingAvatar: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val remindersEnabled: Boolean = false,
+    val reminderMinutesBeforeEnd: Int = 15,
+    val savingReminders: Boolean = false,
     val errorMessage: String? = null,
     val statusMessage: String? = null
 )
@@ -69,7 +77,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         SalawatUiState(
             serverUrl = store.serverUrl,
             pendingInviteCode = store.pendingInviteCode,
-            themeMode = store.themeMode
+            themeMode = store.themeMode,
+            remindersEnabled = store.remindersEnabled,
+            reminderMinutesBeforeEnd = store.reminderMinutesBeforeEnd
         )
     )
     val uiState: StateFlow<SalawatUiState> = _uiState.asStateFlow()
@@ -150,6 +160,183 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(themeMode = mode) }
     }
 
+    fun setRemindersEnabled(enabled: Boolean) {
+        val appContext = getApplication<Application>()
+        store.remindersEnabled = enabled
+        _uiState.update { it.copy(remindersEnabled = enabled, savingReminders = true, errorMessage = null) }
+
+        viewModelScope.launch {
+            try {
+                if (!enabled) {
+                    PrayerReminderScheduler.cancelAll(appContext)
+                    _uiState.update {
+                        it.copy(
+                            remindersEnabled = false,
+                            savingReminders = false,
+                            statusMessage = "Prayer reminders turned off on this device"
+                        )
+                    }
+                    return@launch
+                }
+
+                val token = store.authToken
+                val minutes = store.reminderMinutesBeforeEnd
+                if (!token.isNullOrBlank()) {
+                    try {
+                        val synced = api.updateReminderSettings(
+                            baseUrl = _uiState.value.serverUrl,
+                            token = token,
+                            enabled = true,
+                            minutesBeforeEnd = minutes
+                        )
+                        store.reminderMinutesBeforeEnd = synced.minutesBeforeEnd
+                        _uiState.update { it.copy(reminderMinutesBeforeEnd = synced.minutesBeforeEnd) }
+                    } catch (_: Exception) {
+                        // Offline fallback: keep local preference and schedule from cache
+                    }
+                }
+
+                val groupId = _uiState.value.activeGroup?.id ?: store.activeGroupId
+                if (!groupId.isNullOrBlank()) {
+                    syncUpcomingRemindersNow(groupId)
+                } else {
+                    PrayerReminderScheduler.rescheduleFromCache(appContext)
+                }
+
+                val activeMinutes = store.reminderMinutesBeforeEnd
+                _uiState.update {
+                    it.copy(
+                        remindersEnabled = true,
+                        savingReminders = false,
+                        statusMessage = "Prayer reminders enabled ($activeMinutes min before end)"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        savingReminders = false,
+                        errorMessage = e.message ?: "Failed to update reminders"
+                    )
+                }
+            }
+        }
+    }
+
+    fun setReminderMinutesBeforeEnd(minutes: Int) {
+        if (minutes !in MIN_REMINDER_MINUTES..MAX_REMINDER_MINUTES) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Enter a value between $MIN_REMINDER_MINUTES and $MAX_REMINDER_MINUTES minutes"
+                )
+            }
+            return
+        }
+        val clamped = clampReminderMinutes(minutes)
+        val appContext = getApplication<Application>()
+        store.reminderMinutesBeforeEnd = clamped
+        _uiState.update { it.copy(reminderMinutesBeforeEnd = clamped, savingReminders = true, errorMessage = null) }
+
+        if (store.remindersEnabled) {
+            PrayerReminderScheduler.rescheduleFromCache(appContext)
+        }
+
+        viewModelScope.launch {
+            val token = store.authToken
+            if (!token.isNullOrBlank()) {
+                try {
+                    val synced = api.updateReminderSettings(
+                        baseUrl = _uiState.value.serverUrl,
+                        token = token,
+                        minutesBeforeEnd = clamped
+                    )
+                    store.reminderMinutesBeforeEnd = synced.minutesBeforeEnd
+                    _uiState.update { it.copy(reminderMinutesBeforeEnd = synced.minutesBeforeEnd) }
+                    if (store.remindersEnabled) {
+                        PrayerReminderScheduler.rescheduleFromCache(appContext)
+                    }
+                } catch (_: Exception) {
+                    // Local alarm schedule is already updated even if offline
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    savingReminders = false,
+                    statusMessage = "Reminder timing set to $clamped min before prayer ends"
+                )
+            }
+        }
+    }
+
+    fun sendTestReminderNotification() {
+        val appContext = getApplication<Application>()
+        val shown = PrayerReminderNotifications.showTestNotification(
+            context = appContext,
+            minutesBeforeEnd = store.reminderMinutesBeforeEnd
+        )
+        _uiState.update {
+            if (shown) {
+                it.copy(statusMessage = "Test reminder notification sent")
+            } else {
+                it.copy(errorMessage = "Enable notification permission first to test alerts")
+            }
+        }
+    }
+
+    fun handleNotificationIntent(groupId: String?, openToday: Boolean) {
+        if (openToday) {
+            _uiState.update { it.copy(activeTab = MainTab.TODAY) }
+        }
+        if (!groupId.isNullOrBlank() && _uiState.value.currentUser != null) {
+            if (_uiState.value.activeGroup?.id != groupId) {
+                openGroup(groupId)
+            } else {
+                val tz = safeZoneId(_uiState.value.activeGroup!!.myLocation.timezone)
+                val today = LocalDate.now(tz)
+                _uiState.update { it.copy(selectedDate = today) }
+                loadSchedule(groupId, today)
+            }
+        }
+    }
+
+    private fun refreshReminderSettingsFromServer() {
+        val token = store.authToken ?: return
+        viewModelScope.launch {
+            try {
+                val remote = api.getReminderSettings(_uiState.value.serverUrl, token)
+                val clamped = clampReminderMinutes(remote.minutesBeforeEnd)
+                store.reminderMinutesBeforeEnd = clamped
+                _uiState.update { it.copy(reminderMinutesBeforeEnd = clamped) }
+                if (store.remindersEnabled) {
+                    PrayerReminderScheduler.rescheduleFromCache(getApplication())
+                }
+            } catch (_: Exception) {
+                // Keep locally cached preference if offline
+            }
+        }
+    }
+
+    private fun refreshUpcomingReminders(groupId: String) {
+        viewModelScope.launch {
+            syncUpcomingRemindersNow(groupId)
+        }
+    }
+
+    private suspend fun syncUpcomingRemindersNow(groupId: String) {
+        val token = store.authToken ?: return
+        val appContext = getApplication<Application>()
+        try {
+            val upcoming = api.getUpcomingSchedule(_uiState.value.serverUrl, token, groupId, days = 7)
+            store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
+            if (store.remindersEnabled) {
+                PrayerReminderScheduler.rescheduleFromCache(appContext)
+            }
+        } catch (_: Exception) {
+            if (store.remindersEnabled) {
+                PrayerReminderScheduler.rescheduleFromCache(appContext)
+            }
+        }
+    }
+
     private fun bootstrap() {
         viewModelScope.launch {
             val baseUrl = store.serverUrl
@@ -166,6 +353,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 val user = api.getMe(baseUrl, token)
                 val groups = api.listGroups(baseUrl, token)
                 _uiState.update { it.copy(currentUser = user, groups = groups, isLoading = false) }
+                refreshReminderSettingsFromServer()
 
                 val pending = store.pendingInviteCode
                 if (!pending.isNullOrBlank()) {
@@ -181,6 +369,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 }
             } catch (e: ApiException) {
                 if (e.statusCode == 401) {
+                    PrayerReminderScheduler.cancelAll(getApplication())
                     store.clearAuth()
                 }
                 _uiState.update { it.copy(isLoading = false, currentUser = null) }
@@ -257,6 +446,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 statusMessage = "Welcome, ${user.displayName}"
             )
         }
+        refreshReminderSettingsFromServer()
         val pending = store.pendingInviteCode
         if (!pending.isNullOrBlank()) {
             joinInviteInput(pending)
@@ -268,13 +458,16 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     fun signOut() {
         val token = store.authToken
         val baseUrl = _uiState.value.serverUrl
+        PrayerReminderScheduler.cancelAll(getApplication())
         store.clearAuth()
         _uiState.update {
             SalawatUiState(
                 serverUrl = baseUrl,
                 serverConfig = it.serverConfig,
                 pendingInviteCode = it.pendingInviteCode,
-                themeMode = it.themeMode
+                themeMode = it.themeMode,
+                remindersEnabled = it.remindersEnabled,
+                reminderMinutesBeforeEnd = it.reminderMinutesBeforeEnd
             )
         }
         if (token != null) {
@@ -356,6 +549,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 loadSchedule(group.id, today)
+                refreshUpcomingReminders(group.id)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to create group")
@@ -399,6 +593,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 loadSchedule(group.id, today)
+                refreshUpcomingReminders(group.id)
             } catch (e: Exception) {
                 store.pendingInviteCode = null
                 _uiState.update {
@@ -433,6 +628,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 }
                 loadSchedule(group.id, today)
                 loadLeaderboard(group.id, month)
+                refreshUpcomingReminders(group.id)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to open group")
@@ -534,6 +730,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         statusMessage = msg
                     )
                 }
+                refreshUpcomingReminders(groupId)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to log prayer")
@@ -554,6 +751,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.update {
                     it.copy(schedule = sched, isLoading = false, statusMessage = "Log removed")
                 }
+                refreshUpcomingReminders(groupId)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to remove log")
@@ -675,6 +873,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 loadSchedule(groupId, today)
+                refreshUpcomingReminders(groupId)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -704,6 +903,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 loadSchedule(groupId, today)
+                refreshUpcomingReminders(groupId)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -747,6 +947,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 loadSchedule(groupId, _uiState.value.selectedDate)
+                refreshUpcomingReminders(groupId)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(

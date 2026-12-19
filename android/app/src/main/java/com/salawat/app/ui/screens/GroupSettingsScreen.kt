@@ -51,6 +51,7 @@ import com.salawat.app.data.previewPoints
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.AppSettingsCard
 import com.salawat.app.ui.components.LocationEditorFields
+import com.salawat.app.ui.components.ReminderSettingsCard
 import com.salawat.app.ui.components.UserAvatar
 
 internal enum class SettingsTab(val label: String) {
@@ -80,6 +81,9 @@ private enum class CurveKind(val label: String) {
 fun GroupSettingsScreen(
     state: SalawatUiState,
     onThemeModeChanged: (ThemeMode) -> Unit,
+    onRemindersEnabledChanged: (Boolean) -> Unit,
+    onReminderMinutesChanged: (Int) -> Unit,
+    onSendTestReminder: () -> Unit,
     onGenerateInvite: () -> Unit,
     onSaveMyLocation: (
         lat: Double,
@@ -476,6 +480,15 @@ fun GroupSettingsScreen(
                 }
 
                 SettingsTab.APP -> {
+                    ReminderSettingsCard(
+                        enabled = state.remindersEnabled,
+                        minutesBeforeEnd = state.reminderMinutesBeforeEnd,
+                        isSaving = state.savingReminders,
+                        onToggleEnabled = onRemindersEnabledChanged,
+                        onChangeMinutes = onReminderMinutesChanged,
+                        onSendTestNotification = onSendTestReminder
+                    )
+
                     AppSettingsCard(
                         themeMode = state.themeMode,
                         onThemeModeChanged = onThemeModeChanged

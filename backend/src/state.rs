@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::db::Db;
 use crate::error::AppError;
 use crate::models::AuthResponse;
+use crate::web_push::VapidKeys;
 
 pub const HANDOFF_TTL_SECS: u64 = 300;
 const MAX_PENDING_HANDOFFS: usize = 1024;
@@ -33,6 +34,7 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub jwks_cache: JwksCache,
     pub auth_handoffs: Arc<Mutex<HashMap<String, PendingAuthHandoff>>>,
+    pub vapid_keys: VapidKeys,
 }
 
 impl AppState {
@@ -211,13 +213,19 @@ mod tests {
             google_client_id: None,
             allow_dev_auth: true,
             static_dir: None,
+            vapid_public_key: None,
+            vapid_private_key: None,
+            vapid_subject: None,
         };
+        let vapid_keys = crate::web_push::load_or_create_vapid_keys(&db, &config)
+            .expect("create vapid keys");
         AppState {
             db,
             config,
             http_client: reqwest::Client::new(),
             jwks_cache: JwksCache::new(),
             auth_handoffs: Arc::new(Mutex::new(HashMap::new())),
+            vapid_keys,
         }
     }
 

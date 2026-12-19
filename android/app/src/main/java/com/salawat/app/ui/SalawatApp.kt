@@ -117,6 +117,9 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         MainTab.GROUP -> GroupSettingsScreen(
                             state = state,
                             onThemeModeChanged = viewModel::setThemeMode,
+                            onRemindersEnabledChanged = viewModel::setRemindersEnabled,
+                            onReminderMinutesChanged = viewModel::setReminderMinutesBeforeEnd,
+                            onSendTestReminder = viewModel::sendTestReminderNotification,
                             onGenerateInvite = viewModel::generateInvite,
                             onSaveMyLocation = viewModel::saveMyLocation,
                             onResetMyLocation = viewModel::resetMyLocation,

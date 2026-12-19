@@ -3,6 +3,7 @@ pub mod groups;
 pub mod invite_page;
 pub mod leaderboard;
 pub mod prayers;
+pub mod reminders;
 
 use axum::{
     extract::Request,
@@ -93,6 +94,15 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/auth/logout", post(auth::logout))
         .route("/me", get(auth::me).patch(auth::update_me))
+        .route(
+            "/me/reminders",
+            get(reminders::get_reminder_settings).patch(reminders::update_reminder_settings),
+        )
+        .route("/me/reminders/test", post(reminders::send_test_reminder))
+        .route(
+            "/me/push-subscriptions",
+            post(reminders::upsert_push_subscription).delete(reminders::delete_push_subscription),
+        )
         .route("/groups", get(groups::list_groups).post(groups::create_group))
         .route(
             "/groups/{group_id}",
@@ -107,6 +117,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/invites/{code}", get(groups::preview_invite))
         .route("/invites/{code}/join", post(groups::join_invite))
         .route("/groups/{group_id}/schedule", get(prayers::get_schedule))
+        .route(
+            "/groups/{group_id}/schedule/upcoming",
+            get(prayers::get_upcoming_schedule),
+        )
         .route(
             "/groups/{group_id}/logs",
             get(prayers::list_logs).post(prayers::upsert_log),

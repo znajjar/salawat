@@ -32,10 +32,36 @@ class SessionStore(context: Context) {
             prefs.edit().putString(KEY_THEME_MODE, value.storageKey).apply()
         }
 
+    var remindersEnabled: Boolean
+        get() = prefs.getBoolean(KEY_REMINDERS_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_REMINDERS_ENABLED, value).apply()
+        }
+
+    var reminderMinutesBeforeEnd: Int
+        get() = prefs.getInt(KEY_REMINDER_MINUTES, 15).coerceIn(1, 120)
+        set(value) {
+            prefs.edit().putInt(KEY_REMINDER_MINUTES, value.coerceIn(1, 120)).apply()
+        }
+
+    var cachedUpcomingScheduleJson: String?
+        get() = prefs.getString(KEY_CACHED_UPCOMING_SCHEDULE, null)
+        set(value) {
+            prefs.edit().putString(KEY_CACHED_UPCOMING_SCHEDULE, value).apply()
+        }
+
+    var scheduledAlarmCodes: Set<String>
+        get() = prefs.getStringSet(KEY_SCHEDULED_ALARM_CODES, emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_SCHEDULED_ALARM_CODES, value.toSet()).apply()
+        }
+
     fun clearAuth() {
         prefs.edit()
             .remove(KEY_AUTH_TOKEN)
             .remove(KEY_ACTIVE_GROUP_ID)
+            .remove(KEY_CACHED_UPCOMING_SCHEDULE)
+            .remove(KEY_SCHEDULED_ALARM_CODES)
             .apply()
     }
 
@@ -44,5 +70,9 @@ class SessionStore(context: Context) {
         private const val KEY_ACTIVE_GROUP_ID = "active_group_id"
         private const val KEY_PENDING_INVITE = "pending_invite"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_REMINDERS_ENABLED = "reminders_enabled"
+        private const val KEY_REMINDER_MINUTES = "reminder_minutes_before_end"
+        private const val KEY_CACHED_UPCOMING_SCHEDULE = "cached_upcoming_schedule_json"
+        private const val KEY_SCHEDULED_ALARM_CODES = "scheduled_alarm_codes"
     }
 }

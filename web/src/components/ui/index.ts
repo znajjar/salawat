@@ -8,6 +8,10 @@ export {
   type LocationEditorValue,
 } from './LocationEditor';
 export {
+  ReminderSettingsCard,
+  type ReminderSettingsCardProps,
+} from './ReminderSettingsCard';
+export {
   SegmentedControl,
   type SegmentedControlProps,
   type SegmentedOption,

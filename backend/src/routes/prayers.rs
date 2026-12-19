@@ -13,7 +13,7 @@ use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::models::{
     CalculationMethodDto, DailyScheduleResponse, GroupScoringConfig, MadhabDto, PrayerLogDto,
-    PrayerName, PrayerWindowDto,
+    PrayerName, PrayerWindowDto, UpcomingScheduleResponse,
 };
 use crate::prayer_times::compute_day_windows;
 use crate::routes::groups::require_member_role;
@@ -23,6 +23,11 @@ use crate::scoring::calculate_points;
 #[derive(Deserialize)]
 pub struct ScheduleQuery {
     pub date: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UpcomingScheduleQuery {
+    pub days: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -179,6 +184,102 @@ pub async fn get_schedule(
         timezone: member_calc.timezone.name().to_string(),
         late_points: member_calc.scoring.late_points,
         prayers,
+    }))
+}
+
+/// Returns schedules starting from yesterday (so post-midnight Isha is covered)
+/// through `today + (days - 1)` in the participant's effective timezone, used by
+/// native clients (Android) to schedule offline multi-day prayer reminders.
+pub async fn get_upcoming_schedule(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(group_id): Path<String>,
+    Query(query): Query<UpcomingScheduleQuery>,
+) -> Result<Json<UpcomingScheduleResponse>, AppError> {
+    let forward_days = query.days.unwrap_or(7).clamp(1, 14) as i64;
+
+    let (group_name, member_calc, start_date, end_date_exclusive, logs_by_date) =
+        state.db.with_conn(|conn| {
+            require_member_role(conn, &group_id, &auth.user.id)?;
+            let calc = load_member_calc(conn, &group_id, &auth.user.id)?;
+            let group_name: String = conn.query_row(
+                "SELECT name FROM groups WHERE id = ?1",
+                rusqlite::params![group_id],
+                |row| row.get(0),
+            )?;
+
+            let today = Utc::now().with_timezone(&calc.timezone).date_naive();
+            let start_date = today.pred_opt().unwrap_or(today);
+            let end_date_exclusive = today + Duration::days(forward_days);
+
+            let start_str = start_date.format("%Y-%m-%d").to_string();
+            let end_str = end_date_exclusive.format("%Y-%m-%d").to_string();
+
+            let mut stmt = conn.prepare(
+                "SELECT id, group_id, user_id, prayer_date, prayer, prayed_at, logged_at, window_start, window_end, points, is_late
+                 FROM prayer_logs
+                 WHERE group_id = ?1 AND user_id = ?2 AND prayer_date >= ?3 AND prayer_date < ?4",
+            )?;
+            let rows = stmt.query_map(
+                rusqlite::params![group_id, auth.user.id, start_str, end_str],
+                parse_prayer_log_row,
+            )?;
+
+            let mut map: HashMap<(String, PrayerName), PrayerLogDto> = HashMap::new();
+            for r in rows {
+                let log = r?;
+                map.insert((log.prayer_date.clone(), log.prayer), log);
+            }
+
+            Ok((group_name, calc, start_date, end_date_exclusive, map))
+        })?;
+
+    let mut days = Vec::new();
+    let mut current = start_date;
+    while current < end_date_exclusive {
+        let windows = compute_day_windows(
+            member_calc.latitude,
+            member_calc.longitude,
+            member_calc.timezone,
+            member_calc.method,
+            member_calc.madhab,
+            current,
+        )?;
+        let date_str = current.format("%Y-%m-%d").to_string();
+        let prayers = windows
+            .into_iter()
+            .map(|w| {
+                let rule = member_calc.scoring.rule_for(w.prayer).clone();
+                let log = logs_by_date.get(&(date_str.clone(), w.prayer)).cloned();
+                PrayerWindowDto {
+                    prayer: w.prayer,
+                    window_start: w.window_start.to_rfc3339(),
+                    window_end: w.window_end.to_rfc3339(),
+                    rule,
+                    log,
+                }
+            })
+            .collect();
+
+        days.push(DailyScheduleResponse {
+            group_id: group_id.clone(),
+            date: date_str,
+            timezone: member_calc.timezone.name().to_string(),
+            late_points: member_calc.scoring.late_points,
+            prayers,
+        });
+
+        match current.succ_opt() {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+
+    Ok(Json(UpcomingScheduleResponse {
+        group_id,
+        group_name,
+        timezone: member_calc.timezone.name().to_string(),
+        days,
     }))
 }
 

@@ -69,6 +69,34 @@ class ApiClient {
         return parseUser(json)
     }
 
+    suspend fun getReminderSettings(baseUrl: String, token: String): ReminderSettings {
+        val json = executeJson("GET", baseUrl, "/api/me/reminders", token = token, body = null)
+        return ReminderSettings(
+            enabled = json.optBoolean("enabled", false),
+            minutesBeforeEnd = json.optInt("minutes_before_end", 15).coerceIn(1, 120)
+        )
+    }
+
+    suspend fun updateReminderSettings(
+        baseUrl: String,
+        token: String,
+        enabled: Boolean? = null,
+        minutesBeforeEnd: Int? = null
+    ): ReminderSettings {
+        val payload = JSONObject()
+        if (enabled != null) {
+            payload.put("enabled", enabled)
+        }
+        if (minutesBeforeEnd != null) {
+            payload.put("minutes_before_end", minutesBeforeEnd.coerceIn(1, 120))
+        }
+        val json = executeJson("PATCH", baseUrl, "/api/me/reminders", token = token, body = payload)
+        return ReminderSettings(
+            enabled = json.optBoolean("enabled", false),
+            minutesBeforeEnd = json.optInt("minutes_before_end", 15).coerceIn(1, 120)
+        )
+    }
+
     suspend fun logout(baseUrl: String, token: String) {
         try {
             executeJson("POST", baseUrl, "/api/auth/logout", token = token, body = JSONObject())
@@ -245,28 +273,59 @@ class ApiClient {
             token = token,
             body = null
         )
-        val arr = json.getJSONArray("prayers")
-        val prayers = buildList {
-            for (i in 0 until arr.length()) {
-                val p = arr.getJSONObject(i)
-                add(
-                    PrayerScheduleItem(
-                        prayer = PrayerName.fromApi(p.getString("prayer")),
-                        windowStart = p.getString("window_start"),
-                        windowEnd = p.getString("window_end"),
-                        rule = PrayerScoringRule.fromJson(p.getJSONObject("rule")),
-                        log = if (!p.isNull("log")) parsePrayerLog(p.getJSONObject("log")) else null
-                    )
-                )
-            }
-        }
-        return DailySchedule(
-            groupId = json.getString("group_id"),
-            date = json.getString("date"),
-            timezone = json.getString("timezone"),
-            latePoints = json.getInt("late_points"),
-            prayers = prayers
+        return DailySchedule.fromJson(json)
+    }
+
+    suspend fun getUpcomingSchedule(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        days: Int = 7
+    ): UpcomingSchedule {
+        val clampedDays = days.coerceIn(1, 14)
+        val json = executeJson(
+            "GET",
+            baseUrl,
+            "/api/groups/$groupId/schedule/upcoming?days=$clampedDays",
+            token = token,
+            body = null
         )
+        return UpcomingSchedule.fromJson(json)
+    }
+
+    /**
+     * Quick background check used by PrayerReminderReceiver before firing a notification
+     * so prayers logged on another device (e.g., iPad/Web) are silently skipped.
+     * Returns null on network/server failure so offline reminders still fire safely.
+     */
+    suspend fun isPrayerLoggedQuick(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        date: String,
+        prayer: PrayerName
+    ): Boolean? = withContext(Dispatchers.IO) {
+        try {
+            val quickClient = client.newBuilder()
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val cleanBase = baseUrl.trim().trimEnd('/')
+            val req = Request.Builder()
+                .url("$cleanBase/api/groups/$groupId/schedule?date=$date")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            quickClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val raw = resp.body?.string().orEmpty()
+                if (raw.isBlank()) return@withContext null
+                val sched = DailySchedule.fromJson(JSONObject(raw))
+                sched.prayers.firstOrNull { it.prayer == prayer }?.log != null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun logPrayer(

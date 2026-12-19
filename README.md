@@ -13,6 +13,7 @@ A lightweight self-hosted prayer competition app for siblings:
 - **Prayer Time Windows (Per Participant)**: Self-hosted astronomical calculation via `salah` (plus official Jordan Ministry of Awqaf parameters) using each participant's own coordinates, IANA timezone, calculation method, and Asr madhab (with automatic fallback to the group's default location so family members in the same city need zero extra setup, while members in another city like Warsaw vs. Amman can set their own location in **Settings → My Location**). Windows cover `Fajr`→`Sunrise`, `Dhuhr`→`Asr`, `Asr`→`Maghrib`, `Maghrib`→`Isha`, and `Isha`→next `Fajr`.
 - **Configurable Scoring**: Admin can configure per-prayer `max_points`, `min_points`, `grace_minutes`, `late_points`, and decay curve (`Linear`, `Power`, `Stepped` tiers, or `Flat`) directly in the app with live previews.
 - **Prayer Logging**: 1-tap **"Prayed Now"** or honor-system **"Earlier Time"** picker (plus editing or deleting logs).
+- **Prayer-End Reminder Notifications**: Configurable reminder alerts (`1–120` minutes before a prayer window closes, with presets and custom input in **Settings → App**) that notify only for unlogged prayers — delivered via local scheduled `AlarmManager` alarms on Android (with offline 7-day rolling schedule & reboot/timezone rescheduling) and RFC 8291/8292 encrypted Web Push on iPhone/iPad Home Screen PWAs and desktop browsers (with automatic VAPID key generation and zero extra configuration).
 - **Monthly Leaderboard**: Ranks all group members (including the admin) by total points for the selected month, highlighting the current leader / completed-month winner.
 - **iPhone, iPad & Cross-Platform PWA**:
   - Full-bleed standalone experience with `viewport-fit=cover` safe-area handling, frosted navigation bars, and generated light/dark Apple startup splash screens for modern iPhones and iPads (portrait & landscape).
@@ -100,6 +101,8 @@ cargo test
 | `GOOGLE_CLIENT_ID` | *(empty)* | Google Cloud OAuth 2.0 **Web** Client ID (also exposed via `GET /api/config` for the PWA) |
 | `ALLOW_DEV_AUTH` | `false` (`true` in `.env.example`) | Enables `/api/auth/dev` testing login |
 | `STATIC_DIR` | *(unset)* | Optional path to the built PWA static bundle (`../web/dist` locally, `/app/static` in Docker). When unset, runs API-only + HTML `/join/{code}` landing page. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | *(auto-generated)* | Optional base64url P-256 VAPID keypair for Web Push prayer reminders. Automatically generated and persisted in SQLite if omitted. |
+| `VAPID_SUBJECT` | *(`PWA_BASE_URL` / `mailto:notifications@salawat.app`)* | Optional VAPID `sub` contact URI (`mailto:` or `https://`). |
 
 ---
 

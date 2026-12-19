@@ -41,7 +41,21 @@ impl PrayerName {
             _ => None,
         }
     }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            PrayerName::Fajr => "Fajr",
+            PrayerName::Dhuhr => "Dhuhr",
+            PrayerName::Asr => "Asr",
+            PrayerName::Maghrib => "Maghrib",
+            PrayerName::Isha => "Isha",
+        }
+    }
 }
+
+pub const DEFAULT_REMINDER_MINUTES: u32 = 15;
+pub const MIN_REMINDER_MINUTES: u32 = 1;
+pub const MAX_REMINDER_MINUTES: u32 = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -365,6 +379,27 @@ pub struct DailyScheduleResponse {
     pub timezone: String,
     pub late_points: i32,
     pub prayers: Vec<PrayerWindowDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpcomingScheduleResponse {
+    pub group_id: String,
+    pub group_name: String,
+    pub timezone: String,
+    pub days: Vec<DailyScheduleResponse>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReminderSettingsDto {
+    pub enabled: bool,
+    pub minutes_before_end: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestReminderResponse {
+    pub sent: usize,
+    pub failed: usize,
+    pub removed: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

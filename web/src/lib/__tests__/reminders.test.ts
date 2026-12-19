@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_REMINDER_MINUTES,
+  MAX_REMINDER_MINUTES,
+  MIN_REMINDER_MINUTES,
+  arrayBufferToBase64Url,
+  clampReminderMinutes,
+  computeReminderTriggerMs,
+  findDueForegroundReminders,
+  getNotificationCapabilities,
+  urlBase64ToUint8Array,
+  validateReminderMinutes,
+} from '../reminders';
+import { detectPlatform } from '../platform';
+import type { DailyScheduleResponse, PrayerScoringRule } from '../../types/api';
+
+const SAMPLE_RULE: PrayerScoringRule = {
+  max_points: 100,
+  min_points: 20,
+  grace_minutes: 15,
+  curve: { type: 'linear' },
+};
+
+const SAMPLE_SCHEDULE: DailyScheduleResponse = {
+  group_id: 'group-1',
+  date: '2026-12-19',
+  timezone: 'Asia/Amman',
+  late_points: 0,
+  prayers: [
+    {
+      prayer: 'fajr',
+      window_start: '2026-12-19T02:00:00Z',
+      window_end: '2026-12-19T03:30:00Z',
+      rule: SAMPLE_RULE,
+      log: {
+        id: 'log-1',
+        group_id: 'group-1',
+        user_id: 'user-1',
+        prayer_date: '2026-12-19',
+        prayer: 'fajr',
+        prayed_at: '2026-12-19T02:10:00Z',
+        logged_at: '2026-12-19T02:10:00Z',
+        window_start: '2026-12-19T02:00:00Z',
+        window_end: '2026-12-19T03:30:00Z',
+        points: 100,
+        is_late: false,
+      },
+    },
+    {
+      prayer: 'asr',
+      window_start: '2026-12-19T12:00:00Z',
+      window_end: '2026-12-19T13:30:00Z',
+      rule: SAMPLE_RULE,
+      log: null,
+    },
+    {
+      prayer: 'maghrib',
+      window_start: '2026-12-19T13:30:00Z',
+      window_end: '2026-12-19T14:20:00Z',
+      rule: SAMPLE_RULE,
+      log: null,
+    },
+  ],
+};
+
+describe('reminder settings validation and base64url conversion', () => {
+  it('validates and clamps lead time minutes cleanly', () => {
+    expect(validateReminderMinutes(MIN_REMINDER_MINUTES)).toBeNull();
+    expect(validateReminderMinutes(DEFAULT_REMINDER_MINUTES)).toBeNull();
+    expect(validateReminderMinutes(MAX_REMINDER_MINUTES)).toBeNull();
+    expect(validateReminderMinutes(0)).not.toBeNull();
+    expect(validateReminderMinutes(121)).not.toBeNull();
+    expect(validateReminderMinutes(12.5)).not.toBeNull();
+
+    expect(clampReminderMinutes(0)).toBe(MIN_REMINDER_MINUTES);
+    expect(clampReminderMinutes(500)).toBe(MAX_REMINDER_MINUTES);
+    expect(clampReminderMinutes(NaN)).toBe(DEFAULT_REMINDER_MINUTES);
+  });
+
+  it('round-trips base64url VAPID/push keys without padding', () => {
+    const sample = 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4';
+    const bytes = urlBase64ToUint8Array(sample);
+    expect(bytes.length).toBe(65);
+    expect(bytes[0]).toBe(0x04);
+    expect(arrayBufferToBase64Url(bytes.buffer)).toBe(sample);
+  });
+});
+
+describe('computeReminderTriggerMs & findDueForegroundReminders', () => {
+  it('computes trigger time and clamps to window start if lead time exceeds window length', () => {
+    const trigger15 = computeReminderTriggerMs(
+      '2026-12-19T12:00:00Z',
+      '2026-12-19T13:30:00Z',
+      15
+    );
+    expect(trigger15).toBe(Date.parse('2026-12-19T13:15:00Z'));
+
+    // 50-minute window with 120-minute lead time -> clamped to window_start
+    const clamped = computeReminderTriggerMs(
+      '2026-12-19T13:30:00Z',
+      '2026-12-19T14:20:00Z',
+      120
+    );
+    expect(clamped).toBe(Date.parse('2026-12-19T13:30:00Z'));
+  });
+
+  it('finds unlogged due reminders, skips logged prayers, and respects deduplication', () => {
+    // Fajr is already logged: even 5m before Fajr ends, must not fire
+    const fajrDue = findDueForegroundReminders(
+      SAMPLE_SCHEDULE,
+      15,
+      Date.parse('2026-12-19T03:25:00Z'),
+      new Set()
+    );
+    expect(fajrDue).toHaveLength(0);
+
+    // 16m before Asr ends -> not yet due
+    const beforeAsr = findDueForegroundReminders(
+      SAMPLE_SCHEDULE,
+      15,
+      Date.parse('2026-12-19T13:14:00Z'),
+      new Set()
+    );
+    expect(beforeAsr).toHaveLength(0);
+
+    // 15m before Asr ends -> due!
+    const atAsr = findDueForegroundReminders(
+      SAMPLE_SCHEDULE,
+      15,
+      Date.parse('2026-12-19T13:15:00Z'),
+      new Set()
+    );
+    expect(atAsr).toHaveLength(1);
+    expect(atAsr[0].prayer).toBe('asr');
+    expect(atAsr[0].remainingMinutes).toBe(15);
+    expect(atAsr[0].title).toBe('Asr ends in 15 min');
+    expect(atAsr[0].body).toContain('16:30'); // 13:30Z in Asia/Amman (+03:00)
+
+    // Deduplicated when key is already marked notified
+    const deduped = findDueForegroundReminders(
+      SAMPLE_SCHEDULE,
+      15,
+      Date.parse('2026-12-19T13:16:00Z'),
+      new Set([atAsr[0].key])
+    );
+    expect(deduped).toHaveLength(0);
+
+    // Too close to end (< 10s left) -> skipped
+    const almostEnded = findDueForegroundReminders(
+      SAMPLE_SCHEDULE,
+      15,
+      Date.parse('2026-12-19T13:29:55Z'),
+      new Set()
+    );
+    expect(almostEnded).toHaveLength(0);
+  });
+});
+
+describe('getNotificationCapabilities', () => {
+  it('flags iOS Safari browser tabs as requiring Home Screen install', () => {
+    const iphoneSafari = detectPlatform({
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+      standaloneNavigator: false,
+      standaloneMedia: false,
+    });
+    const caps = getNotificationCapabilities(iphoneSafari, {
+      hasNotification: false,
+      hasServiceWorker: true,
+      hasPushManager: false,
+      isSecureContext: true,
+    });
+    expect(caps.needsIOSHomeScreenInstall).toBe(true);
+    expect(caps.pushSupported).toBe(false);
+  });
+
+  it('enables push on standalone iOS Home Screen PWA', () => {
+    const iphonePwa = detectPlatform({
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+      standaloneNavigator: true,
+      standaloneMedia: true,
+    });
+    const caps = getNotificationCapabilities(iphonePwa, {
+      hasNotification: true,
+      hasServiceWorker: true,
+      hasPushManager: true,
+      isSecureContext: true,
+      permission: 'default',
+    });
+    expect(caps.needsIOSHomeScreenInstall).toBe(false);
+    expect(caps.pushSupported).toBe(true);
+    expect(caps.permission).toBe('default');
+  });
+});

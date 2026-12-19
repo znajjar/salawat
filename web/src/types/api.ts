@@ -69,6 +69,32 @@ export interface PublicConfigResponse {
   dev_auth_enabled: boolean;
   public_base_url: string;
   google_client_id: string | null;
+  vapid_public_key?: string | null;
+}
+
+export interface ReminderSettingsDto {
+  enabled: boolean;
+  minutes_before_end: number;
+}
+
+export interface UpdateReminderSettingsRequest {
+  enabled?: boolean;
+  minutes_before_end?: number;
+}
+
+export interface PushSubscriptionPayload {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  user_agent?: string;
+}
+
+export interface TestReminderResponse {
+  sent: number;
+  failed: number;
+  removed: number;
 }
 
 export interface InvitePreviewResponse {

@@ -25,15 +25,35 @@ import {
 } from '../lib/prayerTime';
 import { getApiBaseUrl } from '../lib/runtimeConfig';
 import {
+  clampReminderMinutes,
+  findDueForegroundReminders,
+  getBrowserNotificationPermission,
+  getCurrentPushSubscription,
+  getNotificationCapabilities,
+  requestBrowserNotificationPermission,
+  serializePushSubscription,
+  showLocalBrowserNotification,
+  subscribeBrowserPush,
+  unsubscribeBrowserPush,
+  validateReminderMinutes,
+  type BrowserNotificationPermission,
+} from '../lib/reminders';
+import {
   cacheGet,
   cacheSet,
   clearAuthStorage,
   getActiveGroupId,
   getAuthToken,
+  getCachedReminderMinutes,
+  getDeviceRemindersEnabled,
+  getForegroundNotifiedKeys,
   getPendingInviteCode,
   getThemeMode,
+  markForegroundNotifiedKey,
   setActiveGroupId,
   setAuthToken,
+  setCachedReminderMinutes,
+  setDeviceRemindersEnabled,
   setPendingInviteCode as storePendingInviteCode,
   setThemeMode as storeThemeMode,
 } from '../lib/storage';
@@ -99,6 +119,12 @@ export interface AppContextValue {
   installGuideOpen: boolean;
   routeJoinCode: string | null;
   isAuthCallbackRoute: boolean;
+  remindersEnabled: boolean;
+  reminderMinutesBeforeEnd: number;
+  devicePushSubscribed: boolean;
+  notificationPermission: BrowserNotificationPermission;
+  savingReminders: boolean;
+  sendingTestReminder: boolean;
 
   showToast: (message: string, kind?: 'info' | 'error') => void;
   dismissToast: () => void;
@@ -141,6 +167,9 @@ export interface AppContextValue {
   saveScoringConfig: (config: GroupScoringConfig) => Promise<boolean>;
   saveAvatar: (avatarUrl: string) => Promise<boolean>;
   saveDisplayName: (displayName: string) => Promise<boolean>;
+  toggleReminders: (enabled: boolean) => Promise<boolean>;
+  updateReminderMinutes: (minutes: number) => Promise<boolean>;
+  sendTestReminder: () => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -148,10 +177,11 @@ const AppContext = createContext<AppContextValue | null>(null);
 function parseInitialRoute(): {
   joinCode: string | null;
   tab: MainTab;
+  groupId: string | null;
   isAuthCallback: boolean;
 } {
   if (typeof window === 'undefined') {
-    return { joinCode: null, tab: 'today', isAuthCallback: false };
+    return { joinCode: null, tab: 'today', groupId: null, isAuthCallback: false };
   }
   const pathname = window.location.pathname;
   const search = new URLSearchParams(window.location.search);
@@ -176,8 +206,9 @@ function parseInitialRoute(): {
   const rawTab = search.get('tab')?.toLowerCase();
   const tab: MainTab =
     rawTab === 'leaderboard' || rawTab === 'settings' || rawTab === 'today' ? rawTab : 'today';
+  const groupId = search.get('group')?.trim() || null;
 
-  return { joinCode, tab, isAuthCallback };
+  return { joinCode, tab, groupId, isAuthCallback };
 }
 
 function getSystemPrefersDark(): boolean {
@@ -231,6 +262,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isAuthCallbackRoute, setIsAuthCallbackRoute] = useState<boolean>(
     initialRoute.isAuthCallback
   );
+  const [remindersEnabled, setRemindersEnabled] = useState<boolean>(() =>
+    getDeviceRemindersEnabled()
+  );
+  const [reminderMinutesBeforeEnd, setReminderMinutesBeforeEnd] = useState<number>(() =>
+    getCachedReminderMinutes()
+  );
+  const [devicePushSubscribed, setDevicePushSubscribed] = useState<boolean>(false);
+  const [notificationPermission, setNotificationPermission] =
+    useState<BrowserNotificationPermission>(() => getBrowserNotificationPermission());
+  const [savingReminders, setSavingReminders] = useState<boolean>(false);
+  const [sendingTestReminder, setSendingTestReminder] = useState<boolean>(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const toastCounterRef = useRef(0);
@@ -265,6 +307,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLeaderboard(null);
     setLatestInvite(null);
     setShowAvatarStudio(false);
+    setRemindersEnabled(false);
+    setDevicePushSubscribed(false);
   }, []);
 
   const apiBaseUrl = useMemo(() => getApiBaseUrl(), []);
@@ -587,11 +631,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
 
+        const routeGroupId = initialRoute.groupId;
         const savedGroupId = getActiveGroupId();
         const targetGroupId =
-          (savedGroupId && userGroups.some((g) => g.id === savedGroupId)
-            ? savedGroupId
-            : userGroups[0]?.id) ?? null;
+          (routeGroupId && userGroups.some((g) => g.id === routeGroupId)
+            ? routeGroupId
+            : savedGroupId && userGroups.some((g) => g.id === savedGroupId)
+              ? savedGroupId
+              : userGroups[0]?.id) ?? null;
 
         setIsBootstrapping(false);
         if (targetGroupId) {
@@ -745,6 +792,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signOut = useCallback(async () => {
     const hadToken = Boolean(getAuthToken());
     if (hadToken) {
+      const oldEndpoint = await unsubscribeBrowserPush();
+      if (oldEndpoint) {
+        await api.deletePushSubscription(oldEndpoint).catch(() => {});
+      }
       void api.logout(false);
     }
     savePendingHandoffSession(null);
@@ -1135,6 +1186,274 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [api, patchUserInState, showToast]
   );
 
+  // Sync reminder preferences & browser Web Push subscription status whenever signed in
+  useEffect(() => {
+    if (!currentUser) return;
+    let cancelled = false;
+
+    async function syncReminders() {
+      const perm = getBrowserNotificationPermission();
+      if (!cancelled) setNotificationPermission(perm);
+
+      try {
+        const serverSettings = await api.getReminderSettings();
+        if (cancelled) return;
+        const clamped = clampReminderMinutes(serverSettings.minutes_before_end);
+        setReminderMinutesBeforeEnd(clamped);
+        setCachedReminderMinutes(clamped);
+      } catch {
+        // Offline or transient error: keep locally cached value
+      }
+
+      const existingSub = await getCurrentPushSubscription();
+      if (cancelled) return;
+
+      if (existingSub && perm === 'granted') {
+        setDevicePushSubscribed(true);
+        setRemindersEnabled(true);
+        setDeviceRemindersEnabled(true);
+        const payload = serializePushSubscription(existingSub);
+        if (payload) {
+          void api.upsertPushSubscription(payload).catch(() => {});
+        }
+      } else {
+        setDevicePushSubscribed(false);
+        if (perm === 'denied' || perm === 'unsupported') {
+          setRemindersEnabled(false);
+          setDeviceRemindersEnabled(false);
+        }
+      }
+    }
+
+    void syncReminders();
+    return () => {
+      cancelled = true;
+    };
+  }, [api, currentUser]);
+
+  // Listen for Service Worker notification click messages to jump to Today tab / target group
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; groupId?: string | null } | null;
+      if (!data || data.type !== 'SALAWAT_NOTIFICATION_CLICK') return;
+      setActiveTab('today');
+      if (data.groupId && data.groupId !== activeGroup?.id) {
+        void openGroup(data.groupId);
+      } else if (activeGroup) {
+        const tz = activeGroup.my_location.timezone || activeGroup.timezone;
+        const today = getTodayInTimezone(tz);
+        setSelectedDate(today);
+        void loadSchedule(activeGroup.id, today, true);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [activeGroup, loadSchedule, openGroup]);
+
+  // Foreground fallback reminder loop when browser notifications are enabled without Web Push
+  useEffect(() => {
+    if (
+      !currentUser ||
+      !activeGroup ||
+      !schedule ||
+      !remindersEnabled ||
+      devicePushSubscribed ||
+      notificationPermission !== 'granted'
+    ) {
+      return;
+    }
+
+    const checkForegroundReminders = () => {
+      const notifiedSet = new Set(getForegroundNotifiedKeys());
+      const due = findDueForegroundReminders(
+        schedule,
+        reminderMinutesBeforeEnd,
+        Date.now(),
+        notifiedSet
+      );
+      for (const item of due) {
+        markForegroundNotifiedKey(item.key);
+        void showLocalBrowserNotification(item.title, item.body, item.tag, item.url);
+      }
+    };
+
+    checkForegroundReminders();
+    const intervalId = window.setInterval(checkForegroundReminders, 30_000);
+    return () => window.clearInterval(intervalId);
+  }, [
+    activeGroup,
+    currentUser,
+    devicePushSubscribed,
+    notificationPermission,
+    reminderMinutesBeforeEnd,
+    remindersEnabled,
+    schedule,
+  ]);
+
+  const toggleReminders = useCallback(
+    async (enable: boolean): Promise<boolean> => {
+      setSavingReminders(true);
+      try {
+        if (!enable) {
+          const oldEndpoint = await unsubscribeBrowserPush();
+          setDevicePushSubscribed(false);
+          setRemindersEnabled(false);
+          setDeviceRemindersEnabled(false);
+          if (oldEndpoint) {
+            await api.deletePushSubscription(oldEndpoint).catch(() => {});
+          }
+          showToast('Prayer reminders turned off for this device');
+          return true;
+        }
+
+        const caps = getNotificationCapabilities(platform);
+        if (caps.needsIOSHomeScreenInstall) {
+          showToast(
+            'Add Salawat to your Home Screen first to enable notifications on iPhone/iPad.',
+            'error'
+          );
+          return false;
+        }
+        if (!caps.notificationSupported) {
+          showToast('Notifications are not supported in this browser context.', 'error');
+          return false;
+        }
+
+        const perm =
+          caps.permission === 'granted'
+            ? 'granted'
+            : await requestBrowserNotificationPermission();
+        setNotificationPermission(perm);
+
+        if (perm !== 'granted') {
+          setRemindersEnabled(false);
+          setDeviceRemindersEnabled(false);
+          showToast(
+            perm === 'denied'
+              ? 'Notifications are blocked. Enable them in your browser or device settings.'
+              : 'Notification permission was not granted.',
+            'error'
+          );
+          return false;
+        }
+
+        let subscribedPush = false;
+        const vapidKey = serverConfig?.vapid_public_key?.trim() || null;
+        if (caps.pushSupported && vapidKey) {
+          try {
+            const subPayload = await subscribeBrowserPush(vapidKey);
+            if (subPayload) {
+              await api.upsertPushSubscription(subPayload);
+              subscribedPush = true;
+            }
+          } catch (err) {
+            showToast(
+              err instanceof Error
+                ? `Push setup failed (${err.message}); using in-app alerts instead.`
+                : 'Push setup unavailable; using in-app alerts instead.',
+              'error'
+            );
+          }
+        }
+
+        const saved = await api.updateReminderSettings({
+          enabled: true,
+          minutes_before_end: reminderMinutesBeforeEnd,
+        });
+        const clamped = clampReminderMinutes(saved.minutes_before_end);
+        setReminderMinutesBeforeEnd(clamped);
+        setCachedReminderMinutes(clamped);
+        setDevicePushSubscribed(subscribedPush);
+        setRemindersEnabled(true);
+        setDeviceRemindersEnabled(true);
+
+        showToast(
+          subscribedPush
+            ? `Background prayer reminders enabled (${clamped} min before end)`
+            : `In-app prayer reminders enabled (${clamped} min before end)`
+        );
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to update reminder settings',
+          'error'
+        );
+        return false;
+      } finally {
+        setSavingReminders(false);
+      }
+    },
+    [api, platform, reminderMinutesBeforeEnd, serverConfig?.vapid_public_key, showToast]
+  );
+
+  const updateReminderMinutes = useCallback(
+    async (minutes: number): Promise<boolean> => {
+      const validationErr = validateReminderMinutes(minutes);
+      if (validationErr) {
+        showToast(validationErr, 'error');
+        return false;
+      }
+      setSavingReminders(true);
+      try {
+        const updated = await api.updateReminderSettings({ minutes_before_end: minutes });
+        const clamped = clampReminderMinutes(updated.minutes_before_end);
+        setReminderMinutesBeforeEnd(clamped);
+        setCachedReminderMinutes(clamped);
+        showToast(`Reminder timing set to ${clamped} min before prayer ends`);
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to save reminder timing',
+          'error'
+        );
+        return false;
+      } finally {
+        setSavingReminders(false);
+      }
+    },
+    [api, showToast]
+  );
+
+  const sendTestReminder = useCallback(async (): Promise<boolean> => {
+    setSendingTestReminder(true);
+    try {
+      if (devicePushSubscribed) {
+        const currentSub = await getCurrentPushSubscription();
+        const res = await api.sendTestReminder(currentSub?.endpoint ?? null);
+        if (res.sent > 0) {
+          showToast('Test push notification sent');
+          return true;
+        }
+        if (res.removed > 0) {
+          setDevicePushSubscribed(false);
+          showToast('Push subscription expired — toggle reminders off and on to reconnect.', 'error');
+          return false;
+        }
+        showToast('Could not deliver test push notification.', 'error');
+        return false;
+      }
+
+      const shown = await showLocalBrowserNotification(
+        'Salawat Reminders Active',
+        `You'll be reminded ${reminderMinutesBeforeEnd} min before each unlogged prayer ends.`,
+        'salawat-test-reminder',
+        '/?tab=settings'
+      );
+      if (shown) {
+        showToast('Test notification shown');
+        return true;
+      }
+      showToast('Enable notifications first to send a test alert.', 'error');
+      return false;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to send test notification', 'error');
+      return false;
+    } finally {
+      setSendingTestReminder(false);
+    }
+  }, [api, devicePushSubscribed, reminderMinutesBeforeEnd, showToast]);
+
   // Auto-refresh active screen when coming back online
   useEffect(() => {
     if (!isOnline || !activeGroup || !isOfflineData) return;
@@ -1187,6 +1506,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       installGuideOpen,
       routeJoinCode,
       isAuthCallbackRoute,
+      remindersEnabled,
+      reminderMinutesBeforeEnd,
+      devicePushSubscribed,
+      notificationPermission,
+      savingReminders,
+      sendingTestReminder,
       showToast,
       dismissToast,
       setThemeMode,
@@ -1232,6 +1557,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveScoringConfig,
       saveAvatar,
       saveDisplayName,
+      toggleReminders,
+      updateReminderMinutes,
+      sendTestReminder,
     }),
     [
       activeGroup,
@@ -1246,6 +1574,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createGroup,
       currentUser,
       deletePrayerLog,
+      devicePushSubscribed,
       dismissJoinRoute,
       dismissToast,
       generateInvite,
@@ -1263,6 +1592,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       leaveActiveGroupView,
       logPrayerAtLocalTime,
       logPrayerNow,
+      notificationPermission,
       openGroup,
       pendingInviteCode,
       platform,
@@ -1271,6 +1601,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       refreshGroups,
       refreshLeaderboard,
       refreshSchedule,
+      reminderMinutesBeforeEnd,
+      remindersEnabled,
       resetMyLocation,
       resolvedTheme,
       routeJoinCode,
@@ -1280,10 +1612,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveMyLocation,
       saveScoringConfig,
       savingAvatar,
+      savingReminders,
       schedule,
       selectTab,
       selectedDate,
       selectedMonth,
+      sendTestReminder,
+      sendingTestReminder,
       serverConfig,
       setDate,
       setPendingInviteCode,
@@ -1297,6 +1632,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       swNeedRefresh,
       themeMode,
       toast,
+      toggleReminders,
+      updateReminderMinutes,
     ]
   );
 

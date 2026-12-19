@@ -284,6 +284,127 @@ data class DailySchedule(
     val timezone: String,
     val latePoints: Int,
     val prayers: List<PrayerScheduleItem>
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("group_id", groupId)
+        .put("date", date)
+        .put("timezone", timezone)
+        .put("late_points", latePoints)
+        .put(
+            "prayers",
+            JSONArray().apply {
+                prayers.forEach { item ->
+                    val itemObj = JSONObject()
+                        .put("prayer", item.prayer.apiKey)
+                        .put("window_start", item.windowStart)
+                        .put("window_end", item.windowEnd)
+                        .put("rule", item.rule.toJson())
+                    if (item.log != null) {
+                        itemObj.put(
+                            "log",
+                            JSONObject()
+                                .put("id", item.log.id)
+                                .put("group_id", item.log.groupId)
+                                .put("user_id", item.log.userId)
+                                .put("prayer_date", item.log.prayerDate)
+                                .put("prayer", item.log.prayer.apiKey)
+                                .put("prayed_at", item.log.prayedAt)
+                                .put("logged_at", item.log.loggedAt)
+                                .put("window_start", item.log.windowStart)
+                                .put("window_end", item.log.windowEnd)
+                                .put("points", item.log.points)
+                                .put("is_late", item.log.isLate)
+                        )
+                    } else {
+                        itemObj.put("log", JSONObject.NULL)
+                    }
+                    put(itemObj)
+                }
+            }
+        )
+
+    companion object {
+        fun fromJson(json: JSONObject): DailySchedule {
+            val arr = json.getJSONArray("prayers")
+            val prayers = buildList {
+                for (i in 0 until arr.length()) {
+                    val p = arr.getJSONObject(i)
+                    val logObj = if (!p.isNull("log")) p.optJSONObject("log") else null
+                    val log = logObj?.let {
+                        PrayerLog(
+                            id = it.getString("id"),
+                            groupId = it.getString("group_id"),
+                            userId = it.getString("user_id"),
+                            prayerDate = it.getString("prayer_date"),
+                            prayer = PrayerName.fromApi(it.getString("prayer")),
+                            prayedAt = it.getString("prayed_at"),
+                            loggedAt = it.getString("logged_at"),
+                            windowStart = it.getString("window_start"),
+                            windowEnd = it.getString("window_end"),
+                            points = it.getInt("points"),
+                            isLate = it.getBoolean("is_late")
+                        )
+                    }
+                    add(
+                        PrayerScheduleItem(
+                            prayer = PrayerName.fromApi(p.getString("prayer")),
+                            windowStart = p.getString("window_start"),
+                            windowEnd = p.getString("window_end"),
+                            rule = PrayerScoringRule.fromJson(p.getJSONObject("rule")),
+                            log = log
+                        )
+                    )
+                }
+            }
+            return DailySchedule(
+                groupId = json.getString("group_id"),
+                date = json.getString("date"),
+                timezone = json.getString("timezone"),
+                latePoints = json.getInt("late_points"),
+                prayers = prayers
+            )
+        }
+    }
+}
+
+data class UpcomingSchedule(
+    val groupId: String,
+    val groupName: String,
+    val timezone: String,
+    val days: List<DailySchedule>
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("group_id", groupId)
+        .put("group_name", groupName)
+        .put("timezone", timezone)
+        .put(
+            "days",
+            JSONArray().apply {
+                days.forEach { put(it.toJson()) }
+            }
+        )
+
+    companion object {
+        fun fromJson(json: JSONObject): UpcomingSchedule {
+            val arr = json.getJSONArray("days")
+            val days = buildList {
+                for (i in 0 until arr.length()) {
+                    add(DailySchedule.fromJson(arr.getJSONObject(i)))
+                }
+            }
+            return UpcomingSchedule(
+                groupId = json.getString("group_id"),
+                groupName = json.getString("group_name"),
+                timezone = json.getString("timezone"),
+                days = days
+            )
+        }
+    }
+}
+
+data class ReminderSettings(
+    val enabled: Boolean,
+    val minutesBeforeEnd: Int
 )
 
 data class LeaderboardEntry(

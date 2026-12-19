@@ -15,9 +15,13 @@ import type {
   LogPrayerRequest,
   PrayerLogDto,
   PublicConfigResponse,
+  PushSubscriptionPayload,
+  ReminderSettingsDto,
+  TestReminderResponse,
   UpdateGroupRequest,
   UpdateMeRequest,
   UpdateMyLocationRequest,
+  UpdateReminderSettingsRequest,
   UserDto,
 } from '../types/api';
 
@@ -128,6 +132,34 @@ export class ApiClient {
 
   updateMe(payload: UpdateMeRequest): Promise<UserDto> {
     return this.request('PATCH', '/api/me', { auth: true, body: payload });
+  }
+
+  getReminderSettings(): Promise<ReminderSettingsDto> {
+    return this.request('GET', '/api/me/reminders', { auth: true });
+  }
+
+  updateReminderSettings(payload: UpdateReminderSettingsRequest): Promise<ReminderSettingsDto> {
+    return this.request('PATCH', '/api/me/reminders', { auth: true, body: payload });
+  }
+
+  upsertPushSubscription(payload: PushSubscriptionPayload): Promise<{ ok: boolean }> {
+    return this.request('POST', '/api/me/push-subscriptions', { auth: true, body: payload });
+  }
+
+  deletePushSubscription(
+    endpoint: string
+  ): Promise<{ ok: boolean; remaining_subscriptions: number }> {
+    return this.request('DELETE', '/api/me/push-subscriptions', {
+      auth: true,
+      body: { endpoint },
+    });
+  }
+
+  sendTestReminder(endpoint?: string | null): Promise<TestReminderResponse> {
+    return this.request('POST', '/api/me/reminders/test', {
+      auth: true,
+      body: endpoint ? { endpoint } : {},
+    });
   }
 
   listGroups(): Promise<GroupSummaryDto[]> {

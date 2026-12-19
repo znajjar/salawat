@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   LocationEditor,
+  ReminderSettingsCard,
   SegmentedControl,
   ThemeModeSelector,
   UserAvatar,
@@ -70,7 +71,7 @@ interface SectionDef {
 const ALL_SECTIONS: readonly SectionDef[] = [
   { id: 'group', label: 'Group', subtitle: 'Location, members & rules', Icon: Users },
   { id: 'admin', label: 'Admin', subtitle: 'Invites, scoring & defaults', Icon: ShieldCheck },
-  { id: 'app', label: 'App', subtitle: 'Theme, account & install', Icon: SlidersHorizontal },
+  { id: 'app', label: 'App', subtitle: 'Reminders, theme & account', Icon: SlidersHorizontal },
 ];
 
 function validateCoordinates(lat: number | null, lon: number | null, tz: string): string | null {
@@ -153,7 +154,16 @@ export const GroupSettingsScreen: React.FC = () => {
     themeMode,
     resolvedTheme,
     platform,
+    remindersEnabled,
+    reminderMinutesBeforeEnd,
+    devicePushSubscribed,
+    notificationPermission,
+    savingReminders,
+    sendingTestReminder,
     setThemeMode,
+    toggleReminders,
+    updateReminderMinutes,
+    sendTestReminder,
     generateInvite,
     saveMyLocation,
     resetMyLocation,
@@ -841,7 +851,22 @@ export const GroupSettingsScreen: React.FC = () => {
           {/* ================= APP SECTION ================= */}
           {activeSection === 'app' && (
             <>
-              {/* 1. Appearance */}
+              {/* 1. Prayer-End Reminder Notifications */}
+              <ReminderSettingsCard
+                enabled={remindersEnabled}
+                minutesBeforeEnd={reminderMinutesBeforeEnd}
+                devicePushSubscribed={devicePushSubscribed}
+                notificationPermission={notificationPermission}
+                platform={platform}
+                isSaving={savingReminders}
+                isSendingTest={sendingTestReminder}
+                onToggle={toggleReminders}
+                onChangeMinutes={updateReminderMinutes}
+                onSendTest={sendTestReminder}
+                onOpenInstallGuide={openInstallGuide}
+              />
+
+              {/* 2. Appearance */}
               <section className="card settings-card-stack">
                 <h2 className="ss-section-title">Appearance</h2>
                 <ThemeModeSelector

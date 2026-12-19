@@ -12,6 +12,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.salawat.app.notifications.PrayerReminderNotifications
 import com.salawat.app.ui.SalawatApp
 import com.salawat.app.ui.SalawatViewModel
 import com.salawat.app.ui.theme.SalawatTheme
@@ -22,7 +23,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        viewModel.handleInviteUri(intent?.data)
+        handleIncomingIntent(intent)
         setContent {
             val state by viewModel.uiState.collectAsState()
             val darkTheme = state.themeMode.isDark(isSystemInDarkTheme())
@@ -50,7 +51,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
         viewModel.handleInviteUri(intent.data)
+        val openToday = intent.getBooleanExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, false)
+        val openGroupId = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_GROUP_ID)
+        if (openToday || !openGroupId.isNullOrBlank()) {
+            viewModel.handleNotificationIntent(openGroupId, openToday)
+        }
     }
 
     companion object {

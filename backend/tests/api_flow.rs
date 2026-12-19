@@ -24,6 +24,9 @@ fn base_config() -> Config {
         google_client_id: None,
         allow_dev_auth: true,
         static_dir: None,
+        vapid_public_key: None,
+        vapid_private_key: None,
+        vapid_subject: None,
     }
 }
 
@@ -1072,4 +1075,188 @@ async fn default_invite_links_and_landing_page_without_pwa_base_url() {
     assert!(html.contains("Open in Salawat App"));
     assert!(!html.contains("Open in Salawat Web (iPhone / iPad)"));
     assert!(html.contains(expected_html_app_link.as_str()));
+}
+
+#[tokio::test]
+async fn reminder_settings_push_subscriptions_and_upcoming_schedule_flow() {
+    let app = test_app();
+
+    // 1. Public config exposes auto-generated VAPID public key
+    let (status, cfg) = send_json(&app, Method::GET, "/api/config", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let vapid_pub = cfg["vapid_public_key"]
+        .as_str()
+        .expect("vapid_public_key should be present");
+    assert!(vapid_pub.len() >= 80);
+
+    // 2. Sign in & check default reminder settings
+    let (status, auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Nadia", "email": "nadia@example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = auth["token"].as_str().unwrap().to_string();
+
+    let (status, defaults) =
+        send_json(&app, Method::GET, "/api/me/reminders", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(defaults["enabled"], false);
+    assert_eq!(defaults["minutes_before_end"], 15);
+
+    // 3. Reject out-of-range minutes_before_end
+    let (status, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/reminders",
+        Some(&token),
+        Some(json!({ "minutes_before_end": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/reminders",
+        Some(&token),
+        Some(json!({ "minutes_before_end": 121 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 4. Update reminder settings and verify persistence
+    let (status, updated) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/reminders",
+        Some(&token),
+        Some(json!({ "enabled": true, "minutes_before_end": 25 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["enabled"], true);
+    assert_eq!(updated["minutes_before_end"], 25);
+
+    let (status, fetched) =
+        send_json(&app, Method::GET, "/api/me/reminders", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched["enabled"], true);
+    assert_eq!(fetched["minutes_before_end"], 25);
+
+    // 5. Push subscription validation & lifecycle
+    // Valid uncompressed P-256 public key and 16-byte auth secret from RFC 8291 Section 5
+    let valid_p256dh =
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+    let valid_auth = "BTBZMqHH6r4Tts7J_aSIgg";
+
+    // Reject non-HTTPS push endpoint
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/push-subscriptions",
+        Some(&token),
+        Some(json!({
+            "endpoint": "http://insecure.example/push",
+            "keys": { "p256dh": valid_p256dh, "auth": valid_auth }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Reject invalid key
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/push-subscriptions",
+        Some(&token),
+        Some(json!({
+            "endpoint": "https://web.push.apple.com/Qvalid",
+            "keys": { "p256dh": "not-a-valid-key", "auth": valid_auth }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Accept valid subscription
+    let endpoint = "https://web.push.apple.com/Qsubscription123";
+    let (status, sub_resp) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/push-subscriptions",
+        Some(&token),
+        Some(json!({
+            "endpoint": endpoint,
+            "keys": { "p256dh": valid_p256dh, "auth": valid_auth },
+            "user_agent": "Safari iOS PWA"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sub_resp["ok"], true);
+
+    // Delete subscription
+    let (status, del_resp) = send_json(
+        &app,
+        Method::DELETE,
+        "/api/me/push-subscriptions",
+        Some(&token),
+        Some(json!({ "endpoint": endpoint })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(del_resp["ok"], true);
+    assert_eq!(del_resp["remaining_subscriptions"], 0);
+
+    // Test reminder without any active push subscription returns 400
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/reminders/test",
+        Some(&token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 6. Upcoming multi-day schedule returns yesterday + requested days
+    let (status, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&token),
+        Some(json!({
+            "name": "Amman Siblings",
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let (status, upcoming) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/schedule/upcoming?days=3"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(upcoming["group_id"], group_id);
+    assert_eq!(upcoming["group_name"], "Amman Siblings");
+    assert_eq!(upcoming["timezone"], "Asia/Amman");
+    let days = upcoming["days"].as_array().unwrap();
+    // Yesterday + 3 days = 4 daily schedules
+    assert_eq!(days.len(), 4);
+    for day in days {
+        assert_eq!(day["prayers"].as_array().unwrap().len(), 5);
+    }
 }
