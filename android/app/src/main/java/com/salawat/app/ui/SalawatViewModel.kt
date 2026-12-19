@@ -22,16 +22,15 @@ import com.salawat.app.data.ServerConfig
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.User
 import com.salawat.app.util.InviteLinkParser
+import com.salawat.app.util.buildPrayedAtIso
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
-import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 enum class MainTab(val label: String) {
@@ -464,8 +463,15 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         val group = _uiState.value.activeGroup ?: return
         val zone = safeZoneId(group.timezone)
         val date = _uiState.value.selectedDate
-        val localDateTime = ZonedDateTime.of(date, LocalTime.of(hour, minute), zone)
-        val iso = localDateTime.toOffsetDateTime().toString()
+        val scheduleItem = _uiState.value.schedule?.prayers?.firstOrNull { it.prayer == prayer }
+        val iso = buildPrayedAtIso(
+            prayerDate = date,
+            hour = hour,
+            minute = minute,
+            zone = zone,
+            windowStartIso = scheduleItem?.windowStart,
+            windowEndIso = scheduleItem?.windowEnd
+        )
         submitLog(group.id, date.format(DateTimeFormatter.ISO_LOCAL_DATE), prayer, iso)
     }
 
