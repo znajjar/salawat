@@ -173,6 +173,43 @@ class ApiClient {
         return parseGroupDetail(json)
     }
 
+    suspend fun leaveGroup(
+        baseUrl: String,
+        token: String,
+        groupId: String
+    ): LeaveGroupResponse {
+        val json = executeJson(
+            "POST",
+            baseUrl,
+            "/api/groups/$groupId/leave",
+            token = token,
+            body = JSONObject()
+        )
+        return LeaveGroupResponse(
+            ok = json.optBoolean("ok", true),
+            groupDeleted = json.optBoolean("group_deleted", false),
+            newAdminUserId = json.optString("new_admin_user_id")
+                .takeIf { it.isNotEmpty() && it != "null" }
+        )
+    }
+
+    suspend fun kickMember(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        userId: String
+    ): GroupDetail {
+        val encodedUserId = URLEncoder.encode(userId.trim(), StandardCharsets.UTF_8.name())
+        val json = executeJson(
+            "DELETE",
+            baseUrl,
+            "/api/groups/$groupId/members/$encodedUserId",
+            token = token,
+            body = null
+        )
+        return parseGroupDetail(json)
+    }
+
     suspend fun updateMyLocation(
         baseUrl: String,
         token: String,

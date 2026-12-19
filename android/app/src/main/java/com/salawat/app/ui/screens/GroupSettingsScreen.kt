@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -41,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.DecayCurve
+import com.salawat.app.data.GroupMember
 import com.salawat.app.data.GroupScoringConfig
 import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
@@ -53,6 +57,8 @@ import com.salawat.app.ui.components.AppSettingsCard
 import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.ReminderSettingsCard
 import com.salawat.app.ui.components.UserAvatar
+import com.salawat.app.util.buildLeaveGroupDialogCopy
+import com.salawat.app.util.canKickMember
 
 internal enum class SettingsTab(val label: String) {
     GROUP("Group"),
@@ -104,6 +110,8 @@ fun GroupSettingsScreen(
     ) -> Unit,
     onCustomizeAvatar: () -> Unit,
     onSwitchGroup: () -> Unit,
+    onLeaveGroup: () -> Unit,
+    onKickMember: (userId: String, displayName: String) -> Unit,
     onSignOut: () -> Unit
 ) {
     val group = state.activeGroup ?: return
@@ -143,6 +151,8 @@ fun GroupSettingsScreen(
     var selectedTab by remember(group.id, group.isAdmin) { mutableStateOf(SettingsTab.GROUP) }
     val activeTab = if (selectedTab in availableTabs) selectedTab else SettingsTab.GROUP
     val selectedTabIndex = availableTabs.indexOf(activeTab).coerceAtLeast(0)
+    var showLeaveConfirmDialog by remember(group.id) { mutableStateOf(false) }
+    var kickTarget by remember(group.id) { mutableStateOf<GroupMember?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -250,6 +260,8 @@ fun GroupSettingsScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             group.members.forEach { member ->
+                                val isMe = member.userId == state.currentUser?.id
+                                val kickable = canKickMember(group, state.currentUser?.id, member)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -266,7 +278,10 @@ fun GroupSettingsScreen(
                                             size = 40.dp
                                         )
                                         Column {
-                                            Text(member.displayName, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                text = if (isMe) "${member.displayName} (You)" else member.displayName,
+                                                fontWeight = FontWeight.Medium
+                                            )
                                             val locLabel = if (member.hasCustomLocation) {
                                                 "${member.timezone} (Custom)"
                                             } else {
@@ -279,11 +294,27 @@ fun GroupSettingsScreen(
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = if (member.role == "admin") "Admin (Competing)" else "Member",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (member.role == "admin") "Admin (Competing)" else "Member",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (kickable) {
+                                            TextButton(
+                                                onClick = { kickTarget = member },
+                                                enabled = !state.isLoading,
+                                                colors = ButtonDefaults.textButtonColors(
+                                                    contentColor = MaterialTheme.colorScheme.error
+                                                )
+                                            ) {
+                                                Text("Kick")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -315,11 +346,28 @@ fun GroupSettingsScreen(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = onSwitchGroup,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Switch Group")
+                        OutlinedButton(
+                            onClick = onSwitchGroup,
+                            enabled = !state.isLoading,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Switch Group")
+                        }
+                        OutlinedButton(
+                            onClick = { showLeaveConfirmDialog = true },
+                            enabled = !state.isLoading,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Leave Group")
+                        }
                     }
                 }
 
@@ -554,6 +602,77 @@ fun GroupSettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showLeaveConfirmDialog) {
+        val leaveCopy = buildLeaveGroupDialogCopy(group, state.currentUser?.id)
+        AlertDialog(
+            onDismissRequest = {
+                if (!state.isLoading) showLeaveConfirmDialog = false
+            },
+            title = { Text(leaveCopy.title) },
+            text = { Text(leaveCopy.body) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLeaveConfirmDialog = false
+                        onLeaveGroup()
+                    },
+                    enabled = !state.isLoading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text(leaveCopy.confirmLabel)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLeaveConfirmDialog = false },
+                    enabled = !state.isLoading
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    kickTarget?.let { member ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!state.isLoading) kickTarget = null
+            },
+            title = { Text("Kick ${member.displayName}?") },
+            text = {
+                Text(
+                    "${member.displayName} will be removed from \"${group.name}\" and its leaderboard. They will need a new invite link to rejoin."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        kickTarget = null
+                        onKickMember(member.userId, member.displayName)
+                    },
+                    enabled = !state.isLoading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Kick Member")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { kickTarget = null },
+                    enabled = !state.isLoading
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

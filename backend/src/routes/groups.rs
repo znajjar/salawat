@@ -13,7 +13,7 @@ use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::models::{
     CalculationMethodDto, GroupDetailDto, GroupScoringConfig, GroupSummaryDto, InviteDto,
-    InvitePreviewDto, MadhabDto, MemberDto, MemberLocationDto,
+    InvitePreviewDto, LeaveGroupResponse, MadhabDto, MemberDto, MemberLocationDto,
 };
 use crate::routes::AppState;
 
@@ -696,6 +696,136 @@ pub async fn join_invite(
         }
 
         load_group_detail(conn, &group_id, &auth.user.id)
+    })?;
+
+    Ok(Json(detail))
+}
+
+pub async fn leave_group(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(group_id): Path<String>,
+) -> Result<Json<LeaveGroupResponse>, AppError> {
+    let response = state.db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let my_role = require_member_role(&tx, &group_id, &auth.user.id)?;
+
+        tx.execute(
+            "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+            rusqlite::params![group_id, auth.user.id],
+        )?;
+        tx.execute(
+            "DELETE FROM sent_reminders WHERE group_id = ?1 AND user_id = ?2",
+            rusqlite::params![group_id, auth.user.id],
+        )?;
+
+        let remaining_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM group_members WHERE group_id = ?1",
+            rusqlite::params![group_id],
+            |row| row.get(0),
+        )?;
+
+        if remaining_count == 0 {
+            tx.execute(
+                "DELETE FROM groups WHERE id = ?1",
+                rusqlite::params![group_id],
+            )?;
+            tx.commit()?;
+            return Ok(LeaveGroupResponse {
+                ok: true,
+                group_deleted: true,
+                new_admin_user_id: None,
+            });
+        }
+
+        let mut new_admin_user_id: Option<String> = None;
+        if my_role == "admin" {
+            let remaining_admins: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM group_members WHERE group_id = ?1 AND role = 'admin'",
+                rusqlite::params![group_id],
+                |row| row.get(0),
+            )?;
+            if remaining_admins == 0 {
+                let next_admin: Option<String> = tx
+                    .query_row(
+                        "SELECT user_id FROM group_members
+                         WHERE group_id = ?1
+                         ORDER BY joined_at ASC, user_id ASC
+                         LIMIT 1",
+                        rusqlite::params![group_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(next_id) = next_admin {
+                    tx.execute(
+                        "UPDATE group_members SET role = 'admin' WHERE group_id = ?1 AND user_id = ?2",
+                        rusqlite::params![group_id, next_id],
+                    )?;
+                    new_admin_user_id = Some(next_id);
+                }
+            }
+        }
+
+        tx.commit()?;
+        Ok(LeaveGroupResponse {
+            ok: true,
+            group_deleted: false,
+            new_admin_user_id,
+        })
+    })?;
+
+    Ok(Json(response))
+}
+
+pub async fn kick_member(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((group_id, target_user_id)): Path<(String, String)>,
+) -> Result<Json<GroupDetailDto>, AppError> {
+    let target_id = target_user_id.trim().to_string();
+    if target_id.is_empty() {
+        return Err(AppError::BadRequest("Member user_id is required".to_string()));
+    }
+
+    let detail = state.db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        require_admin_role(&tx, &group_id, &auth.user.id)?;
+
+        if target_id == auth.user.id {
+            return Err(AppError::BadRequest(
+                "You cannot kick yourself; leave the group instead".to_string(),
+            ));
+        }
+
+        let target_role: Option<String> = tx
+            .query_row(
+                "SELECT role FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+                rusqlite::params![group_id, target_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let role = target_role
+            .ok_or_else(|| AppError::NotFound("Member not found in this group".to_string()))?;
+
+        if role == "admin" {
+            return Err(AppError::Forbidden(
+                "Cannot kick another group admin".to_string(),
+            ));
+        }
+
+        tx.execute(
+            "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+            rusqlite::params![group_id, target_id],
+        )?;
+        tx.execute(
+            "DELETE FROM sent_reminders WHERE group_id = ?1 AND user_id = ?2",
+            rusqlite::params![group_id, target_id],
+        )?;
+
+        let detail = load_group_detail(&tx, &group_id, &auth.user.id)?;
+        tx.commit()?;
+        Ok(detail)
     })?;
 
     Ok(Json(detail))

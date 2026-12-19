@@ -175,6 +175,12 @@ export interface GroupDetailDto {
   members: GroupMemberDto[];
 }
 
+export interface LeaveGroupResponse {
+  ok: boolean;
+  group_deleted: boolean;
+  new_admin_user_id: string | null;
+}
+
 export interface InviteDto {
   code: string;
   web_link: string;

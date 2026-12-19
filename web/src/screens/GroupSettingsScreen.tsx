@@ -15,6 +15,7 @@ import {
   Sparkles,
   Tablet,
   Trash2,
+  UserMinus,
   UserPlus,
   Users,
   X,
@@ -23,10 +24,15 @@ import {
   LocationEditor,
   ReminderSettingsCard,
   SegmentedControl,
+  SheetModal,
   ThemeModeSelector,
   UserAvatar,
   parseCoordinateInput,
 } from '../components/ui';
+import {
+  buildLeaveConfirmationCopy,
+  canKickMember,
+} from '../lib/groupActions';
 import {
   copyToClipboard,
   shareOrCopy,
@@ -52,6 +58,7 @@ import {
   PRAYER_NAMES,
   type CalculationMethod,
   type DecayCurve,
+  type GroupMemberDto,
   type GroupScoringConfig,
   type Madhab,
   type PrayerName,
@@ -172,6 +179,8 @@ export const GroupSettingsScreen: React.FC = () => {
     saveDisplayName,
     openAvatarStudio,
     leaveActiveGroupView,
+    leaveGroup,
+    kickMember,
     signOut,
     openInstallGuide,
     showToast,
@@ -215,6 +224,10 @@ export const GroupSettingsScreen: React.FC = () => {
   // --- Inline Display Name editor ---
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
+
+  // --- Leave Group & Kick Member confirmation modals ---
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [kickTarget, setKickTarget] = useState<GroupMemberDto | null>(null);
 
   // --- Chromium native install availability ---
   const [canNativeInstall, setCanNativeInstall] = useState(false);
@@ -539,6 +552,7 @@ export const GroupSettingsScreen: React.FC = () => {
                 <div className="member-list">
                   {activeGroup.members.map((member) => {
                     const isMe = member.user_id === currentUser?.id;
+                    const kickable = canKickMember(activeGroup, currentUser?.id, member);
                     return (
                       <div key={member.user_id} className="member-row">
                         <div className="member-row-main">
@@ -564,17 +578,32 @@ export const GroupSettingsScreen: React.FC = () => {
                           </div>
                         </div>
 
-                        <span
-                          style={{
-                            fontSize: 12.5,
-                            fontWeight: 700,
-                            color: 'var(--color-primary)',
-                            whiteSpace: 'nowrap',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {member.role === 'admin' ? 'Admin (Competing)' : 'Member'}
-                        </span>
+                        <div className="member-row-actions">
+                          <span
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: 700,
+                              color: 'var(--color-primary)',
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {member.role === 'admin' ? 'Admin (Competing)' : 'Member'}
+                          </span>
+                          {kickable && (
+                            <button
+                              type="button"
+                              className="btn btn-danger-ghost btn-sm"
+                              style={{ minHeight: 34, padding: '0 10px', fontSize: 13 }}
+                              disabled={isLoading}
+                              aria-label={`Kick ${member.display_name}`}
+                              onClick={() => setKickTarget(member)}
+                            >
+                              <UserMinus size={14} />
+                              Kick
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -608,15 +637,27 @@ export const GroupSettingsScreen: React.FC = () => {
                 </section>
               )}
 
-              {/* 4. Switch Group */}
-              <button
-                type="button"
-                className="btn btn-secondary btn-full"
-                onClick={leaveActiveGroupView}
-              >
-                <ArrowLeftRight size={17} />
-                Switch Group
-              </button>
+              {/* 4. Switch Group & Leave Group */}
+              <div className="settings-btn-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={leaveActiveGroupView}
+                  disabled={isLoading}
+                >
+                  <ArrowLeftRight size={17} />
+                  Switch Group
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger-outline"
+                  onClick={() => setLeaveConfirmOpen(true)}
+                  disabled={isLoading}
+                >
+                  <LogOut size={17} />
+                  Leave Group
+                </button>
+              </div>
             </>
           )}
 
@@ -1021,6 +1062,87 @@ export const GroupSettingsScreen: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Confirm Leave Group Modal */}
+      {(() => {
+        const leaveCopy = buildLeaveConfirmationCopy(activeGroup, currentUser?.id);
+        return (
+          <SheetModal
+            open={leaveConfirmOpen}
+            onClose={() => {
+              if (!isLoading) setLeaveConfirmOpen(false);
+            }}
+            title={leaveCopy.title}
+            footer={
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setLeaveConfirmOpen(false)}
+                  disabled={isLoading}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-pill"
+                  disabled={isLoading}
+                  onClick={async () => {
+                    const ok = await leaveGroup();
+                    if (ok) setLeaveConfirmOpen(false);
+                  }}
+                >
+                  {isLoading ? <span className="spinner spinner-sm" /> : <LogOut size={16} />}
+                  {leaveCopy.confirmLabel}
+                </button>
+              </>
+            }
+          >
+            <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5 }}>{leaveCopy.body}</p>
+          </SheetModal>
+        );
+      })()}
+
+      {/* Confirm Kick Member Modal */}
+      <SheetModal
+        open={kickTarget !== null}
+        onClose={() => {
+          if (!isLoading) setKickTarget(null);
+        }}
+        title={kickTarget ? `Kick ${kickTarget.display_name}?` : 'Kick Member'}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setKickTarget(null)}
+              disabled={isLoading}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-pill"
+              disabled={isLoading || !kickTarget}
+              onClick={async () => {
+                if (!kickTarget) return;
+                const ok = await kickMember(kickTarget.user_id, kickTarget.display_name);
+                if (ok) setKickTarget(null);
+              }}
+            >
+              {isLoading ? <span className="spinner spinner-sm" /> : <UserMinus size={16} />}
+              Kick Member
+            </button>
+          </>
+        }
+      >
+        {kickTarget && (
+          <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5 }}>
+            <strong>{kickTarget.display_name}</strong> will be removed from &ldquo;{activeGroup.name}
+            &rdquo; and its leaderboard. They will need a new invite link to rejoin.
+          </p>
+        )}
+      </SheetModal>
     </div>
   );
 };

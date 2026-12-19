@@ -108,6 +108,11 @@ pub fn build_router(state: AppState) -> Router {
             "/groups/{group_id}",
             get(groups::get_group).patch(groups::update_group),
         )
+        .route("/groups/{group_id}/leave", post(groups::leave_group))
+        .route(
+            "/groups/{group_id}/members/{user_id}",
+            delete(groups::kick_member),
+        )
         .route(
             "/groups/{group_id}/my-location",
             patch(groups::update_my_location).delete(groups::reset_my_location),

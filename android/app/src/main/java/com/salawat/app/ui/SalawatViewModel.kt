@@ -498,6 +498,79 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         refreshGroups()
     }
 
+    fun leaveGroup() {
+        val token = store.authToken ?: return
+        val group = _uiState.value.activeGroup ?: return
+        val appContext = getApplication<Application>()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val res = api.leaveGroup(_uiState.value.serverUrl, token, group.id)
+                PrayerReminderScheduler.cancelAll(appContext)
+                store.cachedUpcomingScheduleJson = null
+                store.activeGroupId = null
+                val remainingGroups = try {
+                    api.listGroups(_uiState.value.serverUrl, token)
+                } catch (_: Exception) {
+                    _uiState.value.groups.filterNot { it.id == group.id }
+                }
+                val msg = if (res.groupDeleted) {
+                    "Left and deleted \"${group.name}\""
+                } else {
+                    "You left \"${group.name}\""
+                }
+                _uiState.update {
+                    it.copy(
+                        groups = remainingGroups,
+                        activeGroup = null,
+                        schedule = null,
+                        leaderboard = null,
+                        latestInvite = null,
+                        isLoading = false,
+                        statusMessage = msg
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Failed to leave group"
+                    )
+                }
+            }
+        }
+    }
+
+    fun kickMember(userId: String, displayName: String? = null) {
+        val token = store.authToken ?: return
+        val group = _uiState.value.activeGroup ?: return
+        val targetName = displayName
+            ?: group.members.firstOrNull { it.userId == userId }?.displayName
+            ?: "Member"
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val updated = api.kickMember(_uiState.value.serverUrl, token, group.id, userId)
+                _uiState.update {
+                    it.copy(
+                        activeGroup = updated,
+                        isLoading = false,
+                        statusMessage = "Removed $targetName from \"${updated.name}\""
+                    )
+                }
+                refreshGroups()
+                loadLeaderboard(updated.id, _uiState.value.selectedMonth)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Failed to remove member"
+                    )
+                }
+            }
+        }
+    }
+
     fun refreshGroups() {
         val token = store.authToken ?: return
         viewModelScope.launch {
@@ -644,6 +717,24 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val group = api.getGroup(_uiState.value.serverUrl, token, groupId)
                 _uiState.update { it.copy(activeGroup = group) }
+            } catch (e: ApiException) {
+                if (e.statusCode == 403 || e.statusCode == 404) {
+                    PrayerReminderScheduler.cancelAll(getApplication())
+                    store.cachedUpcomingScheduleJson = null
+                    store.activeGroupId = null
+                    _uiState.update {
+                        it.copy(
+                            activeGroup = null,
+                            schedule = null,
+                            leaderboard = null,
+                            latestInvite = null,
+                            errorMessage = e.message ?: "You are no longer a member of this group"
+                        )
+                    }
+                    refreshGroups()
+                } else {
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to refresh group") }
+                }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = e.message ?: "Failed to refresh group") }
             }

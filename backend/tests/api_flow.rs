@@ -1260,3 +1260,234 @@ async fn reminder_settings_push_subscriptions_and_upcoming_schedule_flow() {
         assert_eq!(day["prayers"].as_array().unwrap().len(), 5);
     }
 }
+
+#[tokio::test]
+async fn leave_group_and_admin_kick_member_flows() {
+    let app = test_app();
+
+    // Sign in three users: Admin (Omar), Member 1 (Zaid), Member 2 (Layla)
+    let (_, omar_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Omar", "email": "omar@example.com" })),
+    )
+    .await;
+    let omar_token = omar_auth["token"].as_str().unwrap().to_string();
+    let omar_id = omar_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, zaid_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Zaid", "email": "zaid@example.com" })),
+    )
+    .await;
+    let zaid_token = zaid_auth["token"].as_str().unwrap().to_string();
+    let zaid_id = zaid_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, layla_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Layla", "email": "layla@example.com" })),
+    )
+    .await;
+    let layla_token = layla_auth["token"].as_str().unwrap().to_string();
+    let layla_id = layla_auth["user"]["id"].as_str().unwrap().to_string();
+
+    // Omar creates a group and invites Zaid and Layla
+    let (status, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&omar_token),
+        Some(json!({
+            "name": "Siblings Circle",
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let (status, invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&omar_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let code = invite["code"].as_str().unwrap().to_string();
+
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{code}/join"),
+        Some(&zaid_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{code}/join"),
+        Some(&layla_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 1. Non-admin cannot kick another member
+    let (status, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/groups/{group_id}/members/{layla_id}"),
+        Some(&zaid_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 2. Admin cannot kick themselves
+    let (status, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/groups/{group_id}/members/{omar_id}"),
+        Some(&omar_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 3. Admin kicking unknown user returns 404
+    let (status, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/groups/{group_id}/members/non-existent-id"),
+        Some(&omar_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 4. Admin kicks Layla -> removed from group detail, leaderboard, and loses access
+    let (status, after_kick) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/groups/{group_id}/members/{layla_id}"),
+        Some(&omar_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let members = after_kick["members"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    assert!(!members.iter().any(|m| m["user_id"] == layla_id));
+
+    let (status, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}"),
+        Some(&layla_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Layla rejoins via invite link, then voluntarily leaves
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{code}/join"),
+        Some(&layla_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 5. Regular member leaves group
+    let (status, leave_resp) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/leave"),
+        Some(&layla_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(leave_resp["ok"], true);
+    assert_eq!(leave_resp["group_deleted"], false);
+    assert!(leave_resp["new_admin_user_id"].is_null());
+
+    let (status, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}"),
+        Some(&layla_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 6. Admin (Omar) leaves while Zaid remains -> Zaid is promoted to admin
+    let (status, admin_leave) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/leave"),
+        Some(&omar_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(admin_leave["ok"], true);
+    assert_eq!(admin_leave["group_deleted"], false);
+    assert_eq!(admin_leave["new_admin_user_id"], zaid_id);
+
+    let (status, zaid_group) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}"),
+        Some(&zaid_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(zaid_group["my_role"], "admin");
+    assert_eq!(zaid_group["members"].as_array().unwrap().len(), 1);
+
+    // 7. Sole remaining member (Zaid) leaves -> group is deleted
+    let (status, sole_leave) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/leave"),
+        Some(&zaid_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sole_leave["ok"], true);
+    assert_eq!(sole_leave["group_deleted"], true);
+    assert!(sole_leave["new_admin_user_id"].is_null());
+
+    let (status, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}"),
+        Some(&zaid_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

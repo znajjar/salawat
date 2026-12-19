@@ -149,6 +149,8 @@ export interface AppContextValue {
   refreshGroups: () => Promise<void>;
   openGroup: (groupId: string) => Promise<void>;
   leaveActiveGroupView: () => void;
+  leaveGroup: () => Promise<boolean>;
+  kickMember: (userId: string, displayName?: string) => Promise<boolean>;
   refreshActiveGroup: () => Promise<void>;
   createGroup: (payload: CreateGroupRequest) => Promise<boolean>;
   joinInviteInput: (rawInput: string) => Promise<boolean>;
@@ -823,11 +825,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveGroup(updated);
       setIsOfflineData(false);
     } catch (err) {
-      if (!(err instanceof ApiError && err.isNetworkError)) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        setActiveGroupId(null);
+        setActiveGroup(null);
+        setSchedule(null);
+        setLeaderboard(null);
+        setLatestInvite(null);
+        void refreshGroups();
+        showToast(err.message || 'You are no longer a member of this group', 'error');
+      } else if (!(err instanceof ApiError && err.isNetworkError)) {
         showToast(err instanceof Error ? err.message : 'Failed to refresh group', 'error');
       }
     }
-  }, [activeGroup, api, showToast]);
+  }, [activeGroup, api, refreshGroups, showToast]);
 
   const selectTab = useCallback(
     (tab: MainTab) => {
@@ -852,6 +862,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLatestInvite(null);
     void refreshGroups();
   }, [refreshGroups]);
+
+  const leaveGroup = useCallback(async (): Promise<boolean> => {
+    if (!activeGroup) return false;
+    const groupId = activeGroup.id;
+    const groupName = activeGroup.name;
+    setIsLoading(true);
+    try {
+      const res = await api.leaveGroup(groupId);
+      setActiveGroupId(null);
+      setActiveGroup(null);
+      setSchedule(null);
+      setLeaderboard(null);
+      setLatestInvite(null);
+      try {
+        const updatedGroups = await api.listGroups();
+        cacheSet('groups', updatedGroups);
+        setGroups(updatedGroups);
+      } catch {
+        setGroups((prev) => prev.filter((g) => g.id !== groupId));
+      }
+      setIsLoading(false);
+      showToast(
+        res.group_deleted
+          ? `Left and deleted "${groupName}"`
+          : `You left "${groupName}"`
+      );
+      return true;
+    } catch (err) {
+      setIsLoading(false);
+      showToast(err instanceof Error ? err.message : 'Failed to leave group', 'error');
+      return false;
+    }
+  }, [activeGroup, api, showToast]);
+
+  const kickMember = useCallback(
+    async (userId: string, displayName?: string): Promise<boolean> => {
+      if (!activeGroup) return false;
+      const groupId = activeGroup.id;
+      const targetName =
+        displayName ||
+        activeGroup.members.find((m) => m.user_id === userId)?.display_name ||
+        'Member';
+      setIsLoading(true);
+      try {
+        const updated = await api.kickMember(groupId, userId);
+        cacheSet(`group:${updated.id}`, updated);
+        setActiveGroup(updated);
+        setIsLoading(false);
+        showToast(`Removed ${targetName} from "${updated.name}"`);
+        void refreshGroups();
+        void loadLeaderboard(groupId, selectedMonth, true);
+        return true;
+      } catch (err) {
+        setIsLoading(false);
+        showToast(err instanceof Error ? err.message : 'Failed to remove member', 'error');
+        return false;
+      }
+    },
+    [activeGroup, api, loadLeaderboard, refreshGroups, selectedMonth, showToast]
+  );
 
   const createGroup = useCallback(
     async (payload: CreateGroupRequest): Promise<boolean> => {
@@ -1539,6 +1609,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       refreshGroups,
       openGroup,
       leaveActiveGroupView,
+      leaveGroup,
+      kickMember,
       refreshActiveGroup,
       createGroup,
       joinInviteInput,
@@ -1587,9 +1659,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isOfflineData,
       isOnline,
       joinInviteInput,
+      kickMember,
       latestInvite,
       leaderboard,
       leaveActiveGroupView,
+      leaveGroup,
       logPrayerAtLocalTime,
       logPrayerNow,
       notificationPermission,

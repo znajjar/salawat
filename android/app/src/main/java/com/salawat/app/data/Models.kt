@@ -248,6 +248,12 @@ data class GroupDetail(
     val isAdmin: Boolean get() = myRole == "admin"
 }
 
+data class LeaveGroupResponse(
+    val ok: Boolean,
+    val groupDeleted: Boolean,
+    val newAdminUserId: String?
+)
+
 data class InviteResponse(
     val code: String,
     val webLink: String,

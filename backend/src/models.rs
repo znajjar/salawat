@@ -332,6 +332,13 @@ pub struct GroupDetailDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LeaveGroupResponse {
+    pub ok: bool,
+    pub group_deleted: bool,
+    pub new_admin_user_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InviteDto {
     pub code: String,
     pub web_link: String,

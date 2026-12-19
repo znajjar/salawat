@@ -12,6 +12,7 @@ import type {
   InviteDto,
   InvitePreviewResponse,
   LeaderboardResponse,
+  LeaveGroupResponse,
   LogPrayerRequest,
   PrayerLogDto,
   PublicConfigResponse,
@@ -179,6 +180,21 @@ export class ApiClient {
       auth: true,
       body: payload,
     });
+  }
+
+  leaveGroup(groupId: string): Promise<LeaveGroupResponse> {
+    return this.request('POST', `/api/groups/${encodeURIComponent(groupId)}/leave`, {
+      auth: true,
+      body: {},
+    });
+  }
+
+  kickMember(groupId: string, userId: string): Promise<GroupDetailDto> {
+    return this.request(
+      'DELETE',
+      `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`,
+      { auth: true }
+    );
   }
 
   updateMyLocation(groupId: string, payload: UpdateMyLocationRequest): Promise<GroupDetailDto> {

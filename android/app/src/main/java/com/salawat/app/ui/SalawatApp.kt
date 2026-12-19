@@ -127,6 +127,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onSaveGroupDetails = viewModel::saveGroupDetails,
                             onCustomizeAvatar = viewModel::openAvatarCreator,
                             onSwitchGroup = viewModel::leaveActiveGroupView,
+                            onLeaveGroup = viewModel::leaveGroup,
+                            onKickMember = viewModel::kickMember,
                             onSignOut = viewModel::signOut
                         )
                     }
