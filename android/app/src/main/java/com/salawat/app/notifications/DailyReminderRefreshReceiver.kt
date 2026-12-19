@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
+import com.salawat.app.widget.PrayerRowWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,6 +39,7 @@ class DailyReminderRefreshReceiver : BroadcastReceiver() {
                 }
 
                 PrayerReminderScheduler.rescheduleFromCache(appContext)
+                PrayerRowWidgetUpdater.updateAll(appContext)
             } finally {
                 pendingResult.finish()
             }

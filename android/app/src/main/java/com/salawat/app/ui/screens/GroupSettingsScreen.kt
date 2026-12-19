@@ -57,6 +57,7 @@ import com.salawat.app.ui.components.AppSettingsCard
 import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.ReminderSettingsCard
 import com.salawat.app.ui.components.UserAvatar
+import com.salawat.app.ui.components.WidgetSettingsCard
 import com.salawat.app.util.buildLeaveGroupDialogCopy
 import com.salawat.app.util.canKickMember
 
@@ -541,6 +542,8 @@ fun GroupSettingsScreen(
                         themeMode = state.themeMode,
                         onThemeModeChanged = onThemeModeChanged
                     )
+
+                    WidgetSettingsCard()
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(

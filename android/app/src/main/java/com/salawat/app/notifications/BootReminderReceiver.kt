@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
+import com.salawat.app.widget.PrayerRowWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,12 +24,20 @@ class BootReminderReceiver : BroadcastReceiver() {
 
         val appContext = context.applicationContext
         val store = SessionStore(appContext)
-        if (!store.remindersEnabled || store.authToken.isNullOrBlank()) {
+        val hasWidgets = PrayerRowWidgetUpdater.activeWidgetIds(appContext).isNotEmpty()
+        if (hasWidgets) {
+            PrayerRowWidgetUpdater.updateAll(appContext)
+        }
+
+        val shouldSyncReminders = store.remindersEnabled && !store.authToken.isNullOrBlank()
+        if (!shouldSyncReminders && !hasWidgets) {
             return
         }
 
         // Immediately reschedule offline alarms from cached 7-day schedule
-        PrayerReminderScheduler.rescheduleFromCache(appContext)
+        if (shouldSyncReminders) {
+            PrayerReminderScheduler.rescheduleFromCache(appContext)
+        }
 
         val token = store.authToken ?: return
         val groupId = store.activeGroupId ?: return
@@ -42,9 +51,14 @@ class BootReminderReceiver : BroadcastReceiver() {
                     days = 7
                 )
                 store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
-                PrayerReminderScheduler.rescheduleFromCache(appContext)
+                if (shouldSyncReminders) {
+                    PrayerReminderScheduler.rescheduleFromCache(appContext)
+                }
+                if (hasWidgets) {
+                    PrayerRowWidgetUpdater.updateAll(appContext)
+                }
             } catch (_: Exception) {
-                // Offline at boot; cached schedule alarms are already scheduled
+                // Offline at boot; cached schedule alarms/widgets are already updated
             } finally {
                 pendingResult.finish()
             }
