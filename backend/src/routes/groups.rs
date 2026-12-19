@@ -13,7 +13,7 @@ use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::models::{
     CalculationMethodDto, GroupDetailDto, GroupScoringConfig, GroupSummaryDto, InviteDto,
-    MadhabDto, MemberDto, MemberLocationDto,
+    InvitePreviewDto, MadhabDto, MemberDto, MemberLocationDto,
 };
 use crate::routes::AppState;
 
@@ -566,6 +566,68 @@ pub async fn create_invite(
             max_uses: body.max_uses,
         }),
     ))
+}
+
+pub async fn preview_invite(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> Result<Json<InvitePreviewDto>, AppError> {
+    let normalized = code.trim().to_ascii_uppercase();
+    if normalized.is_empty() {
+        return Err(AppError::NotFound("Invite not found".to_string()));
+    }
+
+    let now = Utc::now();
+    let preview = state.db.with_conn(|conn| {
+        let row: Option<(String, String, Option<String>, Option<i64>, i64, i64)> = conn
+            .query_row(
+                "SELECT gi.code, g.name, gi.expires_at, gi.max_uses, gi.uses, gi.revoked
+                 FROM group_invites gi
+                 JOIN groups g ON g.id = gi.group_id
+                 WHERE UPPER(gi.code) = ?1",
+                rusqlite::params![normalized],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+
+        let (stored_code, group_name, expires_at, max_uses, uses, revoked) =
+            row.ok_or_else(|| AppError::NotFound("Invite not found".to_string()))?;
+
+        let expired = expires_at
+            .as_deref()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc) < now)
+            .unwrap_or(false);
+        let maxed = max_uses.map(|m| uses >= m).unwrap_or(false);
+
+        let reason = if revoked != 0 {
+            Some("revoked".to_string())
+        } else if expired {
+            Some("expired".to_string())
+        } else if maxed {
+            Some("max_uses".to_string())
+        } else {
+            None
+        };
+
+        Ok(InvitePreviewDto {
+            code: stored_code,
+            group_name,
+            valid: reason.is_none(),
+            reason,
+        })
+    })?;
+
+    Ok(Json(preview))
 }
 
 pub async fn join_invite(

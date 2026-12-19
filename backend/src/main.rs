@@ -30,6 +30,7 @@ async fn main() {
         db_path = %config.db_path,
         google_auth = config.google_client_id.is_some(),
         dev_auth = config.allow_dev_auth,
+        static_dir = ?config.static_dir,
         "Starting Salawat backend"
     );
 

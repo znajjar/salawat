@@ -15,6 +15,11 @@ android/local.properties
 *.apk
 *.aab
 
+# Web PWA
+web/node_modules/
+web/dist/
+web/.vite/
+
 # IDEs & OS
 .idea/
 *.iml

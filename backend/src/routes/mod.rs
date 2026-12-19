@@ -5,58 +5,135 @@ pub mod leaderboard;
 pub mod prayers;
 
 use axum::{
+    extract::Request,
+    http::{
+        header::{self, HeaderName, HeaderValue},
+        StatusCode,
+    },
+    middleware::{self, Next},
+    response::Response,
     routing::{delete, get, patch, post},
     Router,
 };
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::{
+    cors::{AllowHeaders, CorsLayer},
+    services::{ServeDir, ServeFile},
+    trace::TraceLayer,
+};
 
-use crate::auth::JwksCache;
-use crate::config::Config;
-use crate::db::Db;
+use crate::error::AppError;
+pub use crate::state::AppState;
 
-#[derive(Clone)]
-pub struct AppState {
-    pub db: Db,
-    pub config: Config,
-    pub http_client: reqwest::Client,
-    pub jwks_cache: JwksCache,
+async fn api_not_found() -> AppError {
+    AppError::NotFound("Not found".to_string())
+}
+
+async fn pwa_static_headers(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let mut response = next.run(req).await;
+
+    if path == "/api" || path.starts_with("/api/") {
+        return response;
+    }
+
+    let is_html_content = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| ct.starts_with("text/html"))
+        .unwrap_or(false);
+
+    let is_success = response.status().is_success();
+    let is_cacheable_ok = is_success || response.status() == StatusCode::NOT_MODIFIED;
+    let headers = response.headers_mut();
+
+    if path.starts_with("/assets/") && !is_html_content && is_cacheable_ok {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    } else if path == "/sw.js" && !is_html_content {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        headers.insert(
+            HeaderName::from_static("service-worker-allowed"),
+            HeaderValue::from_static("/"),
+        );
+    } else if path == "/registerSW.js" && !is_html_content {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    } else if path == "/manifest.webmanifest" && !is_html_content {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        if is_success {
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/manifest+json"),
+            );
+        }
+    } else if path == "/" || path == "/index.html" || is_html_content {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        headers.insert(
+            HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("same-origin-allow-popups"),
+        );
+    }
+
+    response
 }
 
 pub fn build_router(state: AppState) -> Router {
-    Router::new()
-        .route("/api/health", get(auth::health))
-        .route("/api/config", get(auth::public_config))
-        .route("/api/auth/google", post(auth::google_login))
-        .route("/api/auth/dev", post(auth::dev_login))
-        .route("/api/auth/logout", post(auth::logout))
-        .route("/api/me", get(auth::me).patch(auth::update_me))
-        .route("/api/groups", get(groups::list_groups).post(groups::create_group))
+    let api_router = Router::new()
+        .route("/health", get(auth::health))
+        .route("/config", get(auth::public_config))
+        .route("/auth/google", post(auth::google_login))
+        .route("/auth/dev", post(auth::dev_login))
+        .route("/auth/handoff", post(auth::create_auth_handoff))
+        .route("/auth/handoff/{handoff_id}", get(auth::poll_auth_handoff))
         .route(
-            "/api/groups/{group_id}",
+            "/auth/handoff/{handoff_id}/complete",
+            post(auth::complete_auth_handoff),
+        )
+        .route("/auth/logout", post(auth::logout))
+        .route("/me", get(auth::me).patch(auth::update_me))
+        .route("/groups", get(groups::list_groups).post(groups::create_group))
+        .route(
+            "/groups/{group_id}",
             get(groups::get_group).patch(groups::update_group),
         )
         .route(
-            "/api/groups/{group_id}/my-location",
+            "/groups/{group_id}/my-location",
             patch(groups::update_my_location).delete(groups::reset_my_location),
         )
-        .route("/api/groups/{group_id}/scoring", patch(groups::update_scoring))
-        .route("/api/groups/{group_id}/invites", post(groups::create_invite))
-        .route("/api/invites/{code}/join", post(groups::join_invite))
-        .route("/api/groups/{group_id}/schedule", get(prayers::get_schedule))
+        .route("/groups/{group_id}/scoring", patch(groups::update_scoring))
+        .route("/groups/{group_id}/invites", post(groups::create_invite))
+        .route("/invites/{code}", get(groups::preview_invite))
+        .route("/invites/{code}/join", post(groups::join_invite))
+        .route("/groups/{group_id}/schedule", get(prayers::get_schedule))
         .route(
-            "/api/groups/{group_id}/logs",
+            "/groups/{group_id}/logs",
             get(prayers::list_logs).post(prayers::upsert_log),
         )
         .route(
-            "/api/groups/{group_id}/logs/{log_id}",
+            "/groups/{group_id}/logs/{log_id}",
             delete(prayers::delete_log),
         )
         .route(
-            "/api/groups/{group_id}/leaderboard",
+            "/groups/{group_id}/leaderboard",
             get(leaderboard::get_leaderboard),
         )
-        .route("/join/{code}", get(invite_page::invite_landing))
-        .layer(CorsLayer::permissive())
+        .fallback(api_not_found);
+
+    let mut app = Router::new().nest("/api", api_router);
+
+    if let Some(static_dir) = state.config.static_dir.clone() {
+        let index_file = static_dir.join("index.html");
+        let spa_service = ServeDir::new(&static_dir).fallback(ServeFile::new(index_file));
+        app = app
+            .fallback_service(spa_service)
+            .layer(middleware::from_fn(pwa_static_headers));
+    } else {
+        app = app.route("/join/{code}", get(invite_page::invite_landing));
+    }
+
+    app.layer(CorsLayer::permissive().allow_headers(AllowHeaders::mirror_request()))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

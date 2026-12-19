@@ -1,4 +1,5 @@
 use std::env;
+use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -8,6 +9,7 @@ pub struct Config {
     pub public_base_url: String,
     pub google_client_id: Option<String>,
     pub allow_dev_auth: bool,
+    pub static_dir: Option<PathBuf>,
 }
 
 impl Config {
@@ -38,6 +40,12 @@ impl Config {
             })
             .unwrap_or(false);
 
+        let static_dir = env::var("STATIC_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+
         Self {
             host,
             port,
@@ -45,6 +53,7 @@ impl Config {
             public_base_url,
             google_client_id,
             allow_dev_auth,
+            static_dir,
         }
     }
 }

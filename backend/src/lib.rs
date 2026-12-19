@@ -6,11 +6,15 @@ pub mod models;
 pub mod prayer_times;
 pub mod routes;
 pub mod scoring;
+pub mod state;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use auth::JwksCache;
 use config::Config;
 use db::Db;
-use routes::AppState;
+use state::AppState;
 
 pub fn build_app_state(db: Db, config: Config) -> AppState {
     AppState {
@@ -18,5 +22,6 @@ pub fn build_app_state(db: Db, config: Config) -> AppState {
         config,
         http_client: reqwest::Client::new(),
         jwks_cache: JwksCache::new(),
+        auth_handoffs: Arc::new(Mutex::new(HashMap::new())),
     }
 }

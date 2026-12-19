@@ -1,0 +1,297 @@
+import type { PrayerScheduleItemDto } from '../types/api';
+
+interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function safeTimezone(zone: string | undefined | null): string {
+  const candidate = zone?.trim();
+  if (!candidate) return 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate }).format(new Date(0));
+    return candidate;
+  } catch {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  }
+}
+
+function extractZonedParts(epochMs: number, zone: string): ZonedParts {
+  const tz = safeTimezone(zone);
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const parts = fmt.formatToParts(new Date(epochMs));
+  const num = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const rawHour = num('hour');
+  return {
+    year: num('year'),
+    month: num('month'),
+    day: num('day'),
+    hour: rawHour === 24 ? 0 : rawHour,
+    minute: num('minute'),
+    second: num('second'),
+  };
+}
+
+/**
+ * Returns timezone offset in milliseconds (local - UTC) at a given UTC instant.
+ */
+function getOffsetMsAtInstant(epochMs: number, zone: string): number {
+  const alignedSecMs = Math.floor(epochMs / 1000) * 1000;
+  const p = extractZonedParts(alignedSecMs, zone);
+  const localAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return localAsUtc - alignedSecMs;
+}
+
+/**
+ * Converts a wall-clock local time in `zone` to a UTC epoch timestamp (ms),
+ * performing a two-pass offset lookup to stay accurate across DST transitions.
+ */
+function zonedWallClockToEpochMs(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+  zone: string
+): number {
+  const guessUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+  const offset1 = getOffsetMsAtInstant(guessUtc, zone);
+  const epoch1 = guessUtc - offset1;
+  const offset2 = getOffsetMsAtInstant(epoch1, zone);
+  return guessUtc - offset2;
+}
+
+/**
+ * Formats a UTC instant in `zone` as strict RFC 3339 with explicit seconds and offset (or Z for UTC).
+ */
+export function formatInstantInZoneRfc3339(epochMs: number, zone: string): string {
+  const tz = safeTimezone(zone);
+  const p = extractZonedParts(epochMs, tz);
+  const offsetMs = getOffsetMsAtInstant(epochMs, tz);
+  const offsetMin = Math.round(offsetMs / 60000);
+
+  let offsetSuffix = 'Z';
+  if (offsetMin !== 0) {
+    const sign = offsetMin >= 0 ? '+' : '-';
+    const absMin = Math.abs(offsetMin);
+    const hh = Math.floor(absMin / 60);
+    const mm = absMin % 60;
+    offsetSuffix = `${sign}${pad2(hh)}:${pad2(mm)}`;
+  }
+
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}${offsetSuffix}`;
+}
+
+export function parseYyyyMmDd(dateStr: string): { year: number; month: number; day: number } {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return { year: y, month: m, day: d };
+}
+
+export function shiftDate(dateStr: string, deltaDays: number): string {
+  const { year, month, day } = parseYyyyMmDd(dateStr);
+  const dt = new Date(Date.UTC(year, month - 1, day + deltaDays));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+export function getTodayInTimezone(timezone: string, now: Date = new Date()): string {
+  const p = extractZonedParts(now.getTime(), timezone);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+
+export function getCurrentMonthInTimezone(timezone: string, now: Date = new Date()): string {
+  const p = extractZonedParts(now.getTime(), timezone);
+  return `${p.year}-${pad2(p.month)}`;
+}
+
+export function shiftMonth(monthStr: string, deltaMonths: number): string {
+  const [y, m] = monthStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}`;
+}
+
+export function formatTimeInTimezone(iso: string, timezone: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  const p = extractZonedParts(ms, timezone);
+  return `${pad2(p.hour)}:${pad2(p.minute)}`;
+}
+
+export function getTimePartsInTimezone(
+  iso: string | null | undefined,
+  timezone: string,
+  fallbackNow: Date = new Date()
+): { hour: number; minute: number } {
+  const ms = iso ? Date.parse(iso) : NaN;
+  const targetMs = Number.isNaN(ms) ? fallbackNow.getTime() : ms;
+  const p = extractZonedParts(targetMs, timezone);
+  return { hour: p.hour, minute: p.minute };
+}
+
+export function formatDateHeading(dateStr: string): string {
+  const { year, month, day } = parseYyyyMmDd(dateStr);
+  if (!year || !month || !day) return dateStr;
+  const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(dt);
+}
+
+export function formatMonthHeading(monthStr: string): string {
+  const [y, m] = monthStr.split('-').map(Number);
+  if (!y || !m) return monthStr;
+  const dt = new Date(Date.UTC(y, m - 1, 15, 12, 0, 0));
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    month: 'long',
+    year: 'numeric',
+  }).format(dt);
+}
+
+export interface BuildPrayedAtIsoInput {
+  prayerDate: string; // YYYY-MM-DD
+  hour: number; // 0..23
+  minute: number; // 0..59
+  timezone: string; // IANA timezone or 'UTC'
+  windowStartIso?: string | null;
+  windowEndIso?: string | null;
+}
+
+/**
+ * Exact TypeScript port of Android PrayerTimeInput.kt (`buildPrayedAtIso`).
+ *
+ * Formats a user-selected (date, hour, minute) in the effective timezone as a strict RFC 3339
+ * timestamp (always including seconds) and handles both prayer time-picker edge cases:
+ *  - Post-midnight Isha: rolls forward to the next calendar day if that falls within [windowStart, windowEnd].
+ *  - Start-minute rounding: if the selected minute equals windowStart's minute (so :00 is 1..59s early), clamps to windowStart.
+ *  - Clearly early times (>= 60s early) remain unchanged so the backend can validate and reject them.
+ */
+export function buildPrayedAtIso(input: BuildPrayedAtIsoInput): string {
+  const { prayerDate, hour, minute, timezone, windowStartIso, windowEndIso } = input;
+  const tz = safeTimezone(timezone);
+  const { year, month, day } = parseYyyyMmDd(prayerDate);
+
+  let candidateMs = zonedWallClockToEpochMs(year, month, day, hour, minute, 0, tz);
+
+  const windowStartMs = windowStartIso ? Date.parse(windowStartIso) : NaN;
+  const windowEndMs = windowEndIso ? Date.parse(windowEndIso) : NaN;
+
+  if (!Number.isNaN(windowStartMs) && candidateMs < windowStartMs) {
+    const nextDateStr = shiftDate(prayerDate, 1);
+    const nextParts = parseYyyyMmDd(nextDateStr);
+    const nextDayMs = zonedWallClockToEpochMs(
+      nextParts.year,
+      nextParts.month,
+      nextParts.day,
+      hour,
+      minute,
+      0,
+      tz
+    );
+
+    if (!Number.isNaN(windowEndMs) && nextDayMs >= windowStartMs && nextDayMs <= windowEndMs) {
+      candidateMs = nextDayMs;
+    } else {
+      const secondsEarly = Math.trunc((windowStartMs - candidateMs) / 1000);
+      if (secondsEarly >= 1 && secondsEarly <= 59) {
+        candidateMs = windowStartMs;
+      }
+    }
+  }
+
+  return formatInstantInZoneRfc3339(candidateMs, tz);
+}
+
+export interface ActivePrayerWindowInfo {
+  active: PrayerScheduleItemDto | null;
+  next: PrayerScheduleItemDto | null;
+  remainingMs: number | null;
+  elapsedProgress: number | null;
+  remainingLabel: string | null;
+}
+
+export function formatDurationShort(ms: number): string {
+  const totalMinutes = Math.max(0, Math.ceil(ms / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0 && minutes > 0) return `${hours}h ${minutes}m`;
+  if (hours > 0) return `${hours}h`;
+  return `${minutes}m`;
+}
+
+export function getActivePrayerWindow(
+  prayers: readonly PrayerScheduleItemDto[],
+  nowMs: number = Date.now()
+): ActivePrayerWindowInfo {
+  let active: PrayerScheduleItemDto | null = null;
+  let next: PrayerScheduleItemDto | null = null;
+
+  for (const item of prayers) {
+    const startMs = Date.parse(item.window_start);
+    const endMs = Date.parse(item.window_end);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
+
+    if (nowMs >= startMs && nowMs < endMs) {
+      active = item;
+      const total = Math.max(1, endMs - startMs);
+      const remainingMs = Math.max(0, endMs - nowMs);
+      const elapsedProgress = Math.min(1, Math.max(0, (nowMs - startMs) / total));
+      return {
+        active,
+        next: null,
+        remainingMs,
+        elapsedProgress,
+        remainingLabel: formatDurationShort(remainingMs),
+      };
+    }
+
+    if (nowMs < startMs && next === null) {
+      next = item;
+    }
+  }
+
+  if (next) {
+    const startMs = Date.parse(next.window_start);
+    const remainingMs = Math.max(0, startMs - nowMs);
+    return {
+      active: null,
+      next,
+      remainingMs,
+      elapsedProgress: null,
+      remainingLabel: formatDurationShort(remainingMs),
+    };
+  }
+
+  return {
+    active: null,
+    next: null,
+    remainingMs: null,
+    elapsedProgress: null,
+    remainingLabel: null,
+  };
+}

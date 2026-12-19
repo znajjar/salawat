@@ -1,5 +1,9 @@
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
+    http::{
+        header::{self, HeaderName, HeaderValue},
+        HeaderMap, StatusCode,
+    },
     Json,
 };
 use chrono::Utc;
@@ -11,6 +15,7 @@ use crate::auth::{create_session, verify_google_id_token, AuthUser};
 use crate::error::AppError;
 use crate::models::{AuthResponse, UserDto};
 use crate::routes::AppState;
+use crate::state::{HandoffPollOutcome, HANDOFF_TTL_SECS};
 
 #[derive(Serialize)]
 pub struct HealthResponse {
@@ -24,6 +29,7 @@ pub async fn health() -> Json<HealthResponse> {
 #[derive(Serialize)]
 pub struct PublicConfigResponse {
     pub google_auth_enabled: bool,
+    pub google_client_id: Option<String>,
     pub dev_auth_enabled: bool,
     pub public_base_url: String,
 }
@@ -31,6 +37,7 @@ pub struct PublicConfigResponse {
 pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigResponse> {
     Json(PublicConfigResponse {
         google_auth_enabled: state.config.google_client_id.is_some(),
+        google_client_id: state.config.google_client_id.clone(),
         dev_auth_enabled: state.config.allow_dev_auth,
         public_base_url: state.config.public_base_url.clone(),
     })
@@ -41,15 +48,16 @@ pub struct GoogleAuthRequest {
     pub id_token: String,
 }
 
-pub async fn google_login(
-    State(state): State<AppState>,
-    Json(body): Json<GoogleAuthRequest>,
-) -> Result<Json<AuthResponse>, AppError> {
-    if body.id_token.trim().is_empty() {
+async fn authenticate_google_id_token(
+    state: &AppState,
+    raw_id_token: &str,
+) -> Result<AuthResponse, AppError> {
+    let trimmed = raw_id_token.trim();
+    if trimmed.is_empty() {
         return Err(AppError::BadRequest("id_token is required".to_string()));
     }
 
-    let claims = verify_google_id_token(&state, body.id_token.trim()).await?;
+    let claims = verify_google_id_token(state, trimmed).await?;
     let fallback_name = claims
         .email
         .as_deref()
@@ -64,7 +72,7 @@ pub async fn google_login(
         .to_string();
 
     let user = upsert_user(
-        &state,
+        state,
         &claims.sub,
         claims.email,
         display_name,
@@ -72,7 +80,107 @@ pub async fn google_login(
     )?;
 
     let token = create_session(&state.db, &user.id)?;
-    Ok(Json(AuthResponse { token, user }))
+    Ok(AuthResponse { token, user })
+}
+
+pub async fn google_login(
+    State(state): State<AppState>,
+    Json(body): Json<GoogleAuthRequest>,
+) -> Result<Json<AuthResponse>, AppError> {
+    let auth = authenticate_google_id_token(&state, &body.id_token).await?;
+    Ok(Json(auth))
+}
+
+#[derive(Serialize)]
+pub struct CreateHandoffResponse {
+    pub handoff_id: String,
+    pub poll_secret: String,
+    pub expires_in_seconds: u64,
+}
+
+pub async fn create_auth_handoff(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, [(HeaderName, HeaderValue); 1], Json<CreateHandoffResponse>), AppError> {
+    let (handoff_id, poll_secret) = state.create_handoff()?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(CreateHandoffResponse {
+            handoff_id,
+            poll_secret,
+            expires_in_seconds: HANDOFF_TTL_SECS,
+        }),
+    ))
+}
+
+#[derive(Serialize)]
+pub struct CompleteHandoffResponse {
+    pub ok: bool,
+    pub user: UserDto,
+}
+
+pub async fn complete_auth_handoff(
+    State(state): State<AppState>,
+    Path(handoff_id): Path<String>,
+    Json(body): Json<GoogleAuthRequest>,
+) -> Result<Json<CompleteHandoffResponse>, AppError> {
+    let handoff_id = handoff_id.trim();
+    state.ensure_handoff_pending(handoff_id)?;
+
+    let auth = authenticate_google_id_token(&state, &body.id_token).await?;
+
+    if let Err(err) = state.complete_handoff(handoff_id, auth.clone()) {
+        let _ = state.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM sessions WHERE token = ?1",
+                rusqlite::params![auth.token],
+            )?;
+            Ok(())
+        });
+        return Err(err);
+    }
+
+    Ok(Json(CompleteHandoffResponse {
+        ok: true,
+        user: auth.user,
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PollHandoffResponse {
+    Pending,
+    Completed { token: String, user: UserDto },
+}
+
+pub async fn poll_auth_handoff(
+    State(state): State<AppState>,
+    Path(handoff_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<(StatusCode, [(HeaderName, HeaderValue); 1], Json<PollHandoffResponse>), AppError> {
+    let provided_secret = headers
+        .get("x-handoff-secret")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let no_store = [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))];
+
+    match state.poll_handoff(handoff_id.trim(), provided_secret)? {
+        HandoffPollOutcome::Pending => Ok((
+            StatusCode::ACCEPTED,
+            no_store,
+            Json(PollHandoffResponse::Pending),
+        )),
+        HandoffPollOutcome::Completed(auth) => Ok((
+            StatusCode::OK,
+            no_store,
+            Json(PollHandoffResponse::Completed {
+                token: auth.token,
+                user: auth.user,
+            }),
+        )),
+    }
 }
 
 #[derive(Deserialize)]

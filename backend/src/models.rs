@@ -327,6 +327,14 @@ pub struct InviteDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvitePreviewDto {
+    pub code: String,
+    pub group_name: String,
+    pub valid: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrayerLogDto {
     pub id: String,
     pub group_id: String,

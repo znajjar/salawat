@@ -1,25 +1,67 @@
+use std::path::PathBuf;
+
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
+use uuid::Uuid;
 
 use salawat_backend::build_app_state;
 use salawat_backend::config::Config;
 use salawat_backend::db::Db;
+use salawat_backend::models::{AuthResponse, UserDto};
 use salawat_backend::routes::build_router;
+use salawat_backend::state::AppState;
 
-fn test_app() -> axum::Router {
-    let db = Db::open(":memory:").expect("open in-memory db");
-    let config = Config {
+fn base_config() -> Config {
+    Config {
         host: "127.0.0.1".to_string(),
         port: 0,
         db_path: ":memory:".to_string(),
         public_base_url: "http://localhost:8080".to_string(),
         google_client_id: None,
         allow_dev_auth: true,
+        static_dir: None,
+    }
+}
+
+fn test_app_with_config(config: Config) -> (AppState, axum::Router) {
+    let db = Db::open(":memory:").expect("open in-memory db");
+    let state = build_app_state(db, config);
+    let app = build_router(state.clone());
+    (state, app)
+}
+
+fn test_app() -> axum::Router {
+    test_app_with_config(base_config()).1
+}
+
+async fn send_request(
+    app: &axum::Router,
+    method: Method,
+    uri: &str,
+    extra_headers: &[(&str, &str)],
+    body: Option<Value>,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (k, v) in extra_headers {
+        builder = builder.header(*k, *v);
+    }
+    let req = if let Some(json_body) = body {
+        builder
+            .header("Content-Type", "application/json")
+            .body(Body::from(json_body.to_string()))
+            .unwrap()
+    } else {
+        builder.body(Body::empty()).unwrap()
     };
-    build_router(build_app_state(db, config))
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, headers, bytes)
 }
 
 async fn send_json(
@@ -456,4 +498,448 @@ async fn update_dicebear_avatar_propagates_and_validates() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(cleared["avatar_url"].is_null());
+}
+
+#[tokio::test]
+async fn public_config_exposes_google_client_id_and_unknown_api_returns_json_404() {
+    let app_without_google = test_app();
+    let (status, cfg) = send_json(&app_without_google, Method::GET, "/api/config", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cfg["google_auth_enabled"], false);
+    assert!(cfg["google_client_id"].is_null());
+    assert_eq!(cfg["dev_auth_enabled"], true);
+
+    let mut cfg_with_google = base_config();
+    cfg_with_google.google_client_id = Some("123456.apps.googleusercontent.com".to_string());
+    let (_, app_with_google) = test_app_with_config(cfg_with_google);
+    let (status, cfg) = send_json(&app_with_google, Method::GET, "/api/config", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cfg["google_auth_enabled"], true);
+    assert_eq!(cfg["google_client_id"], "123456.apps.googleusercontent.com");
+
+    let (status, missing_get) =
+        send_json(&app_with_google, Method::GET, "/api/does-not-exist", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(missing_get["error"], "Not found");
+
+    let (status, missing_post) = send_json(
+        &app_with_google,
+        Method::POST,
+        "/api/does-not-exist",
+        None,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(missing_post["error"], "Not found");
+
+    // Bare /api (no trailing slash) also returns JSON 404
+    let (status, missing_root_api) =
+        send_json(&app_with_google, Method::GET, "/api", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(missing_root_api["error"], "Not found");
+
+    // CORS preflight echoes Authorization & X-Handoff-Secret rather than wildcard '*'
+    let (status, headers, _) = send_request(
+        &app_with_google,
+        Method::OPTIONS,
+        "/api/auth/handoff/abc",
+        &[
+            ("Origin", "https://hudhud.znajjar.dev"),
+            ("Access-Control-Request-Method", "GET"),
+            (
+                "Access-Control-Request-Headers",
+                "authorization, x-handoff-secret",
+            ),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get("access-control-allow-headers")
+            .and_then(|v| v.to_str().ok()),
+        Some("authorization, x-handoff-secret")
+    );
+}
+
+#[tokio::test]
+async fn invite_preview_returns_valid_invalid_and_404() {
+    let app = test_app();
+
+    let (status, missing) =
+        send_json(&app, Method::GET, "/api/invites/UNKNOWN123", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(missing["error"], "Invite not found");
+
+    let (_, admin_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Admin", "email": "admin@example.com" })),
+    )
+    .await;
+    let admin_token = admin_auth["token"].as_str().unwrap().to_string();
+
+    let (_, member_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Member", "email": "member@example.com" })),
+    )
+    .await;
+    let member_token = member_auth["token"].as_str().unwrap().to_string();
+
+    let (_, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&admin_token),
+        Some(json!({
+            "name": "Preview Family",
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    let group_id = group["id"].as_str().unwrap();
+
+    let (status, invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({ "max_uses": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let code = invite["code"].as_str().unwrap().to_string();
+    let lower_code = code.to_ascii_lowercase();
+
+    let (status, preview) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/invites/{lower_code}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["code"], code.as_str());
+    assert_eq!(preview["group_name"], "Preview Family");
+    assert_eq!(preview["valid"], true);
+    assert!(preview["reason"].is_null());
+
+    // Exhaust max_uses
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{code}/join"),
+        Some(&member_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, maxed_preview) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/invites/{code}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(maxed_preview["valid"], false);
+    assert_eq!(maxed_preview["reason"], "max_uses");
+}
+
+#[tokio::test]
+async fn auth_handoff_http_lifecycle_and_error_cases() {
+    let (state, app) = test_app_with_config(base_config());
+
+    let (status, create_headers, create_bytes) =
+        send_request(&app, Method::POST, "/api/auth/handoff", &[], None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        create_headers
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let created: Value = serde_json::from_slice(&create_bytes).unwrap();
+    let handoff_id = created["handoff_id"].as_str().unwrap().to_string();
+    let poll_secret = created["poll_secret"].as_str().unwrap().to_string();
+    assert_eq!(handoff_id.len(), 32);
+    assert_eq!(poll_secret.len(), 64);
+    assert_eq!(created["expires_in_seconds"], 300);
+
+    // Missing or wrong secret -> 403
+    let (status, _, _) = send_request(
+        &app,
+        Method::GET,
+        &format!("/api/auth/handoff/{handoff_id}"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _, _) = send_request(
+        &app,
+        Method::GET,
+        &format!("/api/auth/handoff/{handoff_id}"),
+        &[("X-Handoff-Secret", "wrong-secret")],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Valid secret while pending -> 202 with Cache-Control: no-store
+    let (status, pending_headers, bytes) = send_request(
+        &app,
+        Method::GET,
+        &format!("/api/auth/handoff/{handoff_id}"),
+        &[("X-Handoff-Secret", poll_secret.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(
+        pending_headers
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let pending: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(pending["status"], "pending");
+
+    // Missing handoff -> 404 on poll and complete
+    let (status, _, _) = send_request(
+        &app,
+        Method::GET,
+        "/api/auth/handoff/nonexistent",
+        &[("X-Handoff-Secret", poll_secret.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/handoff/nonexistent/complete",
+        None,
+        Some(json!({ "id_token": "dummy" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Google auth disabled -> 501
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/auth/handoff/{handoff_id}/complete"),
+        None,
+        Some(json!({ "id_token": "dummy" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+
+    // Complete handoff in store, then verify replay rejection & single-use poll
+    state
+        .complete_handoff(
+            &handoff_id,
+            AuthResponse {
+                token: "handoff-session-token".to_string(),
+                user: UserDto {
+                    id: "user-handoff".to_string(),
+                    email: Some("umar@example.com".to_string()),
+                    display_name: "Umar".to_string(),
+                    avatar_url: None,
+                },
+            },
+        )
+        .unwrap();
+
+    // Already completed -> 404 on complete
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/auth/handoff/{handoff_id}/complete"),
+        None,
+        Some(json!({ "id_token": "dummy" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Poll returns 200 completed with Cache-Control: no-store and consumes entry
+    let (status, completed_headers, bytes) = send_request(
+        &app,
+        Method::GET,
+        &format!("/api/auth/handoff/{handoff_id}"),
+        &[("X-Handoff-Secret", poll_secret.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        completed_headers
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let completed: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(completed["status"], "completed");
+    assert_eq!(completed["token"], "handoff-session-token");
+    assert_eq!(completed["user"]["display_name"], "Umar");
+
+    // Second poll -> 404 (single-use)
+    let (status, _, _) = send_request(
+        &app,
+        Method::GET,
+        &format!("/api/auth/handoff/{handoff_id}"),
+        &[("X-Handoff-Secret", poll_secret.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // With Google auth enabled, malformed id_token -> 401
+    let mut google_cfg = base_config();
+    google_cfg.google_client_id = Some("test-client.apps.googleusercontent.com".to_string());
+    let (_, google_app) = test_app_with_config(google_cfg);
+    let (_, created2) = send_json(&google_app, Method::POST, "/api/auth/handoff", None, None).await;
+    let handoff_id2 = created2["handoff_id"].as_str().unwrap();
+    let (status, _) = send_json(
+        &google_app,
+        Method::POST,
+        &format!("/api/auth/handoff/{handoff_id2}/complete"),
+        None,
+        Some(json!({ "id_token": "not-a-jwt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn static_dir_serves_pwa_assets_spa_fallback_and_headers() {
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = TempDirGuard(
+        std::env::temp_dir().join(format!("salawat-static-test-{}", Uuid::new_v4())),
+    );
+    std::fs::create_dir_all(root.0.join("assets")).unwrap();
+    std::fs::write(
+        root.0.join("index.html"),
+        "<!doctype html><html><body>Salawat SPA</body></html>",
+    )
+    .unwrap();
+    std::fs::write(root.0.join("sw.js"), "self.addEventListener('fetch', () => {});").unwrap();
+    std::fs::write(
+        root.0.join("manifest.webmanifest"),
+        r#"{"name":"Salawat"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.0.join("assets/main-abc123.js"), "console.log('ok');").unwrap();
+
+    let mut cfg = base_config();
+    cfg.static_dir = Some(root.0.clone());
+    let (_, app) = test_app_with_config(cfg);
+
+    // Root serves index.html with no-cache and COOP
+    let (status, headers, bytes) = send_request(&app, Method::GET, "/", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&bytes).contains("Salawat SPA"));
+    assert_eq!(
+        headers.get("cache-control").and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+    assert_eq!(
+        headers
+            .get("cross-origin-opener-policy")
+            .and_then(|v| v.to_str().ok()),
+        Some("same-origin-allow-popups")
+    );
+
+    // /join/{code} falls back to SPA index.html when static_dir is configured
+    let (status, headers, bytes) =
+        send_request(&app, Method::GET, "/join/TESTCODE", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&bytes).contains("Salawat SPA"));
+    assert_eq!(
+        headers.get("cache-control").and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+    assert_eq!(
+        headers
+            .get("cross-origin-opener-policy")
+            .and_then(|v| v.to_str().ok()),
+        Some("same-origin-allow-popups")
+    );
+
+    // Hashed assets get immutable cache header
+    let (status, headers, _) =
+        send_request(&app, Method::GET, "/assets/main-abc123.js", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get("cache-control").and_then(|v| v.to_str().ok()),
+        Some("public, max-age=31536000, immutable")
+    );
+
+    // sw.js gets no-cache and Service-Worker-Allowed
+    let (status, headers, _) = send_request(&app, Method::GET, "/sw.js", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get("cache-control").and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+    assert_eq!(
+        headers
+            .get("service-worker-allowed")
+            .and_then(|v| v.to_str().ok()),
+        Some("/")
+    );
+
+    // manifest.webmanifest gets no-cache and application/manifest+json
+    let (status, headers, _) =
+        send_request(&app, Method::GET, "/manifest.webmanifest", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get("cache-control").and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+    assert_eq!(
+        headers.get("content-type").and_then(|v| v.to_str().ok()),
+        Some("application/manifest+json")
+    );
+
+    // Non-GET/HEAD on /assets/* returns 405 without immutable cache header
+    let (status, headers, _) =
+        send_request(&app, Method::POST, "/assets/main-abc123.js", &[], None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(headers.get("cache-control").is_none());
+
+    // Unknown /api/* and bare /api still return JSON 404 (never index.html)
+    let (status, _, bytes) =
+        send_request(&app, Method::GET, "/api/does-not-exist", &[], None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(parsed["error"], "Not found");
+
+    let (status, _, bytes) = send_request(&app, Method::GET, "/api", &[], None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(parsed["error"], "Not found");
 }

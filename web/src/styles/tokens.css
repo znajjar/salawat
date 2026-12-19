@@ -1,0 +1,136 @@
+/* Salawat Design System — 100% Color Parity with Android Theme.kt, elevated for iOS/iPadOS HIG */
+
+:root {
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Safe-area insets (iPhone Dynamic Island / Home Indicator / iPad split-view) */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* Layout metrics */
+  --tabbar-height: 60px;
+  --sidebar-width: 248px;
+  --sidebar-rail-width: 84px;
+  --touch-target: 44px;
+
+  /* Radii (Apple-HIG squircle feel) */
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Motion */
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Light Palette (exact Android LightColors) */
+  --color-primary: #0F6B56;
+  --color-on-primary: #FFFFFF;
+  --color-primary-container: #A7F2D9;
+  --color-on-primary-container: #002119;
+
+  --color-secondary: #C5932C;
+  --color-on-secondary: #FFFFFF;
+  --color-secondary-container: #FFE5B4;
+  --color-on-secondary-container: #281900;
+
+  --color-bg: #F6FAF8;
+  --color-on-bg: #141E1B;
+  --color-surface: #FFFFFF;
+  --color-on-surface: #141E1B;
+  --color-surface-variant: #E3ECE8;
+  --color-on-surface-variant: #3E4E48;
+
+  --color-surface-container-lowest: #FFFFFF;
+  --color-surface-container-low: #F2F7F4;
+  --color-surface-container: #ECF2EF;
+  --color-surface-container-high: #E6EEEA;
+  --color-surface-container-highest: #E0E9E5;
+
+  --color-outline: #6F7E78;
+  --color-outline-variant: #BFC9C4;
+
+  --color-error: #B3261E;
+  --color-on-error: #FFFFFF;
+  --color-error-container: #F9DEDC;
+  --color-on-error-container: #410E0B;
+
+  --color-inverse-surface: #2A322F;
+  --color-inverse-on-surface: #EBF2EE;
+  --color-inverse-primary: #6CD9BC;
+
+  /* Semantic surfaces & iOS frosted glass */
+  --color-logged-surface: rgba(227, 236, 232, 0.55);
+  --color-me-surface: rgba(167, 242, 217, 0.45);
+  --color-active-prayer-border: rgba(15, 107, 86, 0.5);
+  --color-active-prayer-glow: rgba(15, 107, 86, 0.10);
+
+  --glass-bg: rgba(246, 250, 248, 0.82);
+  --glass-surface: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(20, 30, 27, 0.09);
+
+  --backdrop-scrim: rgba(10, 20, 17, 0.42);
+  --shadow-sm: 0 1px 2px rgba(15, 35, 28, 0.06), 0 1px 1px rgba(15, 35, 28, 0.04);
+  --shadow-md: 0 6px 20px rgba(15, 35, 28, 0.08), 0 2px 6px rgba(15, 35, 28, 0.04);
+  --shadow-lg: 0 18px 48px rgba(10, 24, 20, 0.16), 0 4px 12px rgba(10, 24, 20, 0.08);
+}
+
+:root[data-theme='dark'] {
+  /* Dark Palette (exact Android DarkColors) */
+  --color-primary: #6CD9BC;
+  --color-on-primary: #00382B;
+  --color-primary-container: #005140;
+  --color-on-primary-container: #A7F2D9;
+
+  --color-secondary: #E9BA58;
+  --color-on-secondary: #3F2D00;
+  --color-secondary-container: #5B4300;
+  --color-on-secondary-container: #FFE5B4;
+
+  --color-bg: #0F1513;
+  --color-on-bg: #E0E7E4;
+  --color-surface: #171E1B;
+  --color-on-surface: #E0E7E4;
+  --color-surface-variant: #29342F;
+  --color-on-surface-variant: #BCC9C3;
+
+  --color-surface-container-lowest: #0A0F0E;
+  --color-surface-container-low: #151C19;
+  --color-surface-container: #1A221F;
+  --color-surface-container-high: #222B27;
+  --color-surface-container-highest: #26302B;
+
+  --color-outline: #86948E;
+  --color-outline-variant: #3D4A45;
+
+  --color-error: #F2B8B5;
+  --color-on-error: #601410;
+  --color-error-container: #8C1D18;
+  --color-on-error-container: #F9DEDC;
+
+  --color-inverse-surface: #E0E7E4;
+  --color-inverse-on-surface: #1A221F;
+  --color-inverse-primary: #0F6B56;
+
+  /* Semantic surfaces & iOS frosted glass */
+  --color-logged-surface: rgba(41, 52, 47, 0.55);
+  --color-me-surface: rgba(0, 81, 64, 0.45);
+  --color-active-prayer-border: rgba(108, 217, 188, 0.55);
+  --color-active-prayer-glow: rgba(108, 217, 188, 0.12);
+
+  --glass-bg: rgba(15, 21, 19, 0.80);
+  --glass-surface: rgba(23, 30, 27, 0.82);
+  --glass-border: rgba(224, 231, 228, 0.10);
+
+  --backdrop-scrim: rgba(0, 0, 0, 0.62);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.55);
+}

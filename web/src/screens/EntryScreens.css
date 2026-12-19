@@ -1,0 +1,307 @@
+/* Scoped styles for SignIn, AuthCallback, JoinInvite, and GroupHub screens */
+
+.entry-page {
+  min-height: 100dvh;
+  width: 100%;
+  padding: calc(18px + var(--safe-top)) 18px calc(32px + var(--safe-bottom));
+  background:
+    radial-gradient(ellipse 75% 42% at 50% 0%, var(--color-active-prayer-glow), transparent 70%),
+    var(--color-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.entry-container {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.entry-centered {
+  flex: 1;
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  padding: 20px 0;
+}
+
+.entry-topbar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.entry-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.entry-brand-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+  flex-shrink: 0;
+}
+
+.entry-brand-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--color-primary);
+  line-height: 1.1;
+}
+
+/* SignIn Desktop / iPad Landscape 2-column Hero */
+.signin-wrapper {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.signin-hero-desktop {
+  display: none;
+}
+
+.signin-auth-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.signin-feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.signin-feature-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline-variant);
+}
+
+.signin-feature-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gis-button-host {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 44px;
+  width: 100%;
+  overflow: hidden;
+}
+
+.handoff-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-container-low);
+  border: 1px solid var(--color-primary);
+}
+
+@media (min-width: 900px) {
+  .entry-page-signin {
+    justify-content: center;
+    padding: calc(32px + var(--safe-top)) 32px calc(40px + var(--safe-bottom));
+  }
+
+  .signin-wrapper {
+    max-width: 960px;
+    gap: 20px;
+  }
+
+  .signin-mobile-brand {
+    display: none;
+  }
+
+  .signin-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.05fr;
+    gap: 28px;
+    align-items: start;
+  }
+
+  .signin-hero-desktop {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 28px;
+    border-radius: var(--radius-xl);
+    background: linear-gradient(
+      160deg,
+      var(--color-surface) 0%,
+      var(--color-surface-container-low) 100%
+    );
+    border: 1px solid var(--color-outline-variant);
+    box-shadow: var(--shadow-md);
+  }
+}
+
+/* Group Hub responsive layout */
+.hub-wrapper {
+  width: 100%;
+  max-width: 680px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hub-user {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hub-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.hub-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hub-groups-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.hub-group-card {
+  width: 100%;
+  text-align: left;
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  transition: transform 0.14s var(--ease-ios), border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.hub-group-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-md);
+}
+
+.hub-group-card:active {
+  transform: scale(0.985);
+}
+
+.hub-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+@media (min-width: 900px) {
+  .hub-wrapper {
+    max-width: 1060px;
+    gap: 22px;
+  }
+
+  .hub-grid {
+    display: grid;
+    grid-template-columns: 350px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+
+  .hub-left-col {
+    position: sticky;
+    top: calc(20px + var(--safe-top));
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+}
+
+@media (min-width: 1120px) {
+  .hub-groups-list {
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  }
+}
+
+/* Status / Invite / Callback emblem card */
+.status-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 28px 22px;
+}
+
+.status-icon-circle {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.status-icon-success {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+
+.status-icon-error {
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+}
+
+.status-icon-warn {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+}
