@@ -85,6 +85,11 @@ impl Db {
                     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     role TEXT NOT NULL CHECK(role IN ('admin', 'member')),
                     joined_at TEXT NOT NULL,
+                    latitude REAL,
+                    longitude REAL,
+                    timezone TEXT,
+                    calculation_method TEXT,
+                    madhab TEXT,
                     PRIMARY KEY (group_id, user_id)
                 );
 
@@ -121,7 +126,35 @@ impl Db {
                     ON sessions (user_id);
                 ",
             )?;
+
+            // Backwards-compatible migration for existing databases created before per-member locations.
+            Self::ensure_column(conn, "group_members", "latitude", "REAL")?;
+            Self::ensure_column(conn, "group_members", "longitude", "REAL")?;
+            Self::ensure_column(conn, "group_members", "timezone", "TEXT")?;
+            Self::ensure_column(conn, "group_members", "calculation_method", "TEXT")?;
+            Self::ensure_column(conn, "group_members", "madhab", "TEXT")?;
+
             Ok(())
         })
+    }
+
+    fn ensure_column(
+        conn: &Connection,
+        table: &str,
+        column: &str,
+        col_type: &str,
+    ) -> Result<(), AppError> {
+        let existing: Vec<String> = {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        if !existing.iter().any(|c| c == column) {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {column} {col_type}"),
+                [],
+            )?;
+        }
+        Ok(())
     }
 }

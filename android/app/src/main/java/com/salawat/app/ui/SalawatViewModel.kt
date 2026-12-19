@@ -305,7 +305,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 )
                 val groups = api.listGroups(_uiState.value.serverUrl, token)
                 store.activeGroupId = group.id
-                val tz = safeZoneId(group.timezone)
+                val tz = safeZoneId(group.myLocation.timezone)
                 val today = LocalDate.now(tz)
                 val month = YearMonth.from(today)
                 _uiState.update {
@@ -350,7 +350,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 val groups = api.listGroups(_uiState.value.serverUrl, token)
                 store.pendingInviteCode = null
                 store.activeGroupId = group.id
-                val tz = safeZoneId(group.timezone)
+                val tz = safeZoneId(group.myLocation.timezone)
                 val today = LocalDate.now(tz)
                 val month = YearMonth.from(today)
                 _uiState.update {
@@ -386,7 +386,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val group = api.getGroup(_uiState.value.serverUrl, token, groupId)
                 store.activeGroupId = group.id
-                val tz = safeZoneId(group.timezone)
+                val tz = safeZoneId(group.myLocation.timezone)
                 val today = LocalDate.now(tz)
                 val month = YearMonth.from(today)
                 _uiState.update {
@@ -461,7 +461,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun logPrayerAtLocalTime(prayer: PrayerName, hour: Int, minute: Int) {
         val group = _uiState.value.activeGroup ?: return
-        val zone = safeZoneId(group.timezone)
+        val zone = safeZoneId(_uiState.value.schedule?.timezone ?: group.myLocation.timezone)
         val date = _uiState.value.selectedDate
         val scheduleItem = _uiState.value.schedule?.prayers?.firstOrNull { it.prayer == prayer }
         val iso = buildPrayedAtIso(
@@ -604,6 +604,79 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to save scoring")
+                }
+            }
+        }
+    }
+
+    fun saveMyLocation(
+        latitude: Double,
+        longitude: Double,
+        timezone: String,
+        method: CalculationMethodOption,
+        madhab: MadhabOption
+    ) {
+        val token = store.authToken ?: return
+        val groupId = _uiState.value.activeGroup?.id ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val updated = api.updateMyLocation(
+                    _uiState.value.serverUrl,
+                    token,
+                    groupId,
+                    latitude,
+                    longitude,
+                    timezone,
+                    method,
+                    madhab
+                )
+                val tz = safeZoneId(updated.myLocation.timezone)
+                val today = LocalDate.now(tz)
+                _uiState.update {
+                    it.copy(
+                        activeGroup = updated,
+                        selectedDate = today,
+                        isLoading = false,
+                        statusMessage = "Your prayer location updated (${updated.myLocation.timezone})"
+                    )
+                }
+                loadSchedule(groupId, today)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Failed to save your location"
+                    )
+                }
+            }
+        }
+    }
+
+    fun resetMyLocation() {
+        val token = store.authToken ?: return
+        val groupId = _uiState.value.activeGroup?.id ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val updated = api.resetMyLocation(_uiState.value.serverUrl, token, groupId)
+                val tz = safeZoneId(updated.myLocation.timezone)
+                val today = LocalDate.now(tz)
+                _uiState.update {
+                    it.copy(
+                        activeGroup = updated,
+                        selectedDate = today,
+                        isLoading = false,
+                        statusMessage = "Reset to group default (${updated.myLocation.timezone})"
+                    )
+                }
+                loadSchedule(groupId, today)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Failed to reset location"
+                    )
                 }
             }
         }

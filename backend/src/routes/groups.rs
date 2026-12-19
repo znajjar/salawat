@@ -13,7 +13,7 @@ use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::models::{
     CalculationMethodDto, GroupDetailDto, GroupScoringConfig, GroupSummaryDto, InviteDto,
-    MadhabDto, MemberDto,
+    MadhabDto, MemberDto, MemberLocationDto,
 };
 use crate::routes::AppState;
 
@@ -38,6 +38,15 @@ pub struct UpdateGroupRequest {
     pub timezone: Option<String>,
     pub calculation_method: Option<CalculationMethodDto>,
     pub madhab: Option<MadhabDto>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateMyLocationRequest {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub timezone: String,
+    pub calculation_method: CalculationMethodDto,
+    pub madhab: MadhabDto,
 }
 
 #[derive(Deserialize)]
@@ -143,26 +152,89 @@ pub fn load_group_detail(
     let scoring_config: GroupScoringConfig = serde_json::from_str(&scoring_json)?;
 
     let mut stmt = conn.prepare(
-        "SELECT u.id, u.display_name, u.email, u.avatar_url, gm.role, gm.joined_at
+        "SELECT u.id, u.display_name, u.email, u.avatar_url, gm.role, gm.joined_at,
+                gm.latitude, gm.longitude, gm.timezone, gm.calculation_method, gm.madhab
          FROM group_members gm
          JOIN users u ON u.id = gm.user_id
          WHERE gm.group_id = ?1
          ORDER BY CASE gm.role WHEN 'admin' THEN 0 ELSE 1 END, gm.joined_at ASC",
     )?;
     let member_rows = stmt.query_map(rusqlite::params![group_id], |row| {
-        Ok(MemberDto {
-            user_id: row.get(0)?,
-            display_name: row.get(1)?,
-            email: row.get(2)?,
-            avatar_url: row.get(3)?,
-            role: row.get(4)?,
-            joined_at: row.get(5)?,
-        })
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, Option<f64>>(6)?,
+            row.get::<_, Option<f64>>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(9)?,
+            row.get::<_, Option<String>>(10)?,
+        ))
     })?;
 
     let mut members = Vec::new();
+    let mut my_location = MemberLocationDto {
+        uses_group_default: true,
+        latitude,
+        longitude,
+        timezone: timezone.clone(),
+        calculation_method,
+        madhab,
+    };
+
     for m in member_rows {
-        members.push(m?);
+        let (
+            m_user_id,
+            display_name,
+            email,
+            avatar_url,
+            role,
+            joined_at,
+            m_lat,
+            m_lon,
+            m_tz,
+            m_method,
+            m_madhab,
+        ) = m?;
+        let has_custom = m_lat.is_some()
+            || m_lon.is_some()
+            || m_tz.is_some()
+            || m_method.is_some()
+            || m_madhab.is_some();
+        let effective_tz = m_tz.clone().unwrap_or_else(|| timezone.clone());
+
+        if m_user_id == user_id {
+            let eff_method = m_method
+                .as_deref()
+                .and_then(CalculationMethodDto::parse)
+                .unwrap_or(calculation_method);
+            let eff_madhab = m_madhab
+                .as_deref()
+                .and_then(MadhabDto::parse)
+                .unwrap_or(madhab);
+            my_location = MemberLocationDto {
+                uses_group_default: !has_custom,
+                latitude: m_lat.unwrap_or(latitude),
+                longitude: m_lon.unwrap_or(longitude),
+                timezone: effective_tz.clone(),
+                calculation_method: eff_method,
+                madhab: eff_madhab,
+            };
+        }
+
+        members.push(MemberDto {
+            user_id: m_user_id,
+            display_name,
+            email,
+            avatar_url,
+            role,
+            joined_at,
+            timezone: effective_tz,
+            has_custom_location: has_custom,
+        });
     }
 
     Ok(GroupDetailDto {
@@ -175,6 +247,7 @@ pub fn load_group_detail(
         madhab,
         scoring_config,
         my_role,
+        my_location,
         members,
     })
 }
@@ -237,7 +310,9 @@ pub async fn list_groups(
         let mut stmt = conn.prepare(
             "SELECT g.id, g.name, gm.role,
                     (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = g.id) AS member_count,
-                    g.timezone, g.calculation_method, g.madhab
+                    COALESCE(gm.timezone, g.timezone),
+                    COALESCE(gm.calculation_method, g.calculation_method),
+                    COALESCE(gm.madhab, g.madhab)
              FROM group_members gm
              JOIN groups g ON g.id = gm.group_id
              WHERE gm.user_id = ?1
@@ -343,6 +418,55 @@ pub async fn update_group(
             rusqlite::params![name, lat, lon, tz.name(), method_str, madhab_str, group_id],
         )?;
 
+        load_group_detail(conn, &group_id, &auth.user.id)
+    })?;
+
+    Ok(Json(detail))
+}
+
+pub async fn update_my_location(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(group_id): Path<String>,
+    Json(body): Json<UpdateMyLocationRequest>,
+) -> Result<Json<GroupDetailDto>, AppError> {
+    let tz = validate_location(body.latitude, body.longitude, &body.timezone)?;
+
+    let detail = state.db.with_conn(|conn| {
+        require_member_role(conn, &group_id, &auth.user.id)?;
+        conn.execute(
+            "UPDATE group_members
+             SET latitude = ?1, longitude = ?2, timezone = ?3, calculation_method = ?4, madhab = ?5
+             WHERE group_id = ?6 AND user_id = ?7",
+            rusqlite::params![
+                body.latitude,
+                body.longitude,
+                tz.name(),
+                body.calculation_method.as_str(),
+                body.madhab.as_str(),
+                group_id,
+                auth.user.id
+            ],
+        )?;
+        load_group_detail(conn, &group_id, &auth.user.id)
+    })?;
+
+    Ok(Json(detail))
+}
+
+pub async fn reset_my_location(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(group_id): Path<String>,
+) -> Result<Json<GroupDetailDto>, AppError> {
+    let detail = state.db.with_conn(|conn| {
+        require_member_role(conn, &group_id, &auth.user.id)?;
+        conn.execute(
+            "UPDATE group_members
+             SET latitude = NULL, longitude = NULL, timezone = NULL, calculation_method = NULL, madhab = NULL
+             WHERE group_id = ?1 AND user_id = ?2",
+            rusqlite::params![group_id, auth.user.id],
+        )?;
         load_group_detail(conn, &group_id, &auth.user.id)
     })?;
 

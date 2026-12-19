@@ -129,4 +129,38 @@ mod tests {
         }
         assert!(windows[0].window_end < windows[1].window_start);
     }
+
+    #[test]
+    fn warsaw_and_amman_produce_distinct_ordered_windows() {
+        let date = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let warsaw_tz: chrono_tz::Tz = "Europe/Warsaw".parse().unwrap();
+        let amman_tz: chrono_tz::Tz = "Asia/Amman".parse().unwrap();
+
+        let warsaw = compute_day_windows(
+            52.2297,
+            21.0122,
+            warsaw_tz,
+            CalculationMethodDto::MuslimWorldLeague,
+            MadhabDto::Shafi,
+            date,
+        )
+        .unwrap();
+        let amman = compute_day_windows(
+            31.9539,
+            35.9106,
+            amman_tz,
+            CalculationMethodDto::MuslimWorldLeague,
+            MadhabDto::Shafi,
+            date,
+        )
+        .unwrap();
+
+        assert_eq!(warsaw.len(), 5);
+        assert_eq!(amman.len(), 5);
+        for w in warsaw.iter().chain(amman.iter()) {
+            assert!(w.window_end > w.window_start);
+        }
+        // Warsaw is further west/north so Fajr UTC start differs from Amman's Fajr UTC start
+        assert_ne!(warsaw[0].window_start, amman[0].window_start);
+    }
 }

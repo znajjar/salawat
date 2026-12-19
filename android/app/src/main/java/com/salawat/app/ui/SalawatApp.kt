@@ -106,6 +106,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         MainTab.GROUP -> GroupSettingsScreen(
                             state = state,
                             onGenerateInvite = viewModel::generateInvite,
+                            onSaveMyLocation = viewModel::saveMyLocation,
+                            onResetMyLocation = viewModel::resetMyLocation,
                             onSaveScoring = viewModel::saveScoringConfig,
                             onSaveGroupDetails = viewModel::saveGroupDetails,
                             onSwitchGroup = viewModel::leaveActiveGroupView,

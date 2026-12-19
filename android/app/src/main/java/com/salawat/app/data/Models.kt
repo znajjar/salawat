@@ -57,12 +57,14 @@ data class CityPreset(
 )
 
 val DEFAULT_CITY_PRESETS = listOf(
+    CityPreset("Amman", 31.9539, 35.9106, "Asia/Amman", CalculationMethodOption.MUSLIM_WORLD_LEAGUE),
+    CityPreset("Warsaw", 52.2297, 21.0122, "Europe/Warsaw", CalculationMethodOption.MUSLIM_WORLD_LEAGUE),
     CityPreset("Makkah", 21.4225, 39.8262, "Asia/Riyadh", CalculationMethodOption.UMM_AL_QURA),
     CityPreset("Riyadh", 24.7136, 46.6753, "Asia/Riyadh", CalculationMethodOption.UMM_AL_QURA),
     CityPreset("Cairo", 30.0444, 31.2357, "Africa/Cairo", CalculationMethodOption.EGYPTIAN),
     CityPreset("London", 51.5072, -0.1276, "Europe/London", CalculationMethodOption.MUSLIM_WORLD_LEAGUE),
     CityPreset("New York", 40.7128, -74.0059, "America/New_York", CalculationMethodOption.NORTH_AMERICA),
-    CityPreset("Custom", 21.4225, 39.8262, "UTC", CalculationMethodOption.MUSLIM_WORLD_LEAGUE)
+    CityPreset("Custom", 31.9539, 35.9106, "UTC", CalculationMethodOption.MUSLIM_WORLD_LEAGUE)
 )
 
 data class ServerConfig(
@@ -93,13 +95,24 @@ data class GroupSummary(
     val madhab: MadhabOption
 )
 
+data class MemberLocation(
+    val usesGroupDefault: Boolean,
+    val latitude: Double,
+    val longitude: Double,
+    val timezone: String,
+    val calculationMethod: CalculationMethodOption,
+    val madhab: MadhabOption
+)
+
 data class GroupMember(
     val userId: String,
     val displayName: String,
     val email: String?,
     val avatarUrl: String?,
     val role: String,
-    val joinedAt: String
+    val joinedAt: String,
+    val timezone: String,
+    val hasCustomLocation: Boolean
 )
 
 data class ScoreStep(
@@ -233,6 +246,7 @@ data class GroupDetail(
     val madhab: MadhabOption,
     val scoringConfig: GroupScoringConfig,
     val myRole: String,
+    val myLocation: MemberLocation,
     val members: List<GroupMember>
 ) {
     val isAdmin: Boolean get() = myRole == "admin"

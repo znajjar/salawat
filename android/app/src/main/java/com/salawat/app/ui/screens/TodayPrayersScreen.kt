@@ -58,9 +58,10 @@ fun TodayPrayersScreen(
 ) {
     val group = state.activeGroup ?: return
     val schedule = state.schedule
-    val zoneId = remember(group.timezone) {
+    val effectiveTimezone = schedule?.timezone ?: group.myLocation.timezone
+    val zoneId = remember(effectiveTimezone) {
         try {
-            ZoneId.of(group.timezone)
+            ZoneId.of(effectiveTimezone)
         } catch (_: Exception) {
             ZoneId.systemDefault()
         }
@@ -117,13 +118,13 @@ fun TodayPrayersScreen(
                     )
                     if (state.selectedDate == LocalDate.now(zoneId)) {
                         Text(
-                            text = "Today (${group.timezone})",
+                            text = "Today ($effectiveTimezone)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                     } else {
                         Text(
-                            text = group.timezone,
+                            text = effectiveTimezone,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

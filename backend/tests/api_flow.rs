@@ -213,3 +213,150 @@ async fn full_group_invite_scoring_and_leaderboard_flow() {
     assert_eq!(entries[1]["display_name"], "Bilal");
     assert_eq!(entries[1]["total_points"], 50);
 }
+
+#[tokio::test]
+async fn per_participant_locations_warsaw_and_amman() {
+    let app = test_app();
+
+    let (_, admin_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Zeyad", "email": "zeyad@example.com" })),
+    )
+    .await;
+    let admin_token = admin_auth["token"].as_str().unwrap().to_string();
+
+    let (_, sib_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Omar", "email": "omar@example.com" })),
+    )
+    .await;
+    let sib_token = sib_auth["token"].as_str().unwrap().to_string();
+
+    // Group defaults to Amman for the family
+    let (status, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&admin_token),
+        Some(json!({
+            "name": "Family",
+            "latitude": 31.9539,
+            "longitude": 35.9106,
+            "timezone": "Asia/Amman",
+            "calculation_method": "muslim_world_league",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+    assert_eq!(group["my_location"]["uses_group_default"], true);
+    assert_eq!(group["my_location"]["timezone"], "Asia/Amman");
+
+    let (_, invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({})),
+    )
+    .await;
+    let code = invite["code"].as_str().unwrap().to_string();
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{code}/join"),
+        Some(&sib_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Zeyad sets personal location to Warsaw while Omar keeps the Amman group default
+    let (status, updated) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/my-location"),
+        Some(&admin_token),
+        Some(json!({
+            "latitude": 52.2297,
+            "longitude": 21.0122,
+            "timezone": "Europe/Warsaw",
+            "calculation_method": "muslim_world_league",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["my_location"]["uses_group_default"], false);
+    assert_eq!(updated["my_location"]["timezone"], "Europe/Warsaw");
+
+    let date = "2025-12-18";
+    let (status, warsaw_sched) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/schedule?date={date}"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(warsaw_sched["timezone"], "Europe/Warsaw");
+
+    let (status, amman_sched) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/schedule?date={date}"),
+        Some(&sib_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(amman_sched["timezone"], "Asia/Amman");
+
+    let warsaw_fajr_start = warsaw_sched["prayers"][0]["window_start"].as_str().unwrap();
+    let amman_fajr_start = amman_sched["prayers"][0]["window_start"].as_str().unwrap();
+    assert_ne!(warsaw_fajr_start, amman_fajr_start);
+
+    // Both pray at their own local Fajr start and both earn full 150 points
+    let (status, w_log) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/logs"),
+        Some(&admin_token),
+        Some(json!({ "prayer_date": date, "prayer": "fajr", "prayed_at": warsaw_fajr_start })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(w_log["points"], 150);
+
+    let (status, a_log) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/logs"),
+        Some(&sib_token),
+        Some(json!({ "prayer_date": date, "prayer": "fajr", "prayed_at": amman_fajr_start })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(a_log["points"], 150);
+
+    // Resetting my-location restores group default (Amman)
+    let (status, reset_group) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/groups/{group_id}/my-location"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reset_group["my_location"]["uses_group_default"], true);
+    assert_eq!(reset_group["my_location"]["timezone"], "Asia/Amman");
+}

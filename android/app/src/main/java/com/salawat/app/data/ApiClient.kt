@@ -128,6 +128,47 @@ class ApiClient {
         return parseGroupDetail(json)
     }
 
+    suspend fun updateMyLocation(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        latitude: Double,
+        longitude: Double,
+        timezone: String,
+        method: CalculationMethodOption,
+        madhab: MadhabOption
+    ): GroupDetail {
+        val payload = JSONObject()
+            .put("latitude", latitude)
+            .put("longitude", longitude)
+            .put("timezone", timezone)
+            .put("calculation_method", method.apiKey)
+            .put("madhab", madhab.apiKey)
+        val json = executeJson(
+            "PATCH",
+            baseUrl,
+            "/api/groups/$groupId/my-location",
+            token = token,
+            body = payload
+        )
+        return parseGroupDetail(json)
+    }
+
+    suspend fun resetMyLocation(
+        baseUrl: String,
+        token: String,
+        groupId: String
+    ): GroupDetail {
+        val json = executeJson(
+            "DELETE",
+            baseUrl,
+            "/api/groups/$groupId/my-location",
+            token = token,
+            body = null
+        )
+        return parseGroupDetail(json)
+    }
+
     suspend fun updateScoring(
         baseUrl: String,
         token: String,
@@ -299,6 +340,35 @@ class ApiClient {
     )
 
     private fun parseGroupDetail(json: JSONObject): GroupDetail {
+        val groupLat = json.getDouble("latitude")
+        val groupLon = json.getDouble("longitude")
+        val groupTz = json.getString("timezone")
+        val groupMethod = CalculationMethodOption.fromApi(json.getString("calculation_method"))
+        val groupMadhab = MadhabOption.fromApi(json.getString("madhab"))
+
+        val myLocJson = json.optJSONObject("my_location")
+        val myLocation = if (myLocJson != null) {
+            MemberLocation(
+                usesGroupDefault = myLocJson.optBoolean("uses_group_default", true),
+                latitude = myLocJson.optDouble("latitude", groupLat),
+                longitude = myLocJson.optDouble("longitude", groupLon),
+                timezone = myLocJson.optString("timezone", groupTz),
+                calculationMethod = CalculationMethodOption.fromApi(
+                    myLocJson.optString("calculation_method", groupMethod.apiKey)
+                ),
+                madhab = MadhabOption.fromApi(myLocJson.optString("madhab", groupMadhab.apiKey))
+            )
+        } else {
+            MemberLocation(
+                usesGroupDefault = true,
+                latitude = groupLat,
+                longitude = groupLon,
+                timezone = groupTz,
+                calculationMethod = groupMethod,
+                madhab = groupMadhab
+            )
+        }
+
         val membersArr = json.getJSONArray("members")
         val members = buildList {
             for (i in 0 until membersArr.length()) {
@@ -310,7 +380,9 @@ class ApiClient {
                         email = m.optString("email").takeIf { it.isNotEmpty() && it != "null" },
                         avatarUrl = m.optString("avatar_url").takeIf { it.isNotEmpty() && it != "null" },
                         role = m.getString("role"),
-                        joinedAt = m.getString("joined_at")
+                        joinedAt = m.getString("joined_at"),
+                        timezone = m.optString("timezone", groupTz),
+                        hasCustomLocation = m.optBoolean("has_custom_location", false)
                     )
                 )
             }
@@ -318,13 +390,14 @@ class ApiClient {
         return GroupDetail(
             id = json.getString("id"),
             name = json.getString("name"),
-            latitude = json.getDouble("latitude"),
-            longitude = json.getDouble("longitude"),
-            timezone = json.getString("timezone"),
-            calculationMethod = CalculationMethodOption.fromApi(json.getString("calculation_method")),
-            madhab = MadhabOption.fromApi(json.getString("madhab")),
+            latitude = groupLat,
+            longitude = groupLon,
+            timezone = groupTz,
+            calculationMethod = groupMethod,
+            madhab = groupMadhab,
             scoringConfig = GroupScoringConfig.fromJson(json.getJSONObject("scoring_config")),
             myRole = json.getString("my_role"),
+            myLocation = myLocation,
             members = members
         )
     }
