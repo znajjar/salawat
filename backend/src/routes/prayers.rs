@@ -37,7 +37,7 @@ pub struct CreateLogRequest {
     pub prayed_at: Option<String>,
 }
 
-struct GroupCalcRow {
+struct MemberCalcRow {
     latitude: f64,
     longitude: f64,
     timezone: chrono_tz::Tz,
@@ -46,10 +46,11 @@ struct GroupCalcRow {
     scoring: GroupScoringConfig,
 }
 
-fn load_group_calc(
+fn load_member_calc(
     conn: &rusqlite::Connection,
     group_id: &str,
-) -> Result<GroupCalcRow, AppError> {
+    user_id: &str,
+) -> Result<MemberCalcRow, AppError> {
     let (lat, lon, tz_str, method_str, madhab_str, scoring_json): (
         f64,
         f64,
@@ -58,9 +59,16 @@ fn load_group_calc(
         String,
         String,
     ) = conn.query_row(
-        "SELECT latitude, longitude, timezone, calculation_method, madhab, scoring_config_json
-         FROM groups WHERE id = ?1",
-        rusqlite::params![group_id],
+        "SELECT COALESCE(gm.latitude, g.latitude),
+                COALESCE(gm.longitude, g.longitude),
+                COALESCE(gm.timezone, g.timezone),
+                COALESCE(gm.calculation_method, g.calculation_method),
+                COALESCE(gm.madhab, g.madhab),
+                g.scoring_config_json
+         FROM group_members gm
+         JOIN groups g ON g.id = gm.group_id
+         WHERE gm.group_id = ?1 AND gm.user_id = ?2",
+        rusqlite::params![group_id, user_id],
         |row| {
             Ok((
                 row.get(0)?,
@@ -75,13 +83,13 @@ fn load_group_calc(
 
     let timezone: chrono_tz::Tz = tz_str
         .parse()
-        .map_err(|_| AppError::Internal("Stored group timezone is invalid".to_string()))?;
+        .map_err(|_| AppError::Internal("Stored timezone is invalid".to_string()))?;
     let method = CalculationMethodDto::parse(&method_str)
         .unwrap_or(CalculationMethodDto::MuslimWorldLeague);
     let madhab = MadhabDto::parse(&madhab_str).unwrap_or(MadhabDto::Shafi);
     let scoring: GroupScoringConfig = serde_json::from_str(&scoring_json)?;
 
-    Ok(GroupCalcRow {
+    Ok(MemberCalcRow {
         latitude: lat,
         longitude: lon,
         timezone,
@@ -116,9 +124,9 @@ pub async fn get_schedule(
     Path(group_id): Path<String>,
     Query(query): Query<ScheduleQuery>,
 ) -> Result<Json<DailyScheduleResponse>, AppError> {
-    let (group_calc, date, existing_logs) = state.db.with_conn(|conn| {
+    let (member_calc, date, existing_logs) = state.db.with_conn(|conn| {
         require_member_role(conn, &group_id, &auth.user.id)?;
-        let calc = load_group_calc(conn, &group_id)?;
+        let calc = load_member_calc(conn, &group_id, &auth.user.id)?;
 
         let date = match query.date.as_deref() {
             Some(s) => NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
@@ -142,18 +150,18 @@ pub async fn get_schedule(
     })?;
 
     let windows = compute_day_windows(
-        group_calc.latitude,
-        group_calc.longitude,
-        group_calc.timezone,
-        group_calc.method,
-        group_calc.madhab,
+        member_calc.latitude,
+        member_calc.longitude,
+        member_calc.timezone,
+        member_calc.method,
+        member_calc.madhab,
         date,
     )?;
 
     let prayers = windows
         .into_iter()
         .map(|w| {
-            let rule = group_calc.scoring.rule_for(w.prayer).clone();
+            let rule = member_calc.scoring.rule_for(w.prayer).clone();
             let log = existing_logs.get(&w.prayer).cloned();
             PrayerWindowDto {
                 prayer: w.prayer,
@@ -168,8 +176,8 @@ pub async fn get_schedule(
     Ok(Json(DailyScheduleResponse {
         group_id,
         date: date.format("%Y-%m-%d").to_string(),
-        timezone: group_calc.timezone.name().to_string(),
-        late_points: group_calc.scoring.late_points,
+        timezone: member_calc.timezone.name().to_string(),
+        late_points: member_calc.scoring.late_points,
         prayers,
     }))
 }
@@ -197,17 +205,17 @@ pub async fn upsert_log(
         ));
     }
 
-    let group_calc = state.db.with_conn(|conn| {
+    let member_calc = state.db.with_conn(|conn| {
         require_member_role(conn, &group_id, &auth.user.id)?;
-        load_group_calc(conn, &group_id)
+        load_member_calc(conn, &group_id, &auth.user.id)
     })?;
 
     let windows = compute_day_windows(
-        group_calc.latitude,
-        group_calc.longitude,
-        group_calc.timezone,
-        group_calc.method,
-        group_calc.madhab,
+        member_calc.latitude,
+        member_calc.longitude,
+        member_calc.timezone,
+        member_calc.method,
+        member_calc.madhab,
         date,
     )?;
 
@@ -216,10 +224,10 @@ pub async fn upsert_log(
         .find(|w| w.prayer == body.prayer)
         .ok_or_else(|| AppError::Internal("Prayer window missing".to_string()))?;
 
-    let rule = group_calc.scoring.rule_for(body.prayer);
+    let rule = member_calc.scoring.rule_for(body.prayer);
     let outcome = calculate_points(
         rule,
-        group_calc.scoring.late_points,
+        member_calc.scoring.late_points,
         window.window_start,
         window.window_end,
         prayed_at,
@@ -313,7 +321,7 @@ pub async fn list_logs(
 ) -> Result<Json<Vec<PrayerLogDto>>, AppError> {
     let logs = state.db.with_conn(|conn| {
         require_member_role(conn, &group_id, &auth.user.id)?;
-        let calc = load_group_calc(conn, &group_id)?;
+        let calc = load_member_calc(conn, &group_id, &auth.user.id)?;
         let (month_start, month_end) = parse_month_bounds(query.month.as_deref(), calc.timezone)?;
 
         let mut stmt = conn.prepare(

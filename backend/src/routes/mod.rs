@@ -35,6 +35,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/groups/{group_id}",
             get(groups::get_group).patch(groups::update_group),
         )
+        .route(
+            "/api/groups/{group_id}/my-location",
+            patch(groups::update_my_location).delete(groups::reset_my_location),
+        )
         .route("/api/groups/{group_id}/scoring", patch(groups::update_scoring))
         .route("/api/groups/{group_id}/invites", post(groups::create_invite))
         .route("/api/invites/{code}/join", post(groups::join_invite))

@@ -155,7 +155,8 @@ private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
             } else {
                 MaterialTheme.colorScheme.surface
-            }
+            },
+            contentColor = MaterialTheme.colorScheme.onSurface
         )
     ) {
         Column(

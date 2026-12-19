@@ -107,15 +107,40 @@ pub async fn invite_landing(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
   <title>{title} - Salawat</title>
   <style>
-    body {{ font-family: system-ui, -apple-system, sans-serif; background:#f4f7f5; color:#14241e; margin:0; padding:24px; display:flex; justify-content:center; align-items:center; min-height:100vh; }}
-    .card {{ background:#fff; border-radius:16px; padding:28px; max-width:420px; width:100%; box-shadow:0 8px 30px rgba(0,0,0,0.08); text-align:center; }}
-    h1 {{ margin:0 0 10px; font-size:24px; color:#0f6b56; }}
-    p {{ margin:0 0 22px; color:#495c55; line-height:1.5; }}
-    .btn {{ display:inline-block; background:#0f6b56; color:#fff; text-decoration:none; padding:14px 22px; border-radius:12px; font-weight:600; font-size:16px; }}
-    .code-box {{ margin-top:22px; background:#f4f7f5; border-radius:12px; padding:14px; }}
-    .label {{ font-size:12px; text-transform:uppercase; letter-spacing:0.06em; color:#647770; }}
+    :root {{
+      --bg: #f6faf8;
+      --fg: #141e1b;
+      --card: #ffffff;
+      --shadow: rgba(0, 0, 0, 0.08);
+      --primary: #0f6b56;
+      --on-primary: #ffffff;
+      --muted: #3e4e48;
+      --code-bg: #ecf2ef;
+      --label: #586963;
+    }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{
+        --bg: #0f1513;
+        --fg: #e0e7e4;
+        --card: #171e1b;
+        --shadow: rgba(0, 0, 0, 0.35);
+        --primary: #6cd9bc;
+        --on-primary: #00382b;
+        --muted: #bcc9c3;
+        --code-bg: #26302b;
+        --label: #9fb0a9;
+      }}
+    }}
+    body {{ font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--fg); margin:0; padding:24px; display:flex; justify-content:center; align-items:center; min-height:100vh; }}
+    .card {{ background:var(--card); border-radius:16px; padding:28px; max-width:420px; width:100%; box-shadow:0 8px 30px var(--shadow); text-align:center; }}
+    h1 {{ margin:0 0 10px; font-size:24px; color:var(--primary); }}
+    p {{ margin:0 0 22px; color:var(--muted); line-height:1.5; }}
+    .btn {{ display:inline-block; background:var(--primary); color:var(--on-primary); text-decoration:none; padding:14px 22px; border-radius:12px; font-weight:600; font-size:16px; }}
+    .code-box {{ margin-top:22px; background:var(--code-bg); border-radius:12px; padding:14px; }}
+    .label {{ font-size:12px; text-transform:uppercase; letter-spacing:0.06em; color:var(--label); }}
     .code {{ font-family: monospace; font-size:22px; font-weight:700; letter-spacing:0.12em; margin-top:4px; }}
     .server {{ font-family: monospace; font-size:13px; word-break:break-all; margin-top:4px; }}
   </style>

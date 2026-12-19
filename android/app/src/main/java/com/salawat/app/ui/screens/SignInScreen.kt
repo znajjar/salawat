@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,7 +33,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.salawat.app.BuildConfig
+import com.salawat.app.data.ThemeMode
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.AppSettingsDialog
 
 @Composable
 fun SignInScreen(
@@ -37,11 +43,13 @@ fun SignInScreen(
     onServerUrlChanged: (String) -> Unit,
     onCheckServer: (String) -> Unit,
     onGoogleSignIn: () -> Unit,
-    onDevSignIn: (String, String?) -> Unit
+    onDevSignIn: (String, String?) -> Unit,
+    onThemeModeChanged: (ThemeMode) -> Unit
 ) {
     var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var devName by remember { mutableStateOf("") }
     var devEmail by remember { mutableStateOf("") }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val hasWebClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()
 
@@ -53,12 +61,21 @@ fun SignInScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Salawat",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Salawat",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            IconButton(onClick = { showSettingsDialog = true }) {
+                Icon(Icons.Default.Settings, contentDescription = "App settings")
+            }
+        }
         Text(
             text = "Pray on time with your siblings and track your monthly score.",
             style = MaterialTheme.typography.bodyLarge,
@@ -214,5 +231,13 @@ fun SignInScreen(
         // Keep context referenced cleanly for Credential Manager calls
         @Suppress("UNUSED_VARIABLE")
         val unused = context
+    }
+
+    if (showSettingsDialog) {
+        AppSettingsDialog(
+            themeMode = state.themeMode,
+            onThemeModeChanged = onThemeModeChanged,
+            onDismiss = { showSettingsDialog = false }
+        )
     }
 }

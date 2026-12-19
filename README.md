@@ -9,7 +9,7 @@ A lightweight self-hosted prayer competition app for siblings:
 ## What Is Implemented in v1
 
 - **Groups & Invites**: Any user can start a group (and automatically competes in it as `admin`), generate shareable invite links (`https://<host>/join/<code>` + `salawat://join?code=...&server=...`), and invite other devices.
-- **Prayer Time Windows**: Self-hosted astronomical calculation via `salah` using group coordinates, IANA timezone, calculation method, and Asr madhab (`Fajr` through `Sunrise`, `Dhuhr` through `Asr`, `Asr` through `Maghrib`, `Maghrib` through `Isha`, `Isha` through next `Fajr`).
+- **Prayer Time Windows (Per Participant)**: Self-hosted astronomical calculation via `salah` using each participant's own coordinates, IANA timezone, calculation method, and Asr madhab (with automatic fallback to the group's default location so family members in the same city need zero extra setup, while members in another city like Warsaw vs. Amman can set their own location in **Group → My Prayer Location & Times**). Windows cover `Fajr`→`Sunrise`, `Dhuhr`→`Asr`, `Asr`→`Maghrib`, `Maghrib`→`Isha`, and `Isha`→next `Fajr`.
 - **Configurable Scoring**: Admin can configure per-prayer `max_points`, `min_points`, `grace_minutes`, `late_points`, and decay curve (`Linear`, `Power`, `Stepped` tiers, or `Flat`) directly in the app.
 - **Prayer Logging**: 1-tap **"Prayed Now"** or honor-system **"Earlier Time"** picker (plus editing or deleting logs).
 - **Monthly Leaderboard**: Ranks all group members (including the admin) by total points for the selected month, highlighting the current leader / completed-month winner.

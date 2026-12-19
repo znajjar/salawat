@@ -34,6 +34,12 @@ class SessionStore(context: Context) {
             prefs.edit().putString(KEY_PENDING_INVITE, value).apply()
         }
 
+    var themeMode: ThemeMode
+        get() = ThemeMode.fromStorage(prefs.getString(KEY_THEME_MODE, null))
+        set(value) {
+            prefs.edit().putString(KEY_THEME_MODE, value.storageKey).apply()
+        }
+
     fun clearAuth() {
         prefs.edit()
             .remove(KEY_AUTH_TOKEN)
@@ -46,5 +52,6 @@ class SessionStore(context: Context) {
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_ACTIVE_GROUP_ID = "active_group_id"
         private const val KEY_PENDING_INVITE = "pending_invite"
+        private const val KEY_THEME_MODE = "theme_mode"
     }
 }

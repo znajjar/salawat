@@ -76,7 +76,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         onServerUrlChanged = viewModel::setServerUrl,
                         onCheckServer = viewModel::checkServer,
                         onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                        onDevSignIn = viewModel::signInDev
+                        onDevSignIn = viewModel::signInDev,
+                        onThemeModeChanged = viewModel::setThemeMode
                     )
                 }
                 state.showAvatarCreator -> {
@@ -94,6 +95,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         onJoinInvite = viewModel::joinInviteInput,
                         onCreateGroup = viewModel::createGroup,
                         onCustomizeAvatar = viewModel::openAvatarCreator,
+                        onThemeModeChanged = viewModel::setThemeMode,
                         onSignOut = viewModel::signOut
                     )
                 }
@@ -116,7 +118,10 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         )
                         MainTab.GROUP -> GroupSettingsScreen(
                             state = state,
+                            onThemeModeChanged = viewModel::setThemeMode,
                             onGenerateInvite = viewModel::generateInvite,
+                            onSaveMyLocation = viewModel::saveMyLocation,
+                            onResetMyLocation = viewModel::resetMyLocation,
                             onSaveScoring = viewModel::saveScoringConfig,
                             onSaveGroupDetails = viewModel::saveGroupDetails,
                             onCustomizeAvatar = viewModel::openAvatarCreator,

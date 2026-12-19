@@ -277,6 +277,16 @@ pub struct GroupSummaryDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemberLocationDto {
+    pub uses_group_default: bool,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub timezone: String,
+    pub calculation_method: CalculationMethodDto,
+    pub madhab: MadhabDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemberDto {
     pub user_id: String,
     pub display_name: String,
@@ -284,6 +294,8 @@ pub struct MemberDto {
     pub avatar_url: Option<String>,
     pub role: String,
     pub joined_at: String,
+    pub timezone: String,
+    pub has_custom_location: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,6 +309,7 @@ pub struct GroupDetailDto {
     pub madhab: MadhabDto,
     pub scoring_config: GroupScoringConfig,
     pub my_role: String,
+    pub my_location: MemberLocationDto,
     pub members: Vec<MemberDto>,
 }
 

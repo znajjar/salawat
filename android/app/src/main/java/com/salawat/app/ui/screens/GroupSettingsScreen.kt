@@ -42,14 +42,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.salawat.app.data.CalculationMethodOption
+import com.salawat.app.data.DEFAULT_CITY_PRESETS
 import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.GroupScoringConfig
 import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.ScoreStep
+import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.previewPoints
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.AppSettingsCard
 import com.salawat.app.ui.components.UserAvatar
 
 private enum class CurveKind(val label: String) {
@@ -65,7 +68,16 @@ private enum class CurveKind(val label: String) {
 @Composable
 fun GroupSettingsScreen(
     state: SalawatUiState,
+    onThemeModeChanged: (ThemeMode) -> Unit,
     onGenerateInvite: () -> Unit,
+    onSaveMyLocation: (
+        lat: Double,
+        lon: Double,
+        tz: String,
+        method: CalculationMethodOption,
+        madhab: MadhabOption
+    ) -> Unit,
+    onResetMyLocation: () -> Unit,
     onSaveScoring: (GroupScoringConfig) -> Unit,
     onSaveGroupDetails: (
         name: String,
@@ -87,6 +99,25 @@ fun GroupSettingsScreen(
     }
     var selectedPrayer by remember { mutableStateOf(PrayerName.FAJR) }
 
+    // Participant's own prayer location & calculation settings
+    var myLatText by remember(group.id, group.myLocation) {
+        mutableStateOf(group.myLocation.latitude.toString())
+    }
+    var myLonText by remember(group.id, group.myLocation) {
+        mutableStateOf(group.myLocation.longitude.toString())
+    }
+    var myTzText by remember(group.id, group.myLocation) {
+        mutableStateOf(group.myLocation.timezone)
+    }
+    var myMethod by remember(group.id, group.myLocation) {
+        mutableStateOf(group.myLocation.calculationMethod)
+    }
+    var myMadhab by remember(group.id, group.myLocation) {
+        mutableStateOf(group.myLocation.madhab)
+    }
+    var myMethodExpanded by remember { mutableStateOf(false) }
+
+    // Group default location & calculation settings (Admin)
     var groupName by remember(group.id, group.name) { mutableStateOf(group.name) }
     var latText by remember(group.id, group.latitude) { mutableStateOf(group.latitude.toString()) }
     var lonText by remember(group.id, group.longitude) { mutableStateOf(group.longitude.toString()) }
@@ -142,6 +173,137 @@ fun GroupSettingsScreen(
                     }
                     FilledTonalButton(onClick = onCustomizeAvatar) {
                         Text("Edit Avatar")
+                    }
+                }
+            }
+        }
+
+        AppSettingsCard(
+            themeMode = state.themeMode,
+            onThemeModeChanged = onThemeModeChanged
+        )
+
+        // Participant's own prayer location (editable by every member)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("My Prayer Location & Times", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = if (group.myLocation.usesGroupDefault) {
+                        "Currently using the group default (${group.myLocation.timezone}). Set your own city if you live elsewhere."
+                    } else {
+                        "Using your personal location (${group.myLocation.timezone})."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DEFAULT_CITY_PRESETS.filter { it.name != "Custom" }.forEach { preset ->
+                        FilterChip(
+                            selected = myTzText == preset.timezone &&
+                                myLatText.toDoubleOrNull() == preset.latitude &&
+                                myLonText.toDoubleOrNull() == preset.longitude,
+                            onClick = {
+                                myLatText = preset.latitude.toString()
+                                myLonText = preset.longitude.toString()
+                                myTzText = preset.timezone
+                                myMethod = preset.method
+                            },
+                            label = { Text(preset.name) }
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = myLatText,
+                        onValueChange = { myLatText = it },
+                        label = { Text("Latitude") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = myLonText,
+                        onValueChange = { myLonText = it },
+                        label = { Text("Longitude") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = myTzText,
+                    onValueChange = { myTzText = it },
+                    label = { Text("Timezone (IANA)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                ExposedDropdownMenuBox(
+                    expanded = myMethodExpanded,
+                    onExpandedChange = { myMethodExpanded = !myMethodExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = myMethod.label,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Calculation Method") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = myMethodExpanded) },
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = myMethodExpanded,
+                        onDismissRequest = { myMethodExpanded = false }
+                    ) {
+                        CalculationMethodOption.entries.forEach { opt ->
+                            DropdownMenuItem(
+                                text = { Text(opt.label) },
+                                onClick = {
+                                    myMethod = opt
+                                    myMethodExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MadhabOption.entries.forEach { m ->
+                        FilterChip(
+                            selected = myMadhab == m,
+                            onClick = { myMadhab = m },
+                            label = { Text(m.label) }
+                        )
+                    }
+                }
+
+                val myLat = myLatText.toDoubleOrNull()
+                val myLon = myLonText.toDoubleOrNull()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (myLat != null && myLon != null && myTzText.isNotBlank()) {
+                                onSaveMyLocation(myLat, myLon, myTzText.trim(), myMethod, myMadhab)
+                            }
+                        },
+                        enabled = !state.isLoading && myLat != null && myLon != null && myTzText.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Save My Location")
+                    }
+                    if (!group.myLocation.usesGroupDefault) {
+                        OutlinedButton(
+                            onClick = onResetMyLocation,
+                            enabled = !state.isLoading,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Use Default")
+                        }
                     }
                 }
             }
@@ -244,13 +406,16 @@ fun GroupSettingsScreen(
                             )
                             Column {
                                 Text(member.displayName, fontWeight = FontWeight.Medium)
-                                member.email?.let {
-                                    Text(
-                                        text = it,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                val locLabel = if (member.hasCustomLocation) {
+                                    "${member.timezone} (Custom)"
+                                } else {
+                                    member.timezone
                                 }
+                                Text(
+                                    text = listOfNotNull(member.email, locLabel).joinToString(" • "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                         Text(
@@ -321,7 +486,28 @@ fun GroupSettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Prayer Time Calculation (Admin)", style = MaterialTheme.typography.titleMedium)
+                    Text("Group Default Location & Method (Admin)", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Used as the default for members who haven't set their own location.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DEFAULT_CITY_PRESETS.filter { it.name != "Custom" }.forEach { preset ->
+                            FilterChip(
+                                selected = tzText == preset.timezone &&
+                                    latText.toDoubleOrNull() == preset.latitude &&
+                                    lonText.toDoubleOrNull() == preset.longitude,
+                                onClick = {
+                                    latText = preset.latitude.toString()
+                                    lonText = preset.longitude.toString()
+                                    tzText = preset.timezone
+                                    method = preset.method
+                                },
+                                label = { Text(preset.name) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = groupName,
                         onValueChange = { groupName = it },

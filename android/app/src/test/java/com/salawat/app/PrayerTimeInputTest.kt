@@ -68,4 +68,22 @@ class PrayerTimeInputTest {
         )
         assertEquals("2026-12-18T05:00:00+03:00", iso)
     }
+
+    @Test
+    fun formatsWarsawAndAmmanOffsetsCorrectly() {
+        val warsaw = buildPrayedAtIso(
+            prayerDate = LocalDate.of(2026, 12, 19),
+            hour = 6,
+            minute = 5,
+            zone = ZoneId.of("Europe/Warsaw")
+        )
+        val amman = buildPrayedAtIso(
+            prayerDate = LocalDate.of(2026, 12, 19),
+            hour = 6,
+            minute = 5,
+            zone = ZoneId.of("Asia/Amman")
+        )
+        assertEquals("2026-12-19T06:05:00+01:00", warsaw)
+        assertEquals("2026-12-19T06:05:00+03:00", amman)
+    }
 }
