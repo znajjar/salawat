@@ -47,8 +47,10 @@ import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.ScoreStep
+import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.previewPoints
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.AppSettingsCard
 
 private enum class CurveKind(val label: String) {
     LINEAR("Linear"),
@@ -63,6 +65,7 @@ private enum class CurveKind(val label: String) {
 @Composable
 fun GroupSettingsScreen(
     state: SalawatUiState,
+    onThemeModeChanged: (ThemeMode) -> Unit,
     onGenerateInvite: () -> Unit,
     onSaveScoring: (GroupScoringConfig) -> Unit,
     onSaveGroupDetails: (
@@ -103,6 +106,11 @@ fun GroupSettingsScreen(
             text = "Group & Settings",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
+        )
+
+        AppSettingsCard(
+            themeMode = state.themeMode,
+            onThemeModeChanged = onThemeModeChanged
         )
 
         // Invite card (Admin)

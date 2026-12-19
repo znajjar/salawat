@@ -75,7 +75,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         onServerUrlChanged = viewModel::setServerUrl,
                         onCheckServer = viewModel::checkServer,
                         onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                        onDevSignIn = viewModel::signInDev
+                        onDevSignIn = viewModel::signInDev,
+                        onThemeModeChanged = viewModel::setThemeMode
                     )
                 }
                 state.activeGroup == null -> {
@@ -84,6 +85,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         onOpenGroup = viewModel::openGroup,
                         onJoinInvite = viewModel::joinInviteInput,
                         onCreateGroup = viewModel::createGroup,
+                        onThemeModeChanged = viewModel::setThemeMode,
                         onSignOut = viewModel::signOut
                     )
                 }
@@ -105,6 +107,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         )
                         MainTab.GROUP -> GroupSettingsScreen(
                             state = state,
+                            onThemeModeChanged = viewModel::setThemeMode,
                             onGenerateInvite = viewModel::generateInvite,
                             onSaveScoring = viewModel::saveScoringConfig,
                             onSaveGroupDetails = viewModel::saveGroupDetails,

@@ -20,6 +20,7 @@ import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.ServerConfig
 import com.salawat.app.data.SessionStore
+import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.User
 import com.salawat.app.util.InviteLinkParser
 import com.salawat.app.util.buildPrayedAtIso
@@ -36,7 +37,7 @@ import java.time.format.DateTimeFormatter
 enum class MainTab(val label: String) {
     TODAY("Today"),
     LEADERBOARD("Leaderboard"),
-    GROUP("Group")
+    GROUP("Settings")
 }
 
 data class SalawatUiState(
@@ -54,6 +55,7 @@ data class SalawatUiState(
     val latestInvite: InviteResponse? = null,
     val pendingInviteCode: String? = null,
     val activeTab: MainTab = MainTab.TODAY,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val errorMessage: String? = null,
     val statusMessage: String? = null
 )
@@ -65,7 +67,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     private val _uiState = MutableStateFlow(
         SalawatUiState(
             serverUrl = store.serverUrl,
-            pendingInviteCode = store.pendingInviteCode
+            pendingInviteCode = store.pendingInviteCode,
+            themeMode = store.themeMode
         )
     )
     val uiState: StateFlow<SalawatUiState> = _uiState.asStateFlow()
@@ -76,6 +79,11 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, statusMessage = null) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        store.themeMode = mode
+        _uiState.update { it.copy(themeMode = mode) }
     }
 
     fun setServerUrl(url: String) {
@@ -238,7 +246,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             SalawatUiState(
                 serverUrl = baseUrl,
                 serverConfig = it.serverConfig,
-                pendingInviteCode = it.pendingInviteCode
+                pendingInviteCode = it.pendingInviteCode,
+                themeMode = it.themeMode
             )
         }
         if (token != null) {

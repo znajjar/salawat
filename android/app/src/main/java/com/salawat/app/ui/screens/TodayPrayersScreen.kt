@@ -240,7 +240,8 @@ private fun PrayerCard(
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
             } else {
                 MaterialTheme.colorScheme.surface
-            }
+            },
+            contentColor = MaterialTheme.colorScheme.onSurface
         )
     ) {
         Column(
