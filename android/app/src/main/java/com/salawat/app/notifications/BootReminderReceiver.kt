@@ -6,6 +6,7 @@ import android.content.Intent
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
 import com.salawat.app.update.AppUpdater
+import com.salawat.app.widget.DayLandscapeWidgetUpdater
 import com.salawat.app.widget.PrayerRowWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,9 +29,14 @@ class BootReminderReceiver : BroadcastReceiver() {
             AppUpdater.cleanupCachedUpdates(appContext)
         }
         val store = SessionStore(appContext)
-        val hasWidgets = PrayerRowWidgetUpdater.activeWidgetIds(appContext).isNotEmpty()
-        if (hasWidgets) {
+        val hasRowWidgets = PrayerRowWidgetUpdater.activeWidgetIds(appContext).isNotEmpty()
+        val hasBannerWidgets = DayLandscapeWidgetUpdater.activeWidgetIds(appContext).isNotEmpty()
+        val hasWidgets = hasRowWidgets || hasBannerWidgets
+        if (hasRowWidgets) {
             PrayerRowWidgetUpdater.updateAll(appContext)
+        }
+        if (hasBannerWidgets) {
+            DayLandscapeWidgetUpdater.updateAll(appContext)
         }
 
         val shouldSyncReminders = store.remindersEnabled && !store.authToken.isNullOrBlank()
@@ -58,8 +64,11 @@ class BootReminderReceiver : BroadcastReceiver() {
                 if (shouldSyncReminders) {
                     PrayerReminderScheduler.rescheduleFromCache(appContext)
                 }
-                if (hasWidgets) {
+                if (hasRowWidgets) {
                     PrayerRowWidgetUpdater.updateAll(appContext)
+                }
+                if (hasBannerWidgets) {
+                    DayLandscapeWidgetUpdater.updateAll(appContext)
                 }
             } catch (_: Exception) {
                 // Offline at boot; cached schedule alarms/widgets are already updated

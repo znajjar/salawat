@@ -33,6 +33,7 @@ import com.salawat.app.update.AppUpdateLogic
 import com.salawat.app.update.AppUpdater
 import com.salawat.app.util.InviteLinkParser
 import com.salawat.app.util.buildPrayedAtIso
+import com.salawat.app.widget.DayLandscapeWidgetUpdater
 import com.salawat.app.widget.PrayerRowWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -342,11 +343,13 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 PrayerReminderScheduler.rescheduleFromCache(appContext)
             }
             PrayerRowWidgetUpdater.updateAll(appContext)
+            DayLandscapeWidgetUpdater.updateAll(appContext)
         } catch (_: Exception) {
             if (store.remindersEnabled) {
                 PrayerReminderScheduler.rescheduleFromCache(appContext)
             }
             PrayerRowWidgetUpdater.updateAll(appContext)
+            DayLandscapeWidgetUpdater.updateAll(appContext)
         }
     }
 
@@ -487,6 +490,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             viewModelScope.launch { api.logout(baseUrl, token) }
         }
         PrayerRowWidgetUpdater.updateAll(getApplication())
+        DayLandscapeWidgetUpdater.updateAll(getApplication())
     }
 
     fun selectTab(tab: MainTab) {
@@ -524,6 +528,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 store.cachedUpcomingScheduleJson = null
                 store.activeGroupId = null
                 PrayerRowWidgetUpdater.updateAll(appContext)
+                DayLandscapeWidgetUpdater.updateAll(appContext)
                 val remainingGroups = try {
                     api.listGroups(_uiState.value.serverUrl, token)
                 } catch (_: Exception) {
@@ -738,6 +743,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     store.cachedUpcomingScheduleJson = null
                     store.activeGroupId = null
                     PrayerRowWidgetUpdater.updateAll(getApplication())
+                    DayLandscapeWidgetUpdater.updateAll(getApplication())
                     _uiState.update {
                         it.copy(
                             activeGroup = null,

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -29,12 +30,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.UpcomingSchedule
+import com.salawat.app.widget.DayLandscapeWidgetProvider
+import com.salawat.app.widget.DayLandscapeWidgetStateResolver
+import com.salawat.app.widget.DayLandscapeWidgetUpdater
 import com.salawat.app.widget.PrayerRowWidgetConfigureActivity
 import com.salawat.app.widget.PrayerRowWidgetPreview
 import com.salawat.app.widget.PrayerRowWidgetProvider
@@ -42,6 +47,10 @@ import com.salawat.app.widget.PrayerRowWidgetUpdater
 import com.salawat.app.widget.PrayerWidgetStateResolver
 import com.salawat.app.widget.WidgetConfigStore
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun WidgetSettingsCard(modifier: Modifier = Modifier) {
@@ -62,25 +71,31 @@ fun WidgetSettingsCard(modifier: Modifier = Modifier) {
         }
     }
 
-    val widgetIds = remember(refreshTick) { PrayerRowWidgetUpdater.activeWidgetIds(context) }
-    val previewConfig = remember(refreshTick, widgetIds.contentHashCode()) {
-        val store = WidgetConfigStore(context)
-        if (widgetIds.isNotEmpty()) store.load(widgetIds.first()) else store.loadDefault()
-    }
-    val previewSlots = remember(refreshTick, previewConfig) {
+    val rowWidgetIds = remember(refreshTick) { PrayerRowWidgetUpdater.activeWidgetIds(context) }
+    val bannerWidgetIds = remember(refreshTick) { DayLandscapeWidgetUpdater.activeWidgetIds(context) }
+
+    val cachedUpcoming = remember(refreshTick) {
         val sessionStore = SessionStore(context)
-        val cachedUpcoming = sessionStore.cachedUpcomingScheduleJson?.let { raw ->
+        sessionStore.cachedUpcomingScheduleJson?.let { raw ->
             try {
                 UpcomingSchedule.fromJson(JSONObject(raw))
             } catch (_: Exception) {
                 null
             }
         }
+    }
+    val isSignedIn = remember(refreshTick) { !SessionStore(context).authToken.isNullOrBlank() }
+
+    val previewConfig = remember(refreshTick, rowWidgetIds.contentHashCode()) {
+        val store = WidgetConfigStore(context)
+        if (rowWidgetIds.isNotEmpty()) store.load(rowWidgetIds.first()) else store.loadDefault()
+    }
+    val previewSlots = remember(refreshTick, previewConfig, cachedUpcoming, isSignedIn) {
         val resolved = PrayerWidgetStateResolver.resolve(
             upcoming = cachedUpcoming,
             config = previewConfig,
             nowMillis = System.currentTimeMillis(),
-            isSignedIn = !sessionStore.authToken.isNullOrBlank()
+            isSignedIn = isSignedIn
         )
         if (resolved.slots.size == 5) {
             resolved.slots
@@ -89,77 +104,157 @@ fun WidgetSettingsCard(modifier: Modifier = Modifier) {
         }
     }
 
+    val bannerPreview = remember(refreshTick, cachedUpcoming, isSignedIn) {
+        val nowMs = System.currentTimeMillis()
+        val model = DayLandscapeWidgetStateResolver.resolve(
+            upcoming = cachedUpcoming,
+            nowMillis = nowMs,
+            isSignedIn = isSignedIn
+        )
+        val zone = cachedUpcoming?.timezone?.let { tz ->
+            try {
+                ZoneId.of(tz)
+            } catch (_: Exception) {
+                ZoneId.systemDefault()
+            }
+        } ?: ZoneId.systemDefault()
+        Triple(Instant.ofEpochMilli(nowMs), zone, model)
+    }
+
     Card(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Home Screen Widget",
+                text = "Home Screen Widgets",
                 style = MaterialTheme.typography.titleMedium
             )
-            Text(
-                text = "Single-row prayer times widget with customizable style, opacity, accent color, and time format. Long-press a placed widget to re-customize anytime.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = if (systemDark) {
-                                listOf(Color(0xFF0E1B2A), Color(0xFF1E3A34))
-                            } else {
-                                listOf(Color(0xFFDDEEE8), Color(0xFFF3E9D2))
-                            }
-                        )
-                    )
-                    .padding(10.dp)
-            ) {
-                PrayerRowWidgetPreview(
-                    config = previewConfig,
-                    slots = previewSlots,
-                    isSystemDark = systemDark
+            // 1. Dynamic Horizon Banner Widget (4x2)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Dynamic Horizon Banner (4×2)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
-            }
+                Text(
+                    text = "Live time-of-day landscape anchored to your prayer times, with daily score, active prayer countdown, and 5-prayer progress.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+                val (nowInstant, previewZone, bannerModel) = bannerPreview
+                val todayIso = LocalDate.now(previewZone).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                val todayPrayers = cachedUpcoming?.days?.firstOrNull { it.date == todayIso }?.prayers
+                    ?: cachedUpcoming?.days?.firstOrNull()?.prayers
+                DayLandscapeBanner(
+                    now = nowInstant,
+                    zoneId = previewZone,
+                    prayers = todayPrayers,
+                    totalPointsToday = if (bannerModel.emptyMessage == null) bannerModel.totalPointsToday else 285,
+                    completedCount = if (bannerModel.emptyMessage == null) bannerModel.completedCount else 3,
+                    statusPillText = bannerModel.statusPillText ?: "Live prayer horizon"
+                )
+
                 Button(
                     onClick = {
                         val mgr = AppWidgetManager.getInstance(context)
-                        val provider = ComponentName(context, PrayerRowWidgetProvider::class.java)
+                        val provider = ComponentName(context, DayLandscapeWidgetProvider::class.java)
                         if (mgr.isRequestPinAppWidgetSupported) {
                             mgr.requestPinAppWidget(provider, null, null)
                         } else {
                             Toast.makeText(
                                 context,
-                                "Long-press your home screen → Widgets → Salawat to add it",
+                                "Long-press your home screen → Widgets → Salawat → Dynamic Horizon Banner",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Add Widget")
+                    Text(
+                        if (bannerWidgetIds.isNotEmpty()) {
+                            "Add Another Horizon Widget (${bannerWidgetIds.size} placed)"
+                        } else {
+                            "Add Horizon Banner Widget"
+                        }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // 2. Single-Row Prayer Times Widget (4x1)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Prayer Times Row (4×1)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Compact single-row prayer times with customizable style, opacity, accent color, and time format. Long-press a placed widget to re-customize anytime.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = if (systemDark) {
+                                    listOf(Color(0xFF0E1B2A), Color(0xFF1E3A34))
+                                } else {
+                                    listOf(Color(0xFFDDEEE8), Color(0xFFF3E9D2))
+                                }
+                            )
+                        )
+                        .padding(10.dp)
+                ) {
+                    PrayerRowWidgetPreview(
+                        config = previewConfig,
+                        slots = previewSlots,
+                        isSystemDark = systemDark
+                    )
                 }
 
-                if (widgetIds.isNotEmpty()) {
-                    OutlinedButton(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
                         onClick = {
-                            val intent = Intent(context, PrayerRowWidgetConfigureActivity::class.java).apply {
-                                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetIds.first())
+                            val mgr = AppWidgetManager.getInstance(context)
+                            val provider = ComponentName(context, PrayerRowWidgetProvider::class.java)
+                            if (mgr.isRequestPinAppWidgetSupported) {
+                                mgr.requestPinAppWidget(provider, null, null)
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Long-press your home screen → Widgets → Salawat to add it",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
-                            context.startActivity(intent)
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Customize")
+                        Text("Add Row Widget")
+                    }
+
+                    if (rowWidgetIds.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(context, PrayerRowWidgetConfigureActivity::class.java).apply {
+                                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, rowWidgetIds.first())
+                                }
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Customize")
+                        }
                     }
                 }
             }

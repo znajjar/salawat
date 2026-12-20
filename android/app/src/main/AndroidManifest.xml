@@ -78,6 +78,18 @@
                 android:resource="@xml/prayer_row_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.DayLandscapeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_day_landscape_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/day_landscape_widget_info" />
+        </receiver>
+
         <activity
             android:name=".widget.PrayerRowWidgetConfigureActivity"
             android:exported="true"

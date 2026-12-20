@@ -94,6 +94,7 @@ class PrayerRowWidgetProvider : AppWidgetProvider() {
                 )
                 store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
                 PrayerRowWidgetUpdater.updateAll(appContext)
+                DayLandscapeWidgetUpdater.updateAll(appContext)
             } catch (_: Exception) {
                 // Keep showing cached prayer times if offline
             } finally {

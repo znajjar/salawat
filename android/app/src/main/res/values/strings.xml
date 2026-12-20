@@ -2,4 +2,6 @@
     <string name="app_name">Salawat</string>
     <string name="widget_prayer_row_label">Prayer Times Row</string>
     <string name="widget_prayer_row_description">Customizable single-row daily prayer times</string>
+    <string name="widget_day_landscape_label">Dynamic Horizon Banner</string>
+    <string name="widget_day_landscape_description">Live time-of-day landscape banner with daily score and prayer progress</string>
 </resources>
