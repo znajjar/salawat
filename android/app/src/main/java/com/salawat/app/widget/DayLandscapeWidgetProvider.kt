@@ -184,16 +184,23 @@ object DayLandscapeWidgetUpdater {
         val scaleFactor = bmpW.toFloat() / (widthDp * density).coerceAtLeast(1f)
         val cornerRadiusPx = (22f * density * scaleFactor).coerceIn(18f, 44f)
 
-        val bitmap = DayLandscapeBitmapRenderer.render(
-            frame = model.frame,
-            widthPx = bmpW,
-            heightPx = bmpH,
-            cornerRadiusPx = cornerRadiusPx,
-            showScrim = true
-        )
-
         val views = RemoteViews(appContext.packageName, R.layout.widget_day_landscape)
-        views.setImageViewBitmap(R.id.landscape_bg_bitmap, bitmap)
+        val bitmap = try {
+            DayLandscapeBitmapRenderer.render(
+                frame = model.frame,
+                widthPx = bmpW,
+                heightPx = bmpH,
+                cornerRadiusPx = cornerRadiusPx,
+                showScrim = true
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        if (bitmap != null) {
+            views.setImageViewBitmap(R.id.landscape_bg_bitmap, bitmap)
+        } else {
+            views.setImageViewResource(R.id.landscape_bg_bitmap, R.drawable.widget_landscape_preview_bg)
+        }
 
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

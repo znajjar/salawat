@@ -15,8 +15,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
+import javax.xml.parsers.DocumentBuilderFactory
 
 class DayLandscapeWidgetTest {
 
@@ -172,9 +174,45 @@ class DayLandscapeWidgetTest {
             heightDp = 220,
             density = 3.5f
         )
-        assertTrue(w <= 640)
-        assertTrue(h <= 360)
+        assertTrue(w <= 480)
+        assertTrue(h <= 256)
         assertTrue(w >= 180)
         assertTrue(h >= 90)
+        assertTrue("Bitmap must stay well below 1MB Binder limit", w * h * 4 <= 512_000)
+    }
+
+    @Test
+    fun widgetLayoutsContainOnlyRemoteViewsSafeTags() {
+        val allowedTags = setOf(
+            "FrameLayout",
+            "LinearLayout",
+            "RelativeLayout",
+            "GridLayout",
+            "ImageView",
+            "TextView",
+            "Button",
+            "ImageButton",
+            "ProgressBar",
+            "Chronometer",
+            "AnalogClock",
+            "TextClock"
+        )
+        val layoutFiles = listOf(
+            File("src/main/res/layout/widget_day_landscape.xml"),
+            File("src/main/res/layout/widget_day_landscape_preview.xml")
+        )
+        val factory = DocumentBuilderFactory.newInstance()
+        for (file in layoutFiles) {
+            assertTrue("Expected layout file to exist: ${file.path}", file.exists())
+            val doc = factory.newDocumentBuilder().parse(file)
+            val nodes = doc.getElementsByTagName("*")
+            for (i in 0 until nodes.length) {
+                val tag = nodes.item(i).nodeName
+                assertTrue(
+                    "Tag <$tag> in ${file.name} is not a @RemoteView widget class",
+                    tag in allowedTags
+                )
+            }
+        }
     }
 }

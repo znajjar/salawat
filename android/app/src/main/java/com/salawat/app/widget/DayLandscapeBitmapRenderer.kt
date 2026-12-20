@@ -20,8 +20,8 @@ import kotlin.math.roundToInt
  */
 object DayLandscapeBitmapRenderer {
 
-    private const val MAX_WIDTH_PX = 640
-    private const val MAX_HEIGHT_PX = 360
+    private const val MAX_WIDTH_PX = 480
+    private const val MAX_HEIGHT_PX = 256
 
     fun computeBitmapDimensions(
         widthDp: Int,
