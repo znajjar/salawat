@@ -15,6 +15,7 @@ import {
   LocationEditor,
   ReminderSettingsCard,
   ThemeModeSelector,
+  TimeFormatSelector,
   UserAvatar,
   parseCoordinateInput,
 } from '../components/ui';
@@ -50,6 +51,8 @@ export const AppSettingsScreen: React.FC = () => {
     isLoading,
     themeMode,
     resolvedTheme,
+    timeFormatMode,
+    resolvedTimeFormat,
     platform,
     remindersEnabled,
     reminderMinutesBeforeEnd,
@@ -58,6 +61,7 @@ export const AppSettingsScreen: React.FC = () => {
     savingReminders,
     sendingTestReminder,
     setThemeMode,
+    setTimeFormatMode,
     toggleReminders,
     updateReminderMinutes,
     sendTestReminder,
@@ -168,7 +172,7 @@ export const AppSettingsScreen: React.FC = () => {
       <header className="ss-header">
         <div style={{ minWidth: 0 }}>
           <h1 className="ss-title">Settings</h1>
-          <p className="ss-subtitle">Prayer location, reminders, appearance &amp; account</p>
+          <p className="ss-subtitle">Prayer location, reminders, display &amp; account</p>
         </div>
       </header>
 
@@ -365,14 +369,26 @@ export const AppSettingsScreen: React.FC = () => {
             </button>
           </section>
 
-          {/* 4. Appearance */}
+          {/* 4. Appearance & Time Format */}
           <section className="card settings-card-stack">
-            <h2 className="ss-section-title">Appearance</h2>
-            <ThemeModeSelector
-              value={themeMode}
-              resolvedTheme={resolvedTheme}
-              onChange={setThemeMode}
-            />
+            <h2 className="ss-section-title">Appearance &amp; Time</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span className="field-label">Theme</span>
+              <ThemeModeSelector
+                value={themeMode}
+                resolvedTheme={resolvedTheme}
+                onChange={setThemeMode}
+              />
+            </div>
+            <hr className="ss-divider" />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span className="field-label">Time Format</span>
+              <TimeFormatSelector
+                value={timeFormatMode}
+                resolvedTimeFormat={resolvedTimeFormat}
+                onChange={setTimeFormatMode}
+              />
+            </div>
           </section>
 
           {/* 5. Install App (hidden when already in standalone PWA mode) */}

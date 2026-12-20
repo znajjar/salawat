@@ -1,4 +1,8 @@
-import type { PrayerScheduleItemDto } from '../types/api';
+import type {
+  PrayerScheduleItemDto,
+  ResolvedTimeFormat,
+  TimeFormatMode,
+} from '../types/api';
 
 interface ZonedParts {
   year: number;
@@ -131,11 +135,81 @@ export function shiftMonth(monthStr: string, deltaMonths: number): string {
   return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}`;
 }
 
-export function formatTimeInTimezone(iso: string, timezone: string): string {
+export function is24HourFromResolvedOptions(
+  options: { hour12?: boolean; hourCycle?: string } | null | undefined
+): boolean | null {
+  if (!options) return null;
+  if (typeof options.hour12 === 'boolean') {
+    return !options.hour12;
+  }
+  if (options.hourCycle) {
+    if (options.hourCycle === 'h23' || options.hourCycle === 'h24') return true;
+    if (options.hourCycle === 'h11' || options.hourCycle === 'h12') return false;
+  }
+  return null;
+}
+
+export function getSystemPrefers24Hour(): boolean {
+  try {
+    const resolved = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions();
+    const fromOptions = is24HourFromResolvedOptions(resolved);
+    if (fromOptions !== null) {
+      return fromOptions;
+    }
+    const parts = new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: 'UTC',
+    }).formatToParts(new Date(Date.UTC(2026, 0, 1, 13, 0, 0)));
+    return !parts.some((p) => p.type === 'dayPeriod');
+  } catch {
+    return true;
+  }
+}
+
+export function resolveTimeFormat(
+  mode: TimeFormatMode,
+  systemPrefers24Hour: boolean
+): ResolvedTimeFormat {
+  if (mode === '12h') return '12h';
+  if (mode === '24h') return '24h';
+  return systemPrefers24Hour ? '24h' : '12h';
+}
+
+export function hour24To12(hour24: number): { hour12: number; period: 'AM' | 'PM' } {
+  const h = ((Math.trunc(hour24) % 24) + 24) % 24;
+  const period: 'AM' | 'PM' = h < 12 ? 'AM' : 'PM';
+  const mod = h % 12;
+  return { hour12: mod === 0 ? 12 : mod, period };
+}
+
+export function hour12To24(hour12: number, period: 'AM' | 'PM'): number {
+  const clamped = Math.min(12, Math.max(1, Math.trunc(hour12)));
+  if (period === 'AM') {
+    return clamped === 12 ? 0 : clamped;
+  }
+  return clamped === 12 ? 12 : clamped + 12;
+}
+
+export function formatHourMinute(hour: number, minute: number, use24Hour: boolean): string {
+  const safeHour = ((Math.trunc(hour) % 24) + 24) % 24;
+  const safeMinute = ((Math.trunc(minute) % 60) + 60) % 60;
+  if (use24Hour) {
+    return `${pad2(safeHour)}:${pad2(safeMinute)}`;
+  }
+  const { hour12, period } = hour24To12(safeHour);
+  return `${hour12}:${pad2(safeMinute)} ${period}`;
+}
+
+export function formatTimeInTimezone(
+  iso: string,
+  timezone: string,
+  use24Hour = true
+): string {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return iso;
   const p = extractZonedParts(ms, timezone);
-  return `${pad2(p.hour)}:${pad2(p.minute)}`;
+  return formatHourMinute(p.hour, p.minute, use24Hour);
 }
 
 export function getTimePartsInTimezone(

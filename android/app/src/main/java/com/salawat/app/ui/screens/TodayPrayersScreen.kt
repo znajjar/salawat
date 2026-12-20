@@ -31,6 +31,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +50,7 @@ import com.salawat.app.ui.components.DayLandscapeBanner
 import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.UserAvatar
 import com.salawat.app.util.DayLandscapeEngine
+import com.salawat.app.util.formatInstantTime
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
@@ -59,6 +61,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun TodayPrayersScreen(
     state: SalawatUiState,
+    use24Hour: Boolean = true,
     onChangeDate: (Long) -> Unit,
     onRefresh: () -> Unit,
     onPrayedNow: (PrayerName) -> Unit,
@@ -242,7 +245,8 @@ fun TodayPrayersScreen(
                 prayers = schedule?.prayers,
                 completedCount = completedCount,
                 progressSummary = progressSummary,
-                statusPillText = heroStatusPill
+                statusPillText = heroStatusPill,
+                use24Hour = use24Hour
             )
 
             if (schedule == null) {
@@ -256,6 +260,7 @@ fun TodayPrayersScreen(
                     PrayerCard(
                         item = item,
                         zoneId = zoneId,
+                        use24Hour = use24Hour,
                         isToday = isToday,
                         isLoading = state.isLoading,
                         onPrayedNow = { onPrayedNow(item.prayer) },
@@ -269,15 +274,18 @@ fun TodayPrayersScreen(
     }
 
     pickerTarget?.let { target ->
-        PrayerTimePickerDialog(
-            item = target,
-            zoneId = zoneId,
-            onDismiss = { pickerTarget = null },
-            onConfirm = { hour, minute ->
-                pickerTarget = null
-                onLogAtTime(target.prayer, hour, minute)
-            }
-        )
+        key(target.prayer, use24Hour) {
+            PrayerTimePickerDialog(
+                item = target,
+                zoneId = zoneId,
+                use24Hour = use24Hour,
+                onDismiss = { pickerTarget = null },
+                onConfirm = { hour, minute ->
+                    pickerTarget = null
+                    onLogAtTime(target.prayer, hour, minute)
+                }
+            )
+        }
     }
 }
 
@@ -349,18 +357,18 @@ private fun InlineLocationSetupCard(
 private fun PrayerCard(
     item: PrayerScheduleItem,
     zoneId: ZoneId,
+    use24Hour: Boolean,
     isToday: Boolean,
     isLoading: Boolean,
     onPrayedNow: () -> Unit,
     onPickTime: () -> Unit,
     onDeleteLog: (String) -> Unit
 ) {
-    val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
-    val startLocal = remember(item.windowStart, zoneId) {
-        formatInstant(item.windowStart, zoneId, timeFmt)
+    val startLocal = remember(item.windowStart, zoneId, use24Hour) {
+        formatInstantTime(item.windowStart, zoneId, use24Hour)
     }
-    val endLocal = remember(item.windowEnd, zoneId) {
-        formatInstant(item.windowEnd, zoneId, timeFmt)
+    val endLocal = remember(item.windowEnd, zoneId, use24Hour) {
+        formatInstantTime(item.windowEnd, zoneId, use24Hour)
     }
     val log = item.log
 
@@ -421,7 +429,7 @@ private fun PrayerCard(
             }
 
             if (log != null) {
-                val prayedLocal = formatInstant(log.prayedAt, zoneId, timeFmt)
+                val prayedLocal = formatInstantTime(log.prayedAt, zoneId, use24Hour)
                 val elapsed = remember(item.windowStart, log.prayedAt, log.isLate) {
                     if (!log.isLate) {
                         DayLandscapeEngine.formatElapsedSinceStart(item.windowStart, log.prayedAt)
@@ -486,6 +494,7 @@ private fun PrayerCard(
 private fun PrayerTimePickerDialog(
     item: PrayerScheduleItem,
     zoneId: ZoneId,
+    use24Hour: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (Int, Int) -> Unit
 ) {
@@ -500,7 +509,7 @@ private fun PrayerTimePickerDialog(
     val pickerState = rememberTimePickerState(
         initialHour = initialTime.hour,
         initialMinute = initialTime.minute,
-        is24Hour = true
+        is24Hour = use24Hour
     )
 
     AlertDialog(
@@ -528,10 +537,3 @@ private fun PrayerTimePickerDialog(
         }
     )
 }
-
-private fun formatInstant(iso: String, zoneId: ZoneId, fmt: DateTimeFormatter): String =
-    try {
-        ZonedDateTime.ofInstant(Instant.parse(iso), zoneId).format(fmt)
-    } catch (_: Exception) {
-        iso
-    }

@@ -8,6 +8,7 @@ import {
   WATER_SHIMMER_BARS,
   type DayLandscapeFrame,
 } from '../../lib/dayLandscape';
+import { formatHourMinute } from '../../lib/prayerTime';
 import type { PrayerScheduleItemDto } from '../../types/api';
 import './DayLandscapeBanner.css';
 
@@ -356,13 +357,14 @@ export interface DayLandscapeBannerProps {
   lateCount?: number;
   statusPillText?: string | null;
   locationSubtitle?: string;
+  use24Hour?: boolean;
 }
 
-function formatClock(minutes: number): string {
+function formatClock(minutes: number, use24Hour: boolean): string {
   const wrapped = ((Math.floor(minutes) % 1440) + 1440) % 1440;
   const h = Math.floor(wrapped / 60);
   const m = wrapped % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  return formatHourMinute(h, m, use24Hour);
 }
 
 export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
@@ -374,6 +376,7 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
   lateCount = 0,
   statusPillText,
   locationSubtitle,
+  use24Hour = true,
 }) => {
   const anchors = useMemo(() => extractPrayerAnchors(prayers, timezone), [prayers, timezone]);
   const minutesOfDay = useMemo(() => getMinutesOfDayInTimezone(nowMs, timezone), [nowMs, timezone]);
@@ -382,7 +385,7 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
     [minutesOfDay, anchors]
   );
 
-  const localClock = formatClock(frame.minutesOfDay);
+  const localClock = formatClock(frame.minutesOfDay, use24Hour);
   const mobileBreakdown =
     completedCount === 0
       ? '0 logged'

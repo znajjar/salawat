@@ -82,6 +82,7 @@ pub fn build_reminder_payload(reminder: &DueReminder) -> PushNotificationPayload
         prayer: Some(reminder.prayer),
         prayer_date: Some(reminder.prayer_date.clone()),
         window_end: Some(reminder.window_end.to_rfc3339()),
+        timezone: Some(reminder.timezone.name().to_string()),
     }
 }
 
@@ -504,6 +505,7 @@ mod tests {
         assert_eq!(payload.title, "Asr ends in 20 min");
         assert_eq!(payload.tag, "salawat-reminder-2026-12-19-asr");
         assert_eq!(payload.url, "/?tab=today");
+        assert_eq!(payload.timezone.as_deref(), Some("Asia/Amman"));
 
         // 2. Once logged, Asr reminder must NOT be collected!
         db.with_conn(|conn| {

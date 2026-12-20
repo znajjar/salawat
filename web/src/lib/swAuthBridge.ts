@@ -1,8 +1,9 @@
-import type { AuthRequestFormat } from '../types/api';
+import type { AuthRequestFormat, TimeFormatMode } from '../types/api';
 
 const DB_NAME = 'salawat_sw_bridge';
 const STORE_NAME = 'session';
 const AUTH_KEY = 'auth';
+const TIME_FORMAT_KEY = 'time_format_mode';
 
 export interface SwAuthContextExtras {
   refreshToken?: string | null;
@@ -168,6 +169,55 @@ export async function clearSwAuthContext(): Promise<void> {
     } catch {
       db.close();
       resolve();
+    }
+  });
+}
+
+export async function saveSwTimeFormatMode(mode: TimeFormatMode): Promise<void> {
+  const db = await openBridgeDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(mode, TIME_FORMAT_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export async function loadSwTimeFormatMode(): Promise<TimeFormatMode> {
+  const db = await openBridgeDb();
+  if (!db) return 'system';
+  return new Promise<TimeFormatMode>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(TIME_FORMAT_KEY);
+      req.onsuccess = () => {
+        const val = typeof req.result === 'string' ? req.result.trim().toLowerCase() : '';
+        db.close();
+        if (val === '12h' || val === '24h' || val === 'system') {
+          resolve(val);
+        } else {
+          resolve('system');
+        }
+      };
+      req.onerror = () => {
+        db.close();
+        resolve('system');
+      };
+    } catch {
+      db.close();
+      resolve('system');
     }
   });
 }

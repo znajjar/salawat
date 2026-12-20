@@ -200,6 +200,7 @@ pub async fn send_test_reminder(
         prayer: None,
         prayer_date: None,
         window_end: None,
+        timezone: None,
     };
 
     let mut sent = 0usize;

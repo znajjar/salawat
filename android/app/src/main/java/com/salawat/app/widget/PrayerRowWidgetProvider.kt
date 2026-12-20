@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -182,11 +183,13 @@ object PrayerRowWidgetUpdater {
         }
 
         val nowMillis = System.currentTimeMillis()
+        val defaultIs24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
         val model = PrayerWidgetStateResolver.resolve(
             upcoming = upcoming,
             config = config,
             nowMillis = nowMillis,
-            isSignedIn = !store.authToken.isNullOrBlank()
+            isSignedIn = !store.authToken.isNullOrBlank(),
+            defaultIs24Hour = defaultIs24Hour
         )
 
         val isSystemDark = (appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==

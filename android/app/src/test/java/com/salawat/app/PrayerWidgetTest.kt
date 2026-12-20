@@ -183,4 +183,35 @@ class PrayerWidgetTest {
         assertTrue(clear.isDarkSurface)
         assertEquals(0, clear.backgroundAlpha)
     }
+
+    @Test
+    fun autoWidgetTimeFormatFollowsDefaultSettingAndParsesAliases() {
+        assertEquals(WidgetTimeFormat.SYSTEM, PrayerWidgetConfig().timeFormat)
+        assertEquals(WidgetTimeFormat.SYSTEM, WidgetTimeFormat.fromKey(null))
+        assertEquals(WidgetTimeFormat.SYSTEM, WidgetTimeFormat.fromKey("auto"))
+        assertEquals(WidgetTimeFormat.SYSTEM, WidgetTimeFormat.fromKey("system"))
+        assertEquals(WidgetTimeFormat.H12, WidgetTimeFormat.fromKey("12h"))
+        assertEquals(WidgetTimeFormat.H24, WidgetTimeFormat.fromKey("24h"))
+
+        val now = Instant.parse("2026-12-20T11:00:00Z").toEpochMilli()
+        val model12 = PrayerWidgetStateResolver.resolve(
+            upcoming = sampleUpcoming(fajrLogged = false),
+            config = PrayerWidgetConfig(timeFormat = WidgetTimeFormat.SYSTEM),
+            nowMillis = now,
+            isSignedIn = true,
+            defaultIs24Hour = false
+        )
+        assertEquals("5:45a", model12.slots[0].formattedTime)
+        assertEquals("3:25p", model12.slots[3].formattedTime)
+
+        val model24 = PrayerWidgetStateResolver.resolve(
+            upcoming = sampleUpcoming(fajrLogged = false),
+            config = PrayerWidgetConfig(timeFormat = WidgetTimeFormat.SYSTEM),
+            nowMillis = now,
+            isSignedIn = true,
+            defaultIs24Hour = true
+        )
+        assertEquals("05:45", model24.slots[0].formattedTime)
+        assertEquals("15:25", model24.slots[3].formattedTime)
+    }
 }

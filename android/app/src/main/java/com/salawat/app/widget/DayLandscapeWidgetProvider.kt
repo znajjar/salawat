@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.view.View
 import android.widget.RemoteViews
 import com.salawat.app.MainActivity
@@ -158,10 +159,12 @@ object DayLandscapeWidgetUpdater {
         }
 
         val nowMillis = System.currentTimeMillis()
+        val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
         val model = DayLandscapeWidgetStateResolver.resolve(
             upcoming = upcoming,
             nowMillis = nowMillis,
-            isSignedIn = !store.authToken.isNullOrBlank()
+            isSignedIn = !store.authToken.isNullOrBlank(),
+            use24Hour = use24Hour
         )
 
         val options = appWidgetManager.getAppWidgetOptions(appWidgetId)

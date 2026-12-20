@@ -2,9 +2,9 @@ package com.salawat.app.notifications
 
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.UpcomingSchedule
+import com.salawat.app.util.formatEpochMillisTime
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
 const val DEFAULT_REMINDER_MINUTES = 15
@@ -107,16 +107,15 @@ fun formatReminderTitle(prayer: PrayerName, remainingMinutes: Int): String =
 fun formatReminderBody(
     prayer: PrayerName,
     windowEndMillis: Long,
-    timezone: String
+    timezone: String,
+    use24Hour: Boolean = true
 ): String {
     val zone = try {
         ZoneId.of(timezone)
     } catch (_: Exception) {
         ZoneId.systemDefault()
     }
-    val endFormatted = Instant.ofEpochMilli(windowEndMillis)
-        .atZone(zone)
-        .format(DateTimeFormatter.ofPattern("HH:mm"))
+    val endFormatted = formatEpochMillisTime(windowEndMillis, zone, use24Hour)
     return "${prayer.label} window ends at $endFormatted. Pray and log it before time runs out."
 }
 
@@ -135,15 +134,16 @@ fun formatLoggedNotificationTitle(
 
 fun formatLoggedNotificationBody(
     prayedAtIso: String,
-    timezone: String
+    timezone: String,
+    use24Hour: Boolean = true
 ): String {
     val zone = try {
         ZoneId.of(timezone)
     } catch (_: Exception) {
         ZoneId.systemDefault()
     }
-    val instant = parseIsoMillis(prayedAtIso)?.let { Instant.ofEpochMilli(it) } ?: Instant.now()
-    val hm = instant.atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+    val epochMillis = parseIsoMillis(prayedAtIso) ?: System.currentTimeMillis()
+    val hm = formatEpochMillisTime(epochMillis, zone, use24Hour)
     return "Recorded at $hm. Tap to view Today's Prayers."
 }
 

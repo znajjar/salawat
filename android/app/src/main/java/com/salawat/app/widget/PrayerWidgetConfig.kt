@@ -36,12 +36,22 @@ enum class WidgetAccent(val key: String, val label: String) {
 }
 
 enum class WidgetTimeFormat(val key: String, val label: String) {
-    H24("24h", "24-hour"),
-    H12("12h", "12-hour");
+    SYSTEM("system", "Auto"),
+    H12("12h", "12-hour"),
+    H24("24h", "24-hour");
+
+    fun is24Hour(defaultIs24Hour: Boolean): Boolean = when (this) {
+        SYSTEM -> defaultIs24Hour
+        H12 -> false
+        H24 -> true
+    }
 
     companion object {
-        fun fromKey(key: String?): WidgetTimeFormat =
-            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: H24
+        fun fromKey(key: String?): WidgetTimeFormat {
+            val clean = key?.trim() ?: return SYSTEM
+            if (clean.equals("auto", ignoreCase = true)) return SYSTEM
+            return entries.firstOrNull { it.key.equals(clean, ignoreCase = true) } ?: SYSTEM
+        }
     }
 }
 
@@ -79,7 +89,7 @@ enum class WidgetCornerStyle(
 data class PrayerWidgetConfig(
     val theme: WidgetTheme = WidgetTheme.SYSTEM,
     val accent: WidgetAccent = WidgetAccent.EMERALD,
-    val timeFormat: WidgetTimeFormat = WidgetTimeFormat.H24,
+    val timeFormat: WidgetTimeFormat = WidgetTimeFormat.SYSTEM,
     val textSize: WidgetTextSize = WidgetTextSize.MEDIUM,
     val cornerStyle: WidgetCornerStyle = WidgetCornerStyle.ROUNDED,
     val backgroundOpacityPercent: Int = WidgetTheme.SYSTEM.defaultOpacityPercent,

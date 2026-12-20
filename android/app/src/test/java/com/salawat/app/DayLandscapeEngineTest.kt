@@ -163,4 +163,14 @@ class DayLandscapeEngineTest {
             )
         )
     }
+
+    @Test
+    fun formatsClockIn24HourAnd12HourModes() {
+        assertEquals("00:05", DayLandscapeEngine.formatClock(5.0, use24Hour = true))
+        assertEquals("12:05 AM", DayLandscapeEngine.formatClock(5.0, use24Hour = false))
+        assertEquals("12:30", DayLandscapeEngine.formatClock(750.0, use24Hour = true))
+        assertEquals("12:30 PM", DayLandscapeEngine.formatClock(750.0, use24Hour = false))
+        assertEquals("18:10", DayLandscapeEngine.formatClock(1090.0, use24Hour = true))
+        assertEquals("6:10 PM", DayLandscapeEngine.formatClock(1090.0, use24Hour = false))
+    }
 }

@@ -3,6 +3,7 @@ package com.salawat.app.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.text.format.DateFormat
 import com.salawat.app.auth.TokenManager
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.PrayerName
@@ -45,7 +46,8 @@ class PrayerReminderActionReceiver : BroadcastReceiver() {
                 )
 
                 val title = formatLoggedNotificationTitle(prayer, log.isLate)
-                val body = formatLoggedNotificationBody(log.prayedAt, timezone)
+                val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
+                val body = formatLoggedNotificationBody(log.prayedAt, timezone, use24Hour = use24Hour)
                 PrayerReminderNotifications.showLoggedConfirmation(
                     context = appContext,
                     notificationId = notificationId,

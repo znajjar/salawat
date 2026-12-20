@@ -21,10 +21,13 @@ import {
   evaluatePrayerLogTiming,
   formatDateHeading,
   formatElapsedAfterStart,
+  formatHourMinute,
   formatTimeInTimezone,
   getActivePrayerWindow,
   getTimePartsInTimezone,
   getTodayInTimezone,
+  hour12To24,
+  hour24To12,
 } from '../lib/prayerTime';
 import {
   DEFAULT_CITY,
@@ -46,6 +49,7 @@ import {
 import './TodayPrayersScreen.css';
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
+const HOURS_12 = Array.from({ length: 12 }, (_, i) => i + 1);
 const MINUTES = Array.from({ length: 60 }, (_, i) => i);
 
 function pad2(n: number): string {
@@ -72,6 +76,7 @@ export const TodayPrayersScreen: React.FC = () => {
     selectedDate,
     schedule,
     isLoading,
+    resolvedTimeFormat,
     changeDate,
     setDate,
     refreshSchedule,
@@ -85,6 +90,7 @@ export const TodayPrayersScreen: React.FC = () => {
     consumePendingTimePickerRequest,
   } = useApp();
 
+  const use24Hour = resolvedTimeFormat === '24h';
   const [pickerTarget, setPickerTarget] = useState<PrayerWindowDto | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -341,6 +347,7 @@ export const TodayPrayersScreen: React.FC = () => {
               locationSubtitle={
                 methodMeta ? `${effectiveTz} · ${methodMeta.label}` : effectiveTz
               }
+              use24Hour={use24Hour}
             />
 
             {/* Prayer Schedule List */}
@@ -366,6 +373,7 @@ export const TodayPrayersScreen: React.FC = () => {
                       key={item.prayer}
                       item={item}
                       timezone={effectiveTz}
+                      use24Hour={use24Hour}
                       isToday={isToday}
                       isActive={isActive}
                       remainingLabel={isActive ? activeWindow.remainingLabel : null}
@@ -499,8 +507,8 @@ export const TodayPrayersScreen: React.FC = () => {
                   </div>
 
                   <div className="font-mono field-hint">
-                    {formatTimeInTimezone(activeWindow.active.window_start, effectiveTz)} –{' '}
-                    {formatTimeInTimezone(activeWindow.active.window_end, effectiveTz)}
+                    {formatTimeInTimezone(activeWindow.active.window_start, effectiveTz, use24Hour)} –{' '}
+                    {formatTimeInTimezone(activeWindow.active.window_end, effectiveTz, use24Hour)}
                   </div>
 
                   {activeWindow.elapsedProgress !== null && (
@@ -527,8 +535,8 @@ export const TodayPrayersScreen: React.FC = () => {
                     >
                       <CheckCircle2 size={16} />
                       {activeWindow.active.log.is_late
-                        ? `Logged at ${formatTimeInTimezone(activeWindow.active.log.prayed_at, effectiveTz)} (Late)`
-                        : `Prayed at ${formatTimeInTimezone(activeWindow.active.log.prayed_at, effectiveTz)}`}
+                        ? `Logged at ${formatTimeInTimezone(activeWindow.active.log.prayed_at, effectiveTz, use24Hour)} (Late)`
+                        : `Prayed at ${formatTimeInTimezone(activeWindow.active.log.prayed_at, effectiveTz, use24Hour)}`}
                     </div>
                   ) : (
                     <button
@@ -561,7 +569,8 @@ export const TodayPrayersScreen: React.FC = () => {
                     )}
                   </div>
                   <div className="font-mono field-hint">
-                    Starts at {formatTimeInTimezone(activeWindow.next.window_start, effectiveTz)}
+                    Starts at{' '}
+                    {formatTimeInTimezone(activeWindow.next.window_start, effectiveTz, use24Hour)}
                   </div>
                 </>
               ) : (
@@ -619,6 +628,7 @@ export const TodayPrayersScreen: React.FC = () => {
           item={pickerTarget}
           prayerDate={selectedDate}
           timezone={effectiveTz}
+          use24Hour={use24Hour}
           isToday={isToday}
           isLoading={isLoading}
           onClose={() => setPickerTarget(null)}
@@ -748,6 +758,7 @@ const InlineLocationSetupCard: React.FC<InlineLocationSetupCardProps> = ({
 interface PrayerCardProps {
   item: PrayerWindowDto;
   timezone: string;
+  use24Hour: boolean;
   isToday: boolean;
   isActive: boolean;
   remainingLabel: string | null;
@@ -761,6 +772,7 @@ interface PrayerCardProps {
 const PrayerCard: React.FC<PrayerCardProps> = ({
   item,
   timezone,
+  use24Hour,
   isToday,
   isActive,
   remainingLabel,
@@ -770,8 +782,8 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
   onPickTime,
   onDeleteLog,
 }) => {
-  const startLocal = formatTimeInTimezone(item.window_start, timezone);
-  const endLocal = formatTimeInTimezone(item.window_end, timezone);
+  const startLocal = formatTimeInTimezone(item.window_start, timezone, use24Hour);
+  const endLocal = formatTimeInTimezone(item.window_end, timezone, use24Hour);
   const log = item.log;
   const label = PRAYER_LABELS[item.prayer];
   const elapsedLabel =
@@ -839,8 +851,8 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
             }}
           >
             {log.is_late
-              ? `Logged at ${formatTimeInTimezone(log.prayed_at, timezone)} (Late)`
-              : `Prayed at ${formatTimeInTimezone(log.prayed_at, timezone)}${
+              ? `Logged at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)} (Late)`
+              : `Prayed at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)}${
                   elapsedLabel ? ` · ${elapsedLabel}` : ''
                 }`}
           </div>
@@ -901,6 +913,7 @@ interface PrayerTimePickerSheetProps {
   item: PrayerWindowDto;
   prayerDate: string;
   timezone: string;
+  use24Hour: boolean;
   isToday: boolean;
   isLoading: boolean;
   onClose: () => void;
@@ -911,6 +924,7 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
   item,
   prayerDate,
   timezone,
+  use24Hour,
   isToday,
   isLoading,
   onClose,
@@ -929,9 +943,10 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
     setMinute(initial.minute);
   }, [initial.hour, initial.minute]);
 
-  const startLocal = formatTimeInTimezone(item.window_start, timezone);
-  const endLocal = formatTimeInTimezone(item.window_end, timezone);
+  const startLocal = formatTimeInTimezone(item.window_start, timezone, use24Hour);
+  const endLocal = formatTimeInTimezone(item.window_end, timezone, use24Hour);
   const label = PRAYER_LABELS[item.prayer];
+  const { hour12, period } = hour24To12(hour);
 
   const adjustMinutes = (delta: number) => {
     const total = (((hour * 60 + minute + delta) % 1440) + 1440) % 1440;
@@ -990,7 +1005,7 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div className="time-picker-display">
           <div className="time-picker-readout" aria-live="polite">
-            {pad2(hour)}:{pad2(minute)}
+            {formatHourMinute(hour, minute, use24Hour)}
           </div>
           {timing && (
             <span
@@ -1015,22 +1030,40 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
           )}
         </div>
 
-        <div className="time-picker-selects">
-          <label className="field">
-            <span className="field-label">Hour (24h)</span>
-            <select
-              className="select font-mono"
-              value={hour}
-              onChange={(e) => setHour(Number(e.target.value))}
-              aria-label="Hour"
-            >
-              {HOURS.map((h) => (
-                <option key={h} value={h}>
-                  {pad2(h)}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className={`time-picker-selects ${use24Hour ? '' : 'time-picker-selects-12h'}`.trim()}>
+          {use24Hour ? (
+            <label className="field">
+              <span className="field-label">Hour (24h)</span>
+              <select
+                className="select font-mono"
+                value={hour}
+                onChange={(e) => setHour(Number(e.target.value))}
+                aria-label="Hour"
+              >
+                {HOURS.map((h) => (
+                  <option key={h} value={h}>
+                    {pad2(h)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label className="field">
+              <span className="field-label">Hour</span>
+              <select
+                className="select font-mono"
+                value={hour12}
+                onChange={(e) => setHour(hour12To24(Number(e.target.value), period))}
+                aria-label="Hour"
+              >
+                {HOURS_12.map((h) => (
+                  <option key={h} value={h}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <span className="time-picker-colon" aria-hidden="true">
             :
@@ -1051,6 +1084,23 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
               ))}
             </select>
           </label>
+
+          {!use24Hour && (
+            <label className="field">
+              <span className="field-label">Period</span>
+              <select
+                className="select font-mono"
+                value={period}
+                onChange={(e) =>
+                  setHour(hour12To24(hour12, e.target.value === 'PM' ? 'PM' : 'AM'))
+                }
+                aria-label="AM or PM"
+              >
+                <option value="AM">AM</option>
+                <option value="PM">PM</option>
+              </select>
+            </label>
+          )}
         </div>
 
         <div className="time-quick-pills">

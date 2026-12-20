@@ -28,7 +28,9 @@ export { SheetModal, type SheetModalProps } from './SheetModal';
 export {
   ThemeModal,
   ThemeModeSelector,
+  TimeFormatSelector,
   type ThemeModalProps,
   type ThemeModeSelectorProps,
+  type TimeFormatSelectorProps,
 } from './ThemeModal';
 export { UserAvatar, type UserAvatarProps } from './UserAvatar';

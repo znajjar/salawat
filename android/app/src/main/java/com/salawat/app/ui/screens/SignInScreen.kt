@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.salawat.app.BuildConfig
 import com.salawat.app.data.ThemeMode
+import com.salawat.app.data.TimeFormatMode
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.AppSettingsDialog
 
@@ -55,7 +56,8 @@ fun SignInScreen(
     onDevSignIn: (String, String?) -> Unit,
     onRetryConfig: () -> Unit = {},
     onDismissAuthError: () -> Unit = {},
-    onThemeModeChanged: (ThemeMode) -> Unit
+    onThemeModeChanged: (ThemeMode) -> Unit,
+    onTimeFormatModeChanged: (TimeFormatMode) -> Unit = {}
 ) {
     var devName by remember { mutableStateOf("") }
     var devEmail by remember { mutableStateOf("") }
@@ -506,6 +508,8 @@ fun SignInScreen(
         AppSettingsDialog(
             themeMode = state.themeMode,
             onThemeModeChanged = onThemeModeChanged,
+            timeFormatMode = state.timeFormatMode,
+            onTimeFormatModeChanged = onTimeFormatModeChanged,
             onDismiss = { showSettingsDialog = false }
         )
     }

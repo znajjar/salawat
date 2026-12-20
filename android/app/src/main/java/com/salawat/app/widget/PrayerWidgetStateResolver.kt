@@ -34,7 +34,8 @@ object PrayerWidgetStateResolver {
         upcoming: UpcomingSchedule?,
         config: PrayerWidgetConfig,
         nowMillis: Long,
-        isSignedIn: Boolean
+        isSignedIn: Boolean,
+        defaultIs24Hour: Boolean = true
     ): WidgetRowModel {
         if (!isSignedIn) {
             return WidgetRowModel(
@@ -117,7 +118,7 @@ object PrayerWidgetStateResolver {
             val baseLabel = formatPrayerLabel(prayer, config.compactLabels)
             val label = if (config.showLoggedStatus && isLogged) "$baseLabel ✓" else baseLabel
             val timeText = if (startMs != null) {
-                formatPrayerTime(startMs, zone, config.timeFormat)
+                formatPrayerTime(startMs, zone, config.timeFormat, defaultIs24Hour)
             } else {
                 "--:--"
             }
@@ -147,10 +148,13 @@ object PrayerWidgetStateResolver {
         )
     }
 
-    fun sampleSlots(config: PrayerWidgetConfig): List<WidgetPrayerSlot> {
+    fun sampleSlots(
+        config: PrayerWidgetConfig,
+        defaultIs24Hour: Boolean = true
+    ): List<WidgetPrayerSlot> {
         val sampleTimes24 = listOf("05:14", "12:32", "15:24", "17:46", "19:08")
         val sampleTimes12 = listOf("5:14a", "12:32p", "3:24p", "5:46p", "7:08p")
-        val times = if (config.timeFormat == WidgetTimeFormat.H24) sampleTimes24 else sampleTimes12
+        val times = if (config.timeFormat.is24Hour(defaultIs24Hour)) sampleTimes24 else sampleTimes12
 
         return PrayerName.entries.mapIndexed { idx, prayer ->
             val isLogged = idx < 2
@@ -180,18 +184,22 @@ object PrayerWidgetStateResolver {
             }
         }
 
-    fun formatPrayerTime(epochMillis: Long, zone: ZoneId, format: WidgetTimeFormat): String {
+    fun formatPrayerTime(
+        epochMillis: Long,
+        zone: ZoneId,
+        format: WidgetTimeFormat,
+        defaultIs24Hour: Boolean = true
+    ): String {
         val zdt = Instant.ofEpochMilli(epochMillis).atZone(zone)
-        return when (format) {
-            WidgetTimeFormat.H24 -> zdt.format(fmt24)
-            WidgetTimeFormat.H12 -> {
-                val hour12 = when (val h = zdt.hour % 12) {
-                    0 -> 12
-                    else -> h
-                }
-                val suffix = if (zdt.hour < 12) "a" else "p"
-                String.format(Locale.US, "%d:%02d%s", hour12, zdt.minute, suffix)
+        return if (format.is24Hour(defaultIs24Hour)) {
+            zdt.format(fmt24)
+        } else {
+            val hour12 = when (val h = zdt.hour % 12) {
+                0 -> 12
+                else -> h
             }
+            val suffix = if (zdt.hour < 12) "a" else "p"
+            String.format(Locale.US, "%d:%02d%s", hour12, zdt.minute, suffix)
         }
     }
 

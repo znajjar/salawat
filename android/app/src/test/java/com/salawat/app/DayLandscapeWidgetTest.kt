@@ -150,6 +150,14 @@ class DayLandscapeWidgetTest {
         assertEquals("Asr • 1h 45m left", model.statusPillText)
         assertEquals("Asr Golden", model.frame.phaseLabel)
         assertEquals("16:15", model.localClock)
+
+        val model12 = DayLandscapeWidgetStateResolver.resolve(
+            upcoming = upcoming,
+            nowMillis = nowMs,
+            isSignedIn = true,
+            use24Hour = false
+        )
+        assertEquals("4:15 PM", model12.localClock)
     }
 
     @Test

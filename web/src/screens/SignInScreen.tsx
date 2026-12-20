@@ -39,6 +39,9 @@ export const SignInScreen: React.FC = () => {
     themeMode,
     resolvedTheme,
     setThemeMode,
+    timeFormatMode,
+    resolvedTimeFormat,
+    setTimeFormatMode,
     showToast,
     openInstallGuide,
     swNeedRefresh,
@@ -794,6 +797,9 @@ export const SignInScreen: React.FC = () => {
         themeMode={themeMode}
         resolvedTheme={resolvedTheme}
         onThemeModeChanged={setThemeMode}
+        timeFormatMode={timeFormatMode}
+        resolvedTimeFormat={resolvedTimeFormat}
+        onTimeFormatModeChanged={setTimeFormatMode}
         onClose={() => setThemeOpen(false)}
       />
     </div>

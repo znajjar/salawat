@@ -53,7 +53,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun WidgetSettingsCard(modifier: Modifier = Modifier) {
+fun WidgetSettingsCard(
+    use24Hour: Boolean = true,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val systemDark = isSystemInDarkTheme()
@@ -90,26 +93,28 @@ fun WidgetSettingsCard(modifier: Modifier = Modifier) {
         val store = WidgetConfigStore(context)
         if (rowWidgetIds.isNotEmpty()) store.load(rowWidgetIds.first()) else store.loadDefault()
     }
-    val previewSlots = remember(refreshTick, previewConfig, cachedUpcoming, isSignedIn) {
+    val previewSlots = remember(refreshTick, previewConfig, cachedUpcoming, isSignedIn, use24Hour) {
         val resolved = PrayerWidgetStateResolver.resolve(
             upcoming = cachedUpcoming,
             config = previewConfig,
             nowMillis = System.currentTimeMillis(),
-            isSignedIn = isSignedIn
+            isSignedIn = isSignedIn,
+            defaultIs24Hour = use24Hour
         )
         if (resolved.slots.size == 5) {
             resolved.slots
         } else {
-            PrayerWidgetStateResolver.sampleSlots(previewConfig)
+            PrayerWidgetStateResolver.sampleSlots(previewConfig, defaultIs24Hour = use24Hour)
         }
     }
 
-    val bannerPreview = remember(refreshTick, cachedUpcoming, isSignedIn) {
+    val bannerPreview = remember(refreshTick, cachedUpcoming, isSignedIn, use24Hour) {
         val nowMs = System.currentTimeMillis()
         val model = DayLandscapeWidgetStateResolver.resolve(
             upcoming = cachedUpcoming,
             nowMillis = nowMs,
-            isSignedIn = isSignedIn
+            isSignedIn = isSignedIn,
+            use24Hour = use24Hour
         )
         val zone = cachedUpcoming?.timezone?.let { tz ->
             try {
@@ -154,7 +159,8 @@ fun WidgetSettingsCard(modifier: Modifier = Modifier) {
                     prayers = todayPrayers,
                     completedCount = if (bannerModel.emptyMessage == null) bannerModel.completedCount else 3,
                     progressSummary = if (bannerModel.emptyMessage == null) bannerModel.progressSummary else "3 on time",
-                    statusPillText = bannerModel.statusPillText ?: "Live prayer horizon"
+                    statusPillText = bannerModel.statusPillText ?: "Live prayer horizon",
+                    use24Hour = use24Hour
                 )
 
                 Button(

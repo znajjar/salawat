@@ -8,7 +8,13 @@ import { parseJwtExpiryMs, parseJwtSubject } from './lib/auth/pkce';
 import { mintCookieSsoToken, refreshOidcTokens } from './lib/auth/refresh';
 import type { AuthSessionTokens } from './lib/auth/types';
 import {
+  formatTimeInTimezone,
+  getSystemPrefers24Hour,
+  resolveTimeFormat,
+} from './lib/prayerTime';
+import {
   loadSwAuthContext,
+  loadSwTimeFormatMode,
   saveSwAuthContext,
   type SwAuthContext,
 } from './lib/swAuthBridge';
@@ -149,6 +155,7 @@ interface PushPayload {
   prayer?: string;
   prayer_date?: string;
   window_end?: string;
+  timezone?: string;
 }
 
 function buildActionTargetUrl(params: {
@@ -410,34 +417,57 @@ self.addEventListener('push', (event) => {
   }
 
   const title = payload.title?.trim() || 'Salawat Prayer Reminder';
-  const body =
+  const fallbackBody =
     payload.body?.trim() || 'A prayer window is about to end. Open Salawat to pray and log.';
   const tag = payload.tag?.trim() || 'salawat-prayer-reminder';
   const url = payload.url?.trim() || '/?tab=today';
   const hasPrayerContext = Boolean(payload.prayer && payload.prayer_date);
 
-  const options: SwNotificationOptions = {
-    body,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
-    tag,
-    renotify: true,
-    data: {
-      url,
-      prayer: payload.prayer ?? null,
-      prayerDate: payload.prayer_date ?? null,
-    },
-    ...(hasPrayerContext
-      ? {
-          actions: [
-            { action: ACTION_PRAYED_NOW, title: 'Prayed Now' },
-            { action: ACTION_EARLIER_TIME, title: 'Earlier Time' },
-          ],
+  event.waitUntil(
+    (async () => {
+      let body = fallbackBody;
+      if (payload.prayer && payload.window_end && payload.timezone) {
+        try {
+          const mode = await loadSwTimeFormatMode();
+          const use24Hour = resolveTimeFormat(mode, getSystemPrefers24Hour()) === '24h';
+          const prayerLabel = PRAYER_LABELS[payload.prayer.toLowerCase()] || 'Prayer';
+          const endFormatted = formatTimeInTimezone(
+            payload.window_end,
+            payload.timezone,
+            use24Hour
+          );
+          if (endFormatted && endFormatted !== payload.window_end) {
+            body = `${prayerLabel} window ends at ${endFormatted}. Pray and log it before time runs out.`;
+          }
+        } catch {
+          // Keep server-rendered fallback body
         }
-      : {}),
-  };
+      }
 
-  event.waitUntil(self.registration.showNotification(title, options));
+      const options: SwNotificationOptions = {
+        body,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        tag,
+        renotify: true,
+        data: {
+          url,
+          prayer: payload.prayer ?? null,
+          prayerDate: payload.prayer_date ?? null,
+        },
+        ...(hasPrayerContext
+          ? {
+              actions: [
+                { action: ACTION_PRAYED_NOW, title: 'Prayed Now' },
+                { action: ACTION_EARLIER_TIME, title: 'Earlier Time' },
+              ],
+            }
+          : {}),
+      };
+
+      await self.registration.showNotification(title, options);
+    })()
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

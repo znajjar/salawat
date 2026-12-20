@@ -31,7 +31,8 @@ object DayLandscapeWidgetStateResolver {
         upcoming: UpcomingSchedule?,
         nowMillis: Long,
         isSignedIn: Boolean,
-        fallbackZoneId: ZoneId = ZoneId.systemDefault()
+        fallbackZoneId: ZoneId = ZoneId.systemDefault(),
+        use24Hour: Boolean = true
     ): DayLandscapeWidgetModel {
         val nowInstant = Instant.ofEpochMilli(nowMillis)
 
@@ -46,7 +47,7 @@ object DayLandscapeWidgetStateResolver {
                 progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0),
                 statusPillText = null,
                 emptyMessage = "Tap to sign in to Salawat",
-                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
+                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay, use24Hour),
                 needsNetworkRefresh = false,
                 nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
             )
@@ -63,7 +64,7 @@ object DayLandscapeWidgetStateResolver {
                 progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0),
                 statusPillText = null,
                 emptyMessage = "Tap to open Salawat and load schedule",
-                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
+                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay, use24Hour),
                 needsNetworkRefresh = true,
                 nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
             )
@@ -80,7 +81,7 @@ object DayLandscapeWidgetStateResolver {
                 progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0),
                 statusPillText = null,
                 emptyMessage = "Tap to set your prayer location",
-                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
+                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay, use24Hour),
                 needsNetworkRefresh = false,
                 nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
             )
@@ -97,7 +98,7 @@ object DayLandscapeWidgetStateResolver {
                 progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0),
                 statusPillText = null,
                 emptyMessage = "Tap to open Salawat and load schedule",
-                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
+                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay, use24Hour),
                 needsNetworkRefresh = true,
                 nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
             )
@@ -158,7 +159,7 @@ object DayLandscapeWidgetStateResolver {
             ),
             statusPillText = statusPillText,
             emptyMessage = null,
-            localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
+            localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay, use24Hour),
             needsNetworkRefresh = needsRefresh,
             nextRefreshAtMillis = nextRefresh
         )

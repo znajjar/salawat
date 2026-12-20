@@ -159,6 +159,12 @@ class SessionStore(context: Context) : AuthTokenStore {
             prefs.edit().putString(KEY_THEME_MODE, value.storageKey).apply()
         }
 
+    var timeFormatMode: TimeFormatMode
+        get() = TimeFormatMode.fromStorage(prefs.getString(KEY_TIME_FORMAT_MODE, null))
+        set(value) {
+            prefs.edit().putString(KEY_TIME_FORMAT_MODE, value.storageKey).apply()
+        }
+
     var remindersEnabled: Boolean
         get() = prefs.getBoolean(KEY_REMINDERS_ENABLED, false)
         set(value) {
@@ -242,6 +248,7 @@ class SessionStore(context: Context) : AuthTokenStore {
         private const val KEY_ACTIVE_GROUP_ID = "active_group_id"
         private const val KEY_PENDING_INVITE = "pending_invite"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_TIME_FORMAT_MODE = "time_format_mode"
         private const val KEY_REMINDERS_ENABLED = "reminders_enabled"
         private const val KEY_REMINDER_MINUTES = "reminder_minutes_before_end"
         private const val KEY_CACHED_UPCOMING_SCHEDULE = "cached_upcoming_schedule_json"

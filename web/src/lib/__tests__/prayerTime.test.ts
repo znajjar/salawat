@@ -3,8 +3,13 @@ import {
   buildPrayedAtIso,
   evaluatePrayerLogTiming,
   formatElapsedAfterStart,
+  formatHourMinute,
   formatTimeInTimezone,
   getActivePrayerWindow,
+  hour12To24,
+  hour24To12,
+  is24HourFromResolvedOptions,
+  resolveTimeFormat,
   shiftDate,
   shiftMonth,
 } from '../prayerTime';
@@ -93,9 +98,45 @@ describe('date, time, active window, and group-agnostic timing helpers', () => {
     expect(shiftMonth('2026-01', -1)).toBe('2025-12');
   });
 
-  it('formats ISO instants in target timezone as 24h HH:mm', () => {
+  it('formats ISO instants in target timezone as 24h or 12h time', () => {
     expect(formatTimeInTimezone('2026-12-18T02:42:37Z', 'Asia/Amman')).toBe('05:42');
     expect(formatTimeInTimezone('2026-12-18T02:42:37Z', 'Europe/Warsaw')).toBe('03:42');
+    expect(formatTimeInTimezone('2026-12-18T02:42:37Z', 'Asia/Amman', false)).toBe('5:42 AM');
+    expect(formatTimeInTimezone('2026-12-18T12:42:37Z', 'Asia/Amman', false)).toBe('3:42 PM');
+    expect(formatTimeInTimezone('2026-12-18T09:00:00Z', 'Asia/Amman', false)).toBe('12:00 PM');
+    expect(formatTimeInTimezone('2026-12-18T21:05:00Z', 'Asia/Amman', false)).toBe('12:05 AM');
+  });
+
+  it('converts between 24h and 12h hours and resolves system time format mode', () => {
+    expect(hour24To12(0)).toEqual({ hour12: 12, period: 'AM' });
+    expect(hour24To12(1)).toEqual({ hour12: 1, period: 'AM' });
+    expect(hour24To12(12)).toEqual({ hour12: 12, period: 'PM' });
+    expect(hour24To12(17)).toEqual({ hour12: 5, period: 'PM' });
+    expect(hour24To12(23)).toEqual({ hour12: 11, period: 'PM' });
+
+    expect(hour12To24(12, 'AM')).toBe(0);
+    expect(hour12To24(5, 'AM')).toBe(5);
+    expect(hour12To24(12, 'PM')).toBe(12);
+    expect(hour12To24(5, 'PM')).toBe(17);
+    expect(hour12To24(11, 'PM')).toBe(23);
+
+    expect(formatHourMinute(0, 5, true)).toBe('00:05');
+    expect(formatHourMinute(0, 5, false)).toBe('12:05 AM');
+    expect(formatHourMinute(15, 24, true)).toBe('15:24');
+    expect(formatHourMinute(15, 24, false)).toBe('3:24 PM');
+
+    expect(resolveTimeFormat('system', true)).toBe('24h');
+    expect(resolveTimeFormat('system', false)).toBe('12h');
+    expect(resolveTimeFormat('12h', true)).toBe('12h');
+    expect(resolveTimeFormat('24h', false)).toBe('24h');
+
+    expect(is24HourFromResolvedOptions({ hour12: true })).toBe(false);
+    expect(is24HourFromResolvedOptions({ hour12: false })).toBe(true);
+    expect(is24HourFromResolvedOptions({ hourCycle: 'h12' })).toBe(false);
+    expect(is24HourFromResolvedOptions({ hourCycle: 'h11' })).toBe(false);
+    expect(is24HourFromResolvedOptions({ hourCycle: 'h23' })).toBe(true);
+    expect(is24HourFromResolvedOptions({ hourCycle: 'h24' })).toBe(true);
+    expect(is24HourFromResolvedOptions({})).toBeNull();
   });
 
   it('detects active prayer window and remaining time', () => {

@@ -22,6 +22,7 @@ import {
   getAuthToken,
   getPendingInviteCode,
   getThemeMode,
+  getTimeFormatMode,
   isAutoSsoSuppressed,
   isJwtToken,
   setAuthExpiresAt,
@@ -32,6 +33,7 @@ import {
   setAutoSsoSuppressed,
   setPendingInviteCode,
   setThemeMode,
+  setTimeFormatMode,
 } from '../../storage';
 
 function createMemoryStorage(): Storage {
@@ -294,6 +296,8 @@ describe('Auth storage helpers & isJwtToken', () => {
     setAuthSsoBound('1');
     setPendingInviteCode('FAMILY42');
     setThemeMode('dark');
+    expect(getTimeFormatMode()).toBe('system');
+    setTimeFormatMode('12h');
 
     expect(getAuthRefreshToken()).toBe('refresh-token-1');
     expect(getAuthExpiresAt()).toBe(1_900_000_000_000);
@@ -314,6 +318,7 @@ describe('Auth storage helpers & isJwtToken', () => {
     expect(getAuthSsoBound()).toBeNull();
     expect(getPendingInviteCode()).toBe('FAMILY42');
     expect(getThemeMode()).toBe('dark');
+    expect(getTimeFormatMode()).toBe('12h');
   });
 
   it('normalizes invalid salawat_auth_sso_bound values to null', () => {

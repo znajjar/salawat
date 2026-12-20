@@ -244,6 +244,9 @@ class PrayerReminderPlannerTest {
         val body = formatReminderBody(PrayerName.ASR, endMillis, "Asia/Amman")
         assertTrue(body.contains("15:42")) // 12:42Z -> 15:42 in Asia/Amman (+03:00)
 
+        val body12 = formatReminderBody(PrayerName.ASR, endMillis, "Asia/Amman", use24Hour = false)
+        assertTrue(body12.contains("3:42 PM"))
+
         val codeA = stableReminderRequestCode("2026-12-19", PrayerName.ASR)
         val codeB = stableReminderRequestCode("2026-12-19", PrayerName.ASR)
         val codeC = stableReminderRequestCode("2026-12-19", PrayerName.MAGHRIB)
@@ -262,5 +265,12 @@ class PrayerReminderPlannerTest {
         assertEquals("Asr logged (late)", formatLoggedNotificationTitle(PrayerName.ASR, true))
         val loggedBody = formatLoggedNotificationBody("2026-12-19T12:28:00Z", "Asia/Amman")
         assertTrue(loggedBody.contains("15:28"))
+
+        val loggedBody12 = formatLoggedNotificationBody(
+            "2026-12-19T12:28:00Z",
+            "Asia/Amman",
+            use24Hour = false
+        )
+        assertTrue(loggedBody12.contains("3:28 PM"))
     }
 }

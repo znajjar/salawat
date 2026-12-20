@@ -576,7 +576,8 @@ fun DayLandscapeBanner(
     completedCount: Int,
     progressSummary: String,
     statusPillText: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    use24Hour: Boolean = true
 ) {
     val anchors = remember(prayers, zoneId) {
         DayLandscapeEngine.extractPrayerAnchors(prayers, zoneId)
@@ -587,8 +588,8 @@ fun DayLandscapeBanner(
     val frame = remember(minutesOfDay, anchors) {
         DayLandscapeEngine.computeFrame(minutesOfDay, anchors)
     }
-    val localClock = remember(frame.minutesOfDay) {
-        DayLandscapeEngine.formatClock(frame.minutesOfDay)
+    val localClock = remember(frame.minutesOfDay, use24Hour) {
+        DayLandscapeEngine.formatClock(frame.minutesOfDay, use24Hour)
     }
     val accentDotColor = Color(frame.palette.accentDot)
     val textShadow = Shadow(

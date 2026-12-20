@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.ThemeMode
+import com.salawat.app.data.TimeFormatMode
 import com.salawat.app.data.WorldCities
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.AppSettingsCard
@@ -41,7 +42,9 @@ import java.time.ZoneId
 @Composable
 fun AppSettingsScreen(
     state: SalawatUiState,
+    use24Hour: Boolean = true,
     onThemeModeChanged: (ThemeMode) -> Unit,
+    onTimeFormatModeChanged: (TimeFormatMode) -> Unit = {},
     onRemindersEnabledChanged: (Boolean) -> Unit,
     onReminderMinutesChanged: (Int) -> Unit,
     onSendTestReminder: () -> Unit,
@@ -148,10 +151,12 @@ fun AppSettingsScreen(
 
         AppSettingsCard(
             themeMode = state.themeMode,
-            onThemeModeChanged = onThemeModeChanged
+            onThemeModeChanged = onThemeModeChanged,
+            timeFormatMode = state.timeFormatMode,
+            onTimeFormatModeChanged = onTimeFormatModeChanged
         )
 
-        WidgetSettingsCard()
+        WidgetSettingsCard(use24Hour = use24Hour)
 
         AppUpdateSettingsCard(
             updateState = state.updateState,

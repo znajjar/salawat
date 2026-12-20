@@ -138,6 +138,16 @@ describe('computeReminderTriggerMs & findDueForegroundReminders', () => {
     expect(atAsr[0].title).toBe('Asr ends in 15 min');
     expect(atAsr[0].body).toContain('16:30'); // 13:30Z in Asia/Amman (+03:00)
 
+    const atAsr12 = findDueForegroundReminders(
+      SAMPLE_SCHEDULE,
+      15,
+      Date.parse('2026-12-19T13:15:00Z'),
+      new Set(),
+      false
+    );
+    expect(atAsr12).toHaveLength(1);
+    expect(atAsr12[0].body).toContain('4:30 PM');
+
     // Deduplicated when key is already marked notified
     const deduped = findDueForegroundReminders(
       SAMPLE_SCHEDULE,

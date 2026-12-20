@@ -24,7 +24,9 @@ import { getPlatformInfo, initInstallPromptListener, type PlatformInfo } from '.
 import {
   buildPrayedAtIso,
   getCurrentMonthInTimezone,
+  getSystemPrefers24Hour,
   getTodayInTimezone,
+  resolveTimeFormat,
   shiftDate,
   shiftMonth,
 } from '../lib/prayerTime';
@@ -48,7 +50,7 @@ import {
   type BrowserNotificationPermission,
   type NotificationActionType,
 } from '../lib/reminders';
-import { clearSwAuthContext } from '../lib/swAuthBridge';
+import { clearSwAuthContext, saveSwTimeFormatMode } from '../lib/swAuthBridge';
 import {
   cacheGet,
   cacheSet,
@@ -62,6 +64,7 @@ import {
   getForegroundNotifiedKeys,
   getPendingInviteCode,
   getThemeMode,
+  getTimeFormatMode,
   isAutoSsoSuppressed,
   markForegroundNotifiedKey,
   setActiveGroupId,
@@ -73,6 +76,7 @@ import {
   setDeviceRemindersEnabled,
   setPendingInviteCode as storePendingInviteCode,
   setThemeMode as storeThemeMode,
+  setTimeFormatMode as storeTimeFormatMode,
 } from '../lib/storage';
 import {
   applyServiceWorkerUpdate,
@@ -93,7 +97,9 @@ import {
   type LeaderboardResponse,
   type PrayerName,
   type PublicConfigResponse,
+  type ResolvedTimeFormat,
   type ThemeMode,
+  type TimeFormatMode,
   type UpdateGroupRequest,
   type UpdateMyLocationRequest,
   type UserDto,
@@ -139,6 +145,8 @@ export interface AppContextValue {
   savingAvatar: boolean;
   themeMode: ThemeMode;
   resolvedTheme: 'light' | 'dark';
+  timeFormatMode: TimeFormatMode;
+  resolvedTimeFormat: ResolvedTimeFormat;
   toast: ToastMessage | null;
   swNeedRefresh: boolean;
   handoffSession: HandoffStartResult | null;
@@ -156,6 +164,7 @@ export interface AppContextValue {
   showToast: (message: string, kind?: 'info' | 'error') => void;
   dismissToast: () => void;
   setThemeMode: (mode: ThemeMode) => void;
+  setTimeFormatMode: (mode: TimeFormatMode) => void;
   selectTab: (tab: MainTab) => void;
   openGroupSettings: () => void;
   closeGroupSettings: () => void;
@@ -308,6 +317,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
   const [systemDark, setSystemDark] = useState<boolean>(() => getSystemPrefersDark());
+  const [timeFormatMode, setTimeFormatModeState] = useState<TimeFormatMode>(() =>
+    getTimeFormatMode()
+  );
+  const [system24Hour, setSystem24Hour] = useState<boolean>(() => getSystemPrefers24Hour());
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [swNeedRefresh, setSwNeedRefresh] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
@@ -427,6 +440,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resolvedTheme: 'light' | 'dark' =
     themeMode === 'dark' || (themeMode === 'system' && systemDark) ? 'dark' : 'light';
+  const resolvedTimeFormat: ResolvedTimeFormat = resolveTimeFormat(timeFormatMode, system24Hour);
 
   // Apply theme attribute + iOS dynamic theme-color meta tags
   useEffect(() => {
@@ -454,6 +468,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => mq.removeEventListener('change', handler);
   }, []);
 
+  // Re-evaluate system 12h/24h preference when returning to the app or changing locale
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const refreshSystemClock = () => setSystem24Hour(getSystemPrefers24Hour());
+    const onVisibility = () => {
+      if (!document.hidden) refreshSystemClock();
+    };
+    window.addEventListener('focus', refreshSystemClock);
+    window.addEventListener('languagechange', refreshSystemClock);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', refreshSystemClock);
+      window.removeEventListener('languagechange', refreshSystemClock);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // Mirror time format preference to IndexedDB so Web Push notifications in sw.ts match
+  useEffect(() => {
+    void saveSwTimeFormatMode(timeFormatMode);
+  }, [timeFormatMode]);
+
   // Init SW + install prompt listener + online/offline listeners
   useEffect(() => {
     initInstallPromptListener();
@@ -475,6 +511,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     storeThemeMode(mode);
     setThemeModeState(mode);
+  }, []);
+
+  const setTimeFormatMode = useCallback((mode: TimeFormatMode) => {
+    storeTimeFormatMode(mode);
+    setTimeFormatModeState(mode);
+    void saveSwTimeFormatMode(mode);
   }, []);
 
   const setPendingInviteCode = useCallback((code: string | null) => {
@@ -1850,7 +1892,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         schedule,
         reminderMinutesBeforeEnd,
         Date.now(),
-        notifiedSet
+        notifiedSet,
+        resolvedTimeFormat === '24h'
       );
       for (const item of due) {
         markForegroundNotifiedKey(item.key);
@@ -1870,6 +1913,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notificationPermission,
     reminderMinutesBeforeEnd,
     remindersEnabled,
+    resolvedTimeFormat,
     schedule,
   ]);
 
@@ -2085,6 +2129,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       savingAvatar,
       themeMode,
       resolvedTheme,
+      timeFormatMode,
+      resolvedTimeFormat,
       toast,
       swNeedRefresh,
       handoffSession,
@@ -2101,6 +2147,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast,
       dismissToast,
       setThemeMode,
+      setTimeFormatMode,
       selectTab,
       openGroupSettings,
       closeGroupSettings,
@@ -2209,6 +2256,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       reminderMinutesBeforeEnd,
       remindersEnabled,
       resolvedTheme,
+      resolvedTimeFormat,
       routeJoinCode,
       saveAvatar,
       saveDisplayName,
@@ -2227,6 +2275,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDate,
       setPendingInviteCode,
       setThemeMode,
+      setTimeFormatMode,
       showAvatarStudio,
       showGroupSettings,
       showToast,
@@ -2237,6 +2286,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       startStandaloneHandoff,
       swNeedRefresh,
       themeMode,
+      timeFormatMode,
       toast,
       toggleReminders,
       updateReminderMinutes,

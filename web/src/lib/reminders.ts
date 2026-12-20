@@ -144,7 +144,8 @@ export function findDueForegroundReminders(
   schedule: DailyScheduleResponse,
   minutesBeforeEnd: number,
   nowMs: number,
-  alreadyNotifiedKeys: ReadonlySet<string>
+  alreadyNotifiedKeys: ReadonlySet<string>,
+  use24Hour = true
 ): DueForegroundReminder[] {
   if (!schedule.location_configured || !schedule.timezone) {
     return [];
@@ -173,7 +174,7 @@ export function findDueForegroundReminders(
 
     const remainingMinutes = Math.max(1, Math.ceil(remainingMs / 60_000));
     const prayerLabel = PRAYER_LABELS[item.prayer];
-    const endFormatted = formatTimeInTimezone(item.window_end, schedule.timezone);
+    const endFormatted = formatTimeInTimezone(item.window_end, schedule.timezone, use24Hour);
 
     due.push({
       key,

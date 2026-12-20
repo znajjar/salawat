@@ -34,6 +34,7 @@ import com.salawat.app.data.PrayerName
 import com.salawat.app.data.ServerConfig
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.ThemeMode
+import com.salawat.app.data.TimeFormatMode
 import com.salawat.app.data.User
 import com.salawat.app.data.UserLocation
 import com.salawat.app.notifications.MAX_REMINDER_MINUTES
@@ -96,6 +97,7 @@ data class SalawatUiState(
     val savingAvatar: Boolean = false,
     val savingLocation: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val timeFormatMode: TimeFormatMode = TimeFormatMode.SYSTEM,
     val remindersEnabled: Boolean = false,
     val reminderMinutesBeforeEnd: Int = 15,
     val savingReminders: Boolean = false,
@@ -132,6 +134,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             isLoadingConfig = initialServerConfig == null,
             pendingInviteCode = store.pendingInviteCode,
             themeMode = store.themeMode,
+            timeFormatMode = store.timeFormatMode,
             remindersEnabled = store.remindersEnabled,
             reminderMinutesBeforeEnd = store.reminderMinutesBeforeEnd
         )
@@ -239,6 +242,14 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     fun setThemeMode(mode: ThemeMode) {
         store.themeMode = mode
         _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setTimeFormatMode(mode: TimeFormatMode) {
+        store.timeFormatMode = mode
+        _uiState.update { it.copy(timeFormatMode = mode) }
+        val appContext = getApplication<Application>()
+        PrayerRowWidgetUpdater.updateAll(appContext)
+        DayLandscapeWidgetUpdater.updateAll(appContext)
     }
 
     fun setRemindersEnabled(enabled: Boolean) {
@@ -592,6 +603,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 authError = message,
                 pendingInviteCode = state.pendingInviteCode,
                 themeMode = state.themeMode,
+                timeFormatMode = state.timeFormatMode,
                 remindersEnabled = state.remindersEnabled,
                 reminderMinutesBeforeEnd = state.reminderMinutesBeforeEnd
             )
@@ -968,6 +980,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 isLoadingConfig = it.serverConfig == null,
                 pendingInviteCode = it.pendingInviteCode,
                 themeMode = it.themeMode,
+                timeFormatMode = it.timeFormatMode,
                 remindersEnabled = it.remindersEnabled,
                 reminderMinutesBeforeEnd = it.reminderMinutesBeforeEnd
             )

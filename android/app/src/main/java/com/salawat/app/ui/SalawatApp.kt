@@ -30,6 +30,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.salawat.app.ui.components.AppUpdateBanner
 import com.salawat.app.ui.components.AppUpdateDialog
+import com.salawat.app.ui.components.rememberSystemIs24Hour
 import com.salawat.app.ui.screens.AppSettingsScreen
 import com.salawat.app.ui.screens.AvatarCreatorScreen
 import com.salawat.app.ui.screens.GroupSettingsScreen
@@ -43,6 +44,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val systemIs24Hour = rememberSystemIs24Hour()
+    val use24Hour = state.timeFormatMode.is24Hour(systemIs24Hour)
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -118,7 +121,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onDevSignIn = viewModel::signInDev,
                             onRetryConfig = viewModel::retryLoadConfig,
                             onDismissAuthError = viewModel::clearAuthError,
-                            onThemeModeChanged = viewModel::setThemeMode
+                            onThemeModeChanged = viewModel::setThemeMode,
+                            onTimeFormatModeChanged = viewModel::setTimeFormatMode
                         )
                     }
                     state.showAvatarCreator -> {
@@ -145,6 +149,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         when (state.activeTab) {
                             MainTab.TODAY -> TodayPrayersScreen(
                                 state = state,
+                                use24Hour = use24Hour,
                                 onChangeDate = viewModel::changeDate,
                                 onRefresh = viewModel::refreshSchedule,
                                 onPrayedNow = viewModel::logPrayerNow,
@@ -166,7 +171,9 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             )
                             MainTab.SETTINGS -> AppSettingsScreen(
                                 state = state,
+                                use24Hour = use24Hour,
                                 onThemeModeChanged = viewModel::setThemeMode,
+                                onTimeFormatModeChanged = viewModel::setTimeFormatMode,
                                 onRemindersEnabledChanged = viewModel::setRemindersEnabled,
                                 onReminderMinutesChanged = viewModel::setReminderMinutesBeforeEnd,
                                 onSendTestReminder = viewModel::sendTestReminderNotification,

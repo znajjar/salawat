@@ -1,4 +1,4 @@
-import type { ThemeMode } from '../types/api';
+import type { ThemeMode, TimeFormatMode } from '../types/api';
 
 export type StoredAuthProvider = 'builtin' | 'oidc' | 'dev';
 export type AuthSsoBoundState = '1' | '0' | null;
@@ -12,6 +12,7 @@ const KEYS = {
   ACTIVE_GROUP_ID: 'salawat_active_group_id',
   PENDING_INVITE: 'salawat_pending_invite',
   THEME_MODE: 'salawat_theme_mode',
+  TIME_FORMAT_MODE: 'salawat_time_format_mode',
   INSTALL_DISMISSED: 'salawat_install_banner_dismissed',
   DEVICE_REMINDERS_ENABLED: 'salawat_device_reminders_enabled',
   REMINDER_MINUTES: 'salawat_reminder_minutes_before_end',
@@ -182,6 +183,18 @@ export function setThemeMode(mode: ThemeMode): void {
   safeSet(KEYS.THEME_MODE, mode);
 }
 
+export function getTimeFormatMode(): TimeFormatMode {
+  const raw = safeGet(KEYS.TIME_FORMAT_MODE)?.trim().toLowerCase();
+  if (raw === '12h' || raw === '24h' || raw === 'system') {
+    return raw;
+  }
+  return 'system';
+}
+
+export function setTimeFormatMode(mode: TimeFormatMode): void {
+  safeSet(KEYS.TIME_FORMAT_MODE, mode);
+}
+
 export function isInstallBannerDismissed(): boolean {
   return safeGet(KEYS.INSTALL_DISMISSED) === '1';
 }
@@ -279,7 +292,7 @@ export function clearOfflineCache(): void {
 /**
  * Matches Android `SessionStore.clearAuth()`:
  * Clears auth tokens, active group, and user offline cache while PRESERVING
- * `pending_invite` and `theme_mode`.
+ * `pending_invite`, `theme_mode`, and `time_format_mode`.
  */
 export function clearAuthStorage(): void {
   clearAuthTokens();

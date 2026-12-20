@@ -53,7 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.salawat.app.data.SessionStore
+import com.salawat.app.data.TimeFormatMode
 import com.salawat.app.data.UpcomingSchedule
+import com.salawat.app.ui.components.rememberSystemIs24Hour
 import com.salawat.app.ui.theme.SalawatTheme
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -92,6 +94,7 @@ class PrayerRowWidgetConfigureActivity : ComponentActivity() {
             SalawatTheme(darkTheme = darkTheme) {
                 PrayerRowWidgetConfigureScreen(
                     initialConfig = initialConfig,
+                    appTimeFormatMode = sessionStore.timeFormatMode,
                     upcoming = cachedUpcoming,
                     isSignedIn = !sessionStore.authToken.isNullOrBlank(),
                     onCancel = { finish() },
@@ -118,6 +121,7 @@ class PrayerRowWidgetConfigureActivity : ComponentActivity() {
 @Composable
 private fun PrayerRowWidgetConfigureScreen(
     initialConfig: PrayerWidgetConfig,
+    appTimeFormatMode: TimeFormatMode,
     upcoming: UpcomingSchedule?,
     isSignedIn: Boolean,
     onCancel: () -> Unit,
@@ -126,18 +130,21 @@ private fun PrayerRowWidgetConfigureScreen(
     var config by remember { mutableStateOf(initialConfig) }
     var darkWallpaperPreview by remember { mutableStateOf(true) }
     val systemDark = isSystemInDarkTheme()
+    val systemIs24Hour = rememberSystemIs24Hour()
+    val appDefaultIs24Hour = appTimeFormatMode.is24Hour(systemIs24Hour)
 
-    val previewSlots = remember(upcoming, config, isSignedIn) {
+    val previewSlots = remember(upcoming, config, isSignedIn, appDefaultIs24Hour) {
         val resolved = PrayerWidgetStateResolver.resolve(
             upcoming = upcoming,
             config = config,
             nowMillis = System.currentTimeMillis(),
-            isSignedIn = isSignedIn
+            isSignedIn = isSignedIn,
+            defaultIs24Hour = appDefaultIs24Hour
         )
         if (resolved.slots.size == 5) {
             resolved.slots
         } else {
-            PrayerWidgetStateResolver.sampleSlots(config)
+            PrayerWidgetStateResolver.sampleSlots(config, defaultIs24Hour = appDefaultIs24Hour)
         }
     }
 
@@ -294,10 +301,33 @@ private fun PrayerRowWidgetConfigureScreen(
                                 selected = config.timeFormat == fmt,
                                 onClick = { config = config.copy(timeFormat = fmt) },
                                 shape = SegmentedButtonDefaults.itemShape(idx, WidgetTimeFormat.entries.size),
-                                label = { Text(fmt.label) }
+                                label = {
+                                    Text(
+                                        text = fmt.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             )
                         }
                     }
+                    val timeFormatHelper = when (config.timeFormat) {
+                        WidgetTimeFormat.SYSTEM -> {
+                            val currentLabel = if (appDefaultIs24Hour) "24-hour" else "12-hour"
+                            if (appTimeFormatMode == TimeFormatMode.SYSTEM) {
+                                "Matches your device setting (currently $currentLabel)."
+                            } else {
+                                "Matches your Salawat app setting (currently $currentLabel)."
+                            }
+                        }
+                        WidgetTimeFormat.H12 -> "Always use 12-hour time (e.g. 5:14a, 3:24p)"
+                        WidgetTimeFormat.H24 -> "Always use 24-hour time (e.g. 05:14, 15:24)"
+                    }
+                    Text(
+                        text = timeFormatHelper,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     Text("Text Size", style = MaterialTheme.typography.labelLarge)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {

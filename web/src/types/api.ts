@@ -37,6 +37,10 @@ export type MemberRole = 'admin' | 'member';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export type TimeFormatMode = 'system' | '12h' | '24h';
+
+export type ResolvedTimeFormat = '12h' | '24h';
+
 export interface ScoreStep {
   within_minutes: number;
   points: number;

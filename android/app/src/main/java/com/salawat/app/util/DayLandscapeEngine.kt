@@ -552,11 +552,11 @@ object DayLandscapeEngine {
         return null
     }
 
-    fun formatClock(minutesOfDay: Double): String {
+    fun formatClock(minutesOfDay: Double, use24Hour: Boolean = true): String {
         val total = wrapMinutes(minutesOfDay).toInt()
         val h = total / 60
         val m = total % 60
-        return "%02d:%02d".format(h, m)
+        return formatTime(h, m, use24Hour)
     }
 
     fun formatPrayerProgressSummary(
