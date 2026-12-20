@@ -55,6 +55,7 @@ fun AppSettingsScreen(
     onCustomizeAvatar: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
+    onOpenAccountManagement: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val userLocation = state.userLocation
@@ -194,6 +195,15 @@ fun AppSettingsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
+                val accountUrl = state.serverConfig?.auth?.endpoints?.accountUrl
+                if (!accountUrl.isNullOrBlank()) {
+                    FilledTonalButton(
+                        onClick = onOpenAccountManagement,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Manage ${state.serverConfig.auth.providerName}")
+                    }
+                }
                 OutlinedButton(
                     onClick = onSignOut,
                     modifier = Modifier.fillMaxWidth()

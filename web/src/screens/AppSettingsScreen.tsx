@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Download,
+  ExternalLink,
   LogOut,
   MapPin,
   Pencil,
@@ -43,6 +44,7 @@ function validateCoordinates(lat: number | null, lon: number | null, tz: string)
 
 export const AppSettingsScreen: React.FC = () => {
   const {
+    serverConfig,
     currentUser,
     myLocation,
     isLoading,
@@ -152,6 +154,14 @@ export const AppSettingsScreen: React.FC = () => {
     : platform.isIPhone
       ? 'Install on iPhone'
       : 'Install Salawat';
+
+  const accountUrl = useMemo(() => {
+    const raw = serverConfig?.auth?.endpoints.account_url?.trim() || '';
+    if (/^https?:\/\//i.test(raw)) {
+      return raw;
+    }
+    return null;
+  }, [serverConfig?.auth?.endpoints.account_url]);
 
   return (
     <div className="ss-screen">
@@ -332,6 +342,18 @@ export const AppSettingsScreen: React.FC = () => {
             )}
 
             <hr className="ss-divider" />
+
+            {accountUrl && (
+              <a
+                href={accountUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-tonal btn-full"
+              >
+                <ExternalLink size={16} />
+                Manage Account
+              </a>
+            )}
 
             <button
               type="button"

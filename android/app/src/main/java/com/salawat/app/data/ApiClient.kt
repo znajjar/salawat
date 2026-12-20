@@ -1,5 +1,7 @@
 package com.salawat.app.data
 
+import com.salawat.app.auth.AuthRefreshResult
+import com.salawat.app.auth.TokenManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -14,7 +16,9 @@ import java.util.concurrent.TimeUnit
 
 class ApiException(val statusCode: Int, message: String) : Exception(message)
 
-class ApiClient {
+class ApiClient(
+    private val tokenManager: TokenManager? = null
+) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -25,11 +29,7 @@ class ApiClient {
 
     suspend fun getConfig(baseUrl: String): ServerConfig {
         val json = executeJson("GET", baseUrl, "/api/config", token = null, body = null)
-        return ServerConfig(
-            googleAuthEnabled = json.optBoolean("google_auth_enabled", false),
-            devAuthEnabled = json.optBoolean("dev_auth_enabled", false),
-            publicBaseUrl = json.optString("public_base_url", baseUrl)
-        )
+        return ServerConfig.fromJson(json, fallbackBaseUrl = baseUrl)
     }
 
     suspend fun authGoogle(baseUrl: String, idToken: String): AuthResponse {
@@ -99,7 +99,14 @@ class ApiClient {
 
     suspend fun logout(baseUrl: String, token: String) {
         try {
-            executeJson("POST", baseUrl, "/api/auth/logout", token = token, body = JSONObject())
+            executeJson(
+                method = "POST",
+                baseUrl = baseUrl,
+                path = "/api/auth/logout",
+                token = token,
+                body = JSONObject(),
+                allowRefresh = false
+            )
         } catch (_: Exception) {
             // Best-effort server logout
         }
@@ -311,19 +318,42 @@ class ApiClient {
                 .readTimeout(4, TimeUnit.SECONDS)
                 .build()
             val cleanBase = baseUrl.trim().trimEnd('/')
-            val req = Request.Builder()
+            val initialToken = tokenManager?.getValidAccessToken(cleanBase, fallbackToken = token) ?: token
+
+            fun buildQuickRequest(bearerToken: String): Request = Request.Builder()
                 .url("$cleanBase/api/me/schedule?date=$date")
-                .header("Authorization", "Bearer $token")
+                .header("Authorization", "Bearer $bearerToken")
                 .get()
                 .build()
-            quickClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val raw = resp.body?.string().orEmpty()
-                if (raw.isBlank()) return@withContext null
+
+            fun parseQuickBody(raw: String): Boolean? {
+                if (raw.isBlank()) return null
                 val sched = DailySchedule.fromJson(JSONObject(raw))
-                if (!sched.locationConfigured) return@withContext true
-                sched.prayers.firstOrNull { it.prayer == prayer }?.log != null
+                if (!sched.locationConfigured) return true
+                return sched.prayers.firstOrNull { it.prayer == prayer }?.log != null
             }
+
+            var statusCode: Int
+            var responseBody: String
+            quickClient.newCall(buildQuickRequest(initialToken)).execute().use { resp ->
+                statusCode = resp.code
+                responseBody = if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+
+            if (statusCode in 200..299) {
+                return@withContext parseQuickBody(responseBody)
+            }
+
+            if (statusCode == 401 && tokenManager != null) {
+                val refreshResult = tokenManager.refreshOnUnauthorized(cleanBase, initialToken)
+                if (refreshResult is AuthRefreshResult.Refreshed) {
+                    quickClient.newCall(buildQuickRequest(refreshResult.tokens.accessToken)).execute().use { retryResp ->
+                        if (!retryResp.isSuccessful) return@withContext null
+                        return@withContext parseQuickBody(retryResp.body?.string().orEmpty())
+                    }
+                }
+            }
+            null
         } catch (_: Exception) {
             null
         }
@@ -409,20 +439,7 @@ class ApiClient {
         user = parseUser(json.getJSONObject("user"))
     )
 
-    private fun parseUser(json: JSONObject): User {
-        val locObj = if (json.has("location") && !json.isNull("location")) {
-            json.optJSONObject("location")
-        } else {
-            null
-        }
-        return User(
-            id = json.getString("id"),
-            email = json.optString("email").takeIf { !json.isNull("email") && it.isNotEmpty() },
-            displayName = json.getString("display_name"),
-            avatarUrl = json.optString("avatar_url").takeIf { !json.isNull("avatar_url") && it.isNotEmpty() },
-            location = locObj?.let { UserLocation.fromJson(it) }
-        )
-    }
+    private fun parseUser(json: JSONObject): User = User.fromJson(json)
 
     private fun parseUserLocationResponse(json: JSONObject): UserLocationResponse {
         val configured = json.optBoolean("configured", false)
@@ -476,49 +493,94 @@ class ApiClient {
         baseUrl: String,
         path: String,
         token: String?,
-        body: JSONObject?
-    ): JSONObject = JSONObject(executeRaw(method, baseUrl, path, token, body))
+        body: JSONObject?,
+        allowRefresh: Boolean = true
+    ): JSONObject = JSONObject(executeRaw(method, baseUrl, path, token, body, allowRefresh))
 
     private suspend fun executeJsonArray(
         method: String,
         baseUrl: String,
         path: String,
-        token: String?
-    ): JSONArray = JSONArray(executeRaw(method, baseUrl, path, token, null))
+        token: String?,
+        allowRefresh: Boolean = true
+    ): JSONArray = JSONArray(executeRaw(method, baseUrl, path, token, null, allowRefresh))
 
     private suspend fun executeRaw(
         method: String,
         baseUrl: String,
         path: String,
         token: String?,
-        body: JSONObject?
+        body: JSONObject?,
+        allowRefresh: Boolean = true
     ): String = withContext(Dispatchers.IO) {
         val cleanBase = baseUrl.trim().trimEnd('/')
         val url = "$cleanBase$path"
-        val reqBuilder = Request.Builder().url(url)
-        if (!token.isNullOrBlank()) {
-            reqBuilder.header("Authorization", "Bearer $token")
-        }
-        val reqBody = body?.toString()?.toRequestBody(jsonMedia)
-        when (method) {
-            "GET" -> reqBuilder.get()
-            "POST" -> reqBuilder.post(reqBody ?: "".toRequestBody(jsonMedia))
-            "PATCH" -> reqBuilder.patch(reqBody ?: "".toRequestBody(jsonMedia))
-            "DELETE" -> reqBuilder.delete(reqBody)
-            else -> reqBuilder.method(method, reqBody)
+        val serializedBody = body?.toString()
+
+        val initialToken = if (!token.isNullOrBlank() && allowRefresh && tokenManager != null) {
+            tokenManager.getValidAccessToken(cleanBase, fallbackToken = token) ?: token
+        } else {
+            token
         }
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                val errMsg = try {
-                    JSONObject(raw).optString("error").takeIf { it.isNotBlank() }
-                } catch (_: Exception) {
-                    null
-                } ?: "Server error (${resp.code})"
-                throw ApiException(resp.code, errMsg)
+        fun buildRequest(bearerToken: String?): Request {
+            val reqBuilder = Request.Builder().url(url)
+            if (!bearerToken.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $bearerToken")
             }
-            raw.ifBlank { "{}" }
+            val reqBody = serializedBody?.toRequestBody(jsonMedia)
+            when (method) {
+                "GET" -> reqBuilder.get()
+                "POST" -> reqBuilder.post(reqBody ?: "".toRequestBody(jsonMedia))
+                "PATCH" -> reqBuilder.patch(reqBody ?: "".toRequestBody(jsonMedia))
+                "DELETE" -> reqBuilder.delete(reqBody)
+                else -> reqBuilder.method(method, reqBody)
+            }
+            return reqBuilder.build()
         }
+
+        fun parseErrorMessage(raw: String, code: Int): String = try {
+            JSONObject(raw).optString("error").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        } ?: "Server error ($code)"
+
+        var statusCode: Int
+        var rawResponse: String
+        client.newCall(buildRequest(initialToken)).execute().use { resp ->
+            statusCode = resp.code
+            rawResponse = resp.body?.string().orEmpty()
+        }
+
+        if (statusCode in 200..299) {
+            return@withContext rawResponse.ifBlank { "{}" }
+        }
+
+        if (statusCode == 401 && allowRefresh && !initialToken.isNullOrBlank() && tokenManager != null) {
+            when (val refresh = tokenManager.refreshOnUnauthorized(cleanBase, initialToken)) {
+                is AuthRefreshResult.Refreshed -> {
+                    client.newCall(buildRequest(refresh.tokens.accessToken)).execute().use { retryResp ->
+                        val retryRaw = retryResp.body?.string().orEmpty()
+                        if (!retryResp.isSuccessful) {
+                            throw ApiException(retryResp.code, parseErrorMessage(retryRaw, retryResp.code))
+                        }
+                        return@withContext retryRaw.ifBlank { "{}" }
+                    }
+                }
+                is AuthRefreshResult.SessionExpired -> {
+                    throw ApiException(401, refresh.message)
+                }
+                is AuthRefreshResult.TransientError -> {
+                    // Preserve SessionStore on network/5xx refresh failures by NOT throwing 401.
+                    val nonAuthCode = refresh.statusCode?.takeIf { it != 401 } ?: 503
+                    throw ApiException(nonAuthCode, refresh.message)
+                }
+                is AuthRefreshResult.NotRefreshable -> {
+                    throw ApiException(401, parseErrorMessage(rawResponse, 401))
+                }
+            }
+        }
+
+        throw ApiException(statusCode, parseErrorMessage(rawResponse, statusCode))
     }
 }

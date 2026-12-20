@@ -1,5 +1,7 @@
 package com.salawat.app.data
 
+import com.salawat.app.auth.AuthConfig
+import com.salawat.app.auth.optNullableString
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.pow
@@ -66,8 +68,51 @@ enum class MadhabOption(val apiKey: String, val label: String) {
 data class ServerConfig(
     val googleAuthEnabled: Boolean,
     val devAuthEnabled: Boolean,
-    val publicBaseUrl: String
-)
+    val publicBaseUrl: String,
+    val googleClientId: String? = null,
+    val authBaseUrl: String? = null,
+    val authClientId: String? = null,
+    val auth: AuthConfig = AuthConfig.builtinFallback(
+        googleAuthEnabled = googleAuthEnabled,
+        googleClientId = googleClientId,
+        devAuthEnabled = devAuthEnabled
+    )
+) {
+    companion object {
+        fun fromJson(json: JSONObject, fallbackBaseUrl: String = ""): ServerConfig {
+            val googleAuthEnabled = json.optBoolean("google_auth_enabled", false)
+            val devAuthEnabled = json.optBoolean("dev_auth_enabled", false)
+            val publicBaseUrl = json.optString("public_base_url", fallbackBaseUrl).ifBlank { fallbackBaseUrl }
+            val googleClientId = json.optNullableString("google_client_id")
+            val authBaseUrl = json.optNullableString("auth_base_url")
+            val authClientId = json.optNullableString("auth_client_id")
+            val authObj = if (json.has("auth") && !json.isNull("auth")) json.optJSONObject("auth") else null
+            val auth = if (authObj != null) {
+                AuthConfig.fromJson(
+                    obj = authObj,
+                    fallbackGoogleAuthEnabled = googleAuthEnabled,
+                    fallbackGoogleClientId = googleClientId,
+                    fallbackDevAuthEnabled = devAuthEnabled
+                )
+            } else {
+                AuthConfig.builtinFallback(
+                    googleAuthEnabled = googleAuthEnabled,
+                    googleClientId = googleClientId,
+                    devAuthEnabled = devAuthEnabled
+                )
+            }
+            return ServerConfig(
+                googleAuthEnabled = googleAuthEnabled,
+                devAuthEnabled = devAuthEnabled,
+                publicBaseUrl = publicBaseUrl,
+                googleClientId = googleClientId,
+                authBaseUrl = authBaseUrl,
+                authClientId = authClientId,
+                auth = auth
+            )
+        }
+    }
+}
 
 data class UserLocation(
     val latitude: Double,
@@ -104,8 +149,34 @@ data class User(
     val email: String?,
     val displayName: String,
     val avatarUrl: String?,
-    val location: UserLocation? = null
-)
+    val location: UserLocation? = null,
+    val role: String? = null,
+    val isOwner: Boolean? = null
+) {
+    companion object {
+        fun fromJson(json: JSONObject): User {
+            val locObj = if (json.has("location") && !json.isNull("location")) {
+                json.optJSONObject("location")
+            } else {
+                null
+            }
+            val isOwner = if (json.has("is_owner") && !json.isNull("is_owner")) {
+                json.optBoolean("is_owner")
+            } else {
+                null
+            }
+            return User(
+                id = json.getString("id"),
+                email = json.optNullableString("email"),
+                displayName = json.getString("display_name"),
+                avatarUrl = json.optNullableString("avatar_url"),
+                location = locObj?.let { UserLocation.fromJson(it) },
+                role = json.optNullableString("role"),
+                isOwner = isOwner
+            )
+        }
+    }
+}
 
 data class AuthResponse(
     val token: String,

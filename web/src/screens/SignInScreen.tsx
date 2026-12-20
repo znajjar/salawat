@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
   ExternalLink,
   Globe2,
+  LogIn,
   RefreshCw,
   Settings,
   Sliders,
@@ -10,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { InstallBanner, ThemeModal } from '../components/ui';
+import { normalizeAuthConfig } from '../lib/auth';
 import {
   buildGoogleHandoffUrl,
   renderGoogleSignInButton,
@@ -33,10 +35,11 @@ export const SignInScreen: React.FC = () => {
     showToast,
     openInstallGuide,
     refreshConfig,
+    startOidcSignIn,
     signInWithGoogleIdToken,
     signInDev,
-    startStandaloneGoogleHandoff,
-    cancelStandaloneGoogleHandoff,
+    startStandaloneHandoff,
+    cancelStandaloneHandoff,
     handoffSession,
   } = useApp();
 
@@ -49,9 +52,25 @@ export const SignInScreen: React.FC = () => {
 
   const gisHostRef = useRef<HTMLDivElement | null>(null);
 
-  const googleClientId = serverConfig?.google_client_id?.trim() || '';
-  const googleAuthEnabled = serverConfig ? serverConfig.google_auth_enabled && Boolean(googleClientId) : false;
+  const authConfig = useMemo(
+    () => (serverConfig ? normalizeAuthConfig(serverConfig) : null),
+    [serverConfig]
+  );
+
+  const isOidcMode = authConfig?.mode === 'oidc';
+  const providerName = authConfig?.provider_name?.trim() || 'Account';
+  const googleClientId =
+    authConfig?.google_client_id?.trim() || serverConfig?.google_client_id?.trim() || '';
+  const builtinGoogleEnabled = Boolean(
+    authConfig && authConfig.mode === 'builtin' && authConfig.features.builtin_google && googleClientId
+  );
+  const devAuthEnabled = Boolean(
+    authConfig ? authConfig.features.dev_auth : serverConfig?.dev_auth_enabled
+  );
   const isIosStandalone = platform.isIOS && platform.isStandalone;
+  const useExternalPwaHandoff = Boolean(
+    isOidcMode && isIosStandalone && authConfig?.features.pwa_handoff
+  );
 
   // Fetch invite preview if a pending invite code is waiting
   useEffect(() => {
@@ -73,18 +92,22 @@ export const SignInScreen: React.FC = () => {
     };
   }, [api, pendingInviteCode]);
 
-  // Rebuild handoff URL if a session was restored from sessionStorage
+  // Restore handoff launch URL if a pending handoff session was restored from sessionStorage
   useEffect(() => {
-    if (handoffSession && googleClientId && !handoffUrl) {
-      setHandoffUrl(buildGoogleHandoffUrl(googleClientId, handoffSession.handoffId));
+    if (handoffSession && !handoffUrl) {
+      if (handoffSession.loginUrl) {
+        setHandoffUrl(handoffSession.loginUrl);
+      } else if (handoffSession.provider === 'builtin' && googleClientId) {
+        setHandoffUrl(buildGoogleHandoffUrl(googleClientId, handoffSession.handoffId));
+      }
     } else if (!handoffSession && handoffUrl) {
       setHandoffUrl(null);
     }
   }, [googleClientId, handoffSession, handoffUrl]);
 
-  // Render Google Identity Services button on non-standalone browsers
+  // Render Google Identity Services button ONLY in built-in Google mode on non-standalone browsers
   useEffect(() => {
-    if (isIosStandalone || !googleAuthEnabled || !googleClientId) return;
+    if (isOidcMode || isIosStandalone || !builtinGoogleEnabled || !googleClientId) return;
     const host = gisHostRef.current;
     if (!host) return;
 
@@ -110,10 +133,17 @@ export const SignInScreen: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [googleAuthEnabled, googleClientId, isIosStandalone, resolvedTheme, signInWithGoogleIdToken]);
+  }, [
+    builtinGoogleEnabled,
+    googleClientId,
+    isIosStandalone,
+    isOidcMode,
+    resolvedTheme,
+    signInWithGoogleIdToken,
+  ]);
 
-  const handleStandaloneGoogleClick = async () => {
-    const started = await startStandaloneGoogleHandoff();
+  const handleStandaloneHandoffClick = async () => {
+    const started = await startStandaloneHandoff();
     if (!started) return;
     setHandoffUrl(started.url);
     window.open(started.url, '_blank', 'noopener');
@@ -126,9 +156,12 @@ export const SignInScreen: React.FC = () => {
 
   const activeHandoffUrl =
     handoffUrl ||
-    (handoffSession && googleClientId
+    handoffSession?.loginUrl ||
+    (handoffSession && handoffSession.provider === 'builtin' && googleClientId
       ? buildGoogleHandoffUrl(googleClientId, handoffSession.handoffId)
       : null);
+
+  const handoffProviderLabel = isOidcMode ? providerName : 'Google';
 
   return (
     <div className="entry-page entry-page-signin">
@@ -271,16 +304,18 @@ export const SignInScreen: React.FC = () => {
               </div>
             )}
 
-            {/* Sign In with Google Card */}
+            {/* Primary Sign In Card */}
             <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700 }}>Sign In</h2>
                 <p className="field-hint" style={{ margin: '4px 0 0' }}>
-                  Use your Google account to sync your prayers across iPhone, iPad, and Android.
+                  {isOidcMode
+                    ? 'Sign in to sync your prayers across iPhone, iPad, and Android.'
+                    : 'Use your Google account to sync your prayers across iPhone, iPad, and Android.'}
                 </p>
               </div>
 
-              {!serverConfig ? (
+              {!serverConfig || !authConfig ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <p className="field-hint" style={{ margin: 0 }}>
                     Connecting to the Salawat server…
@@ -295,13 +330,86 @@ export const SignInScreen: React.FC = () => {
                     Retry Server Connection
                   </button>
                 </div>
-              ) : !googleAuthEnabled ? (
+              ) : isOidcMode ? (
+                !authConfig.features.pkce_web && !useExternalPwaHandoff ? (
+                  <p className="field-hint" style={{ margin: 0 }}>
+                    External sign-in is not fully configured on this server.
+                    {devAuthEnabled ? ' Use Dev Sign-In below for testing.' : ''}
+                  </p>
+                ) : useExternalPwaHandoff ? (
+                  handoffSession ? (
+                    <div className="handoff-box" role="status">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span className="spinner spinner-sm" aria-hidden="true" />
+                        <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+                          Waiting for {handoffProviderLabel} Sign-In…
+                        </div>
+                      </div>
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: 13.5,
+                          color: 'var(--color-on-surface-variant)',
+                        }}
+                      >
+                        Finish signing in with {handoffProviderLabel} in Safari, then tap{' '}
+                        <strong>Done</strong> in the top-left corner to return here automatically.
+                      </p>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {activeHandoffUrl && (
+                          <a
+                            href={activeHandoffUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-primary btn-full btn-pill"
+                          >
+                            <ExternalLink size={16} />
+                            Open {handoffProviderLabel} Sign-In
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-full btn-sm"
+                          onClick={cancelStandaloneHandoff}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-full btn-pill"
+                        onClick={() => void handleStandaloneHandoffClick()}
+                        disabled={isLoading}
+                      >
+                        {isLoading ? <span className="spinner spinner-sm" /> : <LogIn size={17} />}
+                        Sign in with {providerName}
+                      </button>
+                      <span className="field-hint" style={{ textAlign: 'center' }}>
+                        Opens {providerName} securely in Safari and returns you to the app.
+                      </span>
+                    </div>
+                  )
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-full btn-pill"
+                      onClick={() => void startOidcSignIn()}
+                      disabled={isLoading}
+                    >
+                      {isLoading ? <span className="spinner spinner-sm" /> : <LogIn size={17} />}
+                      Sign in with {providerName}
+                    </button>
+                  </div>
+                )
+              ) : !builtinGoogleEnabled ? (
                 <p className="field-hint" style={{ margin: 0 }}>
                   Google Sign-In is not configured on this server (
                   <code className="font-mono">GOOGLE_CLIENT_ID</code> is empty).
-                  {serverConfig.dev_auth_enabled
-                    ? ' Use Dev Sign-In below for testing.'
-                    : ''}
+                  {devAuthEnabled ? ' Use Dev Sign-In below for testing.' : ''}
                 </p>
               ) : isIosStandalone ? (
                 handoffSession ? (
@@ -331,7 +439,7 @@ export const SignInScreen: React.FC = () => {
                       <button
                         type="button"
                         className="btn btn-ghost btn-full btn-sm"
-                        onClick={cancelStandaloneGoogleHandoff}
+                        onClick={cancelStandaloneHandoff}
                       >
                         Cancel
                       </button>
@@ -342,7 +450,7 @@ export const SignInScreen: React.FC = () => {
                     <button
                       type="button"
                       className="btn btn-primary btn-full btn-pill"
-                      onClick={() => void handleStandaloneGoogleClick()}
+                      onClick={() => void handleStandaloneHandoffClick()}
                       disabled={isLoading}
                     >
                       {isLoading ? <span className="spinner spinner-sm" /> : null}
@@ -389,7 +497,7 @@ export const SignInScreen: React.FC = () => {
             </section>
 
             {/* Dev Sign-In Card (only when ALLOW_DEV_AUTH=true on backend) */}
-            {serverConfig?.dev_auth_enabled && (
+            {devAuthEnabled && (
               <section className="card-subtle">
                 <form
                   onSubmit={handleDevSubmit}

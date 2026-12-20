@@ -64,13 +64,69 @@ export interface GroupScoringConfig {
   late_points: number;
 }
 
+export type AuthMode = 'builtin' | 'oidc';
+export type AuthRequestFormat = 'form' | 'json';
+
+export interface AuthClientsConfig {
+  web: string | null;
+  android: string | null;
+}
+
+export interface AuthEndpointsConfig {
+  authorize_url: string | null;
+  token_url: string | null;
+  refresh_url: string | null;
+  logout_url: string | null;
+  handoff_url: string | null;
+  session_check_url: string | null;
+  session_token_url: string | null;
+  native_google_url: string | null;
+  native_login_url: string | null;
+  native_register_url: string | null;
+  account_url: string | null;
+}
+
+export interface AuthProtocolConfig {
+  token_request_format: AuthRequestFormat;
+  refresh_request_format: AuthRequestFormat;
+}
+
+export interface AuthFeaturesConfig {
+  pkce_web: boolean;
+  pkce_android: boolean;
+  pwa_handoff: boolean;
+  cookie_sso: boolean;
+  native_google: boolean;
+  native_password: boolean;
+  native_register: boolean;
+  builtin_google: boolean;
+  dev_auth: boolean;
+}
+
+export interface AuthPublicConfig {
+  mode: AuthMode;
+  provider_name: string;
+  issuer: string | null;
+  scopes: string;
+  google_client_id: string | null;
+  clients: AuthClientsConfig;
+  endpoints: AuthEndpointsConfig;
+  protocol: AuthProtocolConfig;
+  features: AuthFeaturesConfig;
+}
+
 export interface PublicConfigResponse {
   google_auth_enabled: boolean;
   dev_auth_enabled: boolean;
   public_base_url: string;
   google_client_id: string | null;
   vapid_public_key?: string | null;
+  auth_base_url?: string | null;
+  auth_client_id?: string | null;
+  auth?: AuthPublicConfig;
 }
+
+export type PublicConfig = PublicConfigResponse;
 
 export interface ReminderSettingsDto {
   enabled: boolean;
@@ -123,6 +179,8 @@ export interface UserDto {
   display_name: string;
   avatar_url: string | null;
   location: UserLocationDto | null;
+  role?: string | null;
+  is_owner?: boolean;
 }
 
 export interface AuthResponse {

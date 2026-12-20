@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.RemoteViews
 import com.salawat.app.MainActivity
 import com.salawat.app.R
+import com.salawat.app.auth.TokenManager
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.UpcomingSchedule
@@ -80,7 +81,7 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val upcoming = ApiClient().getUpcomingSchedule(
+                val upcoming = ApiClient(TokenManager.getInstance(appContext)).getUpcomingSchedule(
                     baseUrl = store.serverUrl,
                     token = token,
                     days = 7

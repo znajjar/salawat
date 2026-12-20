@@ -1,3 +1,4 @@
+import { AuthRefreshError } from './auth/types';
 import type {
   AuthResponse,
   CreateGroupRequest,
@@ -42,19 +43,29 @@ export class ApiError extends Error {
 
 export interface ApiClientOptions {
   baseUrl?: string;
-  getToken: () => string | null;
+  getToken: () => string | null | Promise<string | null>;
+  refreshToken?: (failedToken: string | null) => Promise<string | null>;
   onUnauthorized?: () => void;
+  fetchImpl?: typeof fetch;
 }
 
 export class ApiClient {
   private readonly baseUrl: string;
-  private readonly getToken: () => string | null;
+  private readonly getToken: () => string | null | Promise<string | null>;
+  private readonly refreshToken?: (failedToken: string | null) => Promise<string | null>;
   private readonly onUnauthorized?: () => void;
+  private readonly fetchFn: typeof fetch;
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
     this.getToken = options.getToken;
+    this.refreshToken = options.refreshToken;
     this.onUnauthorized = options.onUnauthorized;
+    const customFetch = options.fetchImpl;
+    this.fetchFn = (input, init) =>
+      customFetch && customFetch !== globalThis.fetch
+        ? customFetch(input, init)
+        : globalThis.fetch(input, init);
   }
 
   // --- Public endpoints ---
@@ -123,7 +134,11 @@ export class ApiClient {
   async logout(allSessions = false): Promise<void> {
     try {
       const q = allSessions ? '?all_sessions=true' : '';
-      await this.request('POST', `/api/auth/logout${q}`, { auth: true, body: {} });
+      await this.request('POST', `/api/auth/logout${q}`, {
+        auth: true,
+        body: {},
+        skipAuthRefresh: true,
+      });
     } catch {
       // Best-effort server logout
     }
@@ -278,51 +293,107 @@ export class ApiClient {
       auth: boolean;
       body?: unknown;
       headers?: Record<string, string>;
+      skipAuthRefresh?: boolean;
     }
   ): Promise<T> {
-    const headers: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       Accept: 'application/json',
       ...opts.headers,
     };
 
-    if (opts.auth) {
-      const token = this.getToken();
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-    }
-
     let serializedBody: string | undefined;
     if (opts.body !== undefined) {
-      headers['Content-Type'] = 'application/json';
+      baseHeaders['Content-Type'] = 'application/json';
       serializedBody = JSON.stringify(opts.body);
     }
 
-    let resp: Response;
-    try {
-      resp = await fetch(`${this.baseUrl}${path}`, {
-        method,
-        headers,
-        body: serializedBody,
-      });
-    } catch {
-      throw new ApiError(0, 'Network unavailable. Check your connection and try again.', true);
-    }
-
-    const rawText = await resp.text();
-    let parsedJson: unknown = null;
-    if (rawText.trim().length > 0) {
+    let usedToken: string | null = null;
+    if (opts.auth) {
       try {
-        parsedJson = JSON.parse(rawText);
-      } catch {
-        parsedJson = null;
+        usedToken = await this.getToken();
+      } catch (err) {
+        if (err instanceof AuthRefreshError) {
+          if (err.isTerminal && !opts.skipAuthRefresh) {
+            this.onUnauthorized?.();
+            throw new ApiError(401, err.message);
+          }
+          throw new ApiError(err.status, err.message, err.status === 0);
+        }
+        throw err;
       }
     }
 
-    if (!resp.ok) {
-      if (resp.status === 401 && opts.auth) {
-        this.onUnauthorized?.();
+    const executeFetch = async (token: string | null): Promise<Response> => {
+      const headers: Record<string, string> = { ...baseHeaders };
+      if (opts.auth && token) {
+        headers.Authorization = `Bearer ${token}`;
       }
+      try {
+        return await this.fetchFn(`${this.baseUrl}${path}`, {
+          method,
+          headers,
+          body: serializedBody,
+        });
+      } catch {
+        throw new ApiError(0, 'Network unavailable. Check your connection and try again.', true);
+      }
+    };
+
+    interface ParsedResponse {
+      ok: boolean;
+      status: number;
+      contentType: string;
+      parsedJson: unknown;
+      jsonParseFailed: boolean;
+      rawText: string;
+    }
+
+    const parseResponse = async (resp: Response): Promise<ParsedResponse> => {
+      const contentType = (resp.headers.get('content-type') ?? '').toLowerCase();
+      const rawText = await resp.text();
+      let parsedJson: unknown = null;
+      let jsonParseFailed = false;
+      if (rawText.trim().length > 0) {
+        try {
+          parsedJson = JSON.parse(rawText);
+        } catch {
+          parsedJson = null;
+          jsonParseFailed = true;
+        }
+      }
+      return {
+        ok: resp.ok,
+        status: resp.status,
+        contentType,
+        parsedJson,
+        jsonParseFailed,
+        rawText,
+      };
+    };
+
+    const unwrapOkResult = (res: ParsedResponse): T => {
+      if (res.status === 204) {
+        return {} as T;
+      }
+      if (res.contentType.includes('text/html')) {
+        throw new ApiError(
+          res.status,
+          'Server returned an unexpected HTML response instead of JSON.'
+        );
+      }
+      if (res.rawText.trim().length === 0) {
+        return {} as T;
+      }
+      if (res.jsonParseFailed) {
+        throw new ApiError(
+          res.status,
+          'Server returned an unexpected non-JSON response.'
+        );
+      }
+      return res.parsedJson as T;
+    };
+
+    const toApiError = (status: number, parsedJson: unknown, rawText: string): ApiError => {
       const jsonErr =
         parsedJson &&
         typeof parsedJson === 'object' &&
@@ -334,15 +405,52 @@ export class ApiClient {
         !jsonErr && rawText.trim().length > 0 && rawText.trim().length < 240
           ? rawText.trim()
           : null;
-      throw new ApiError(
-        resp.status,
-        jsonErr || plainTextErr || `Server error (${resp.status})`
-      );
+      return new ApiError(status, jsonErr || plainTextErr || `Server error (${status})`);
+    };
+
+    let result = await parseResponse(await executeFetch(usedToken));
+
+    if (!result.ok && result.status === 401 && opts.auth && !opts.skipAuthRefresh) {
+      if (this.refreshToken) {
+        let nextToken: string | null = null;
+        try {
+          nextToken = await this.refreshToken(usedToken);
+        } catch (err) {
+          if (err instanceof AuthRefreshError) {
+            if (err.isTerminal) {
+              this.onUnauthorized?.();
+              throw new ApiError(401, err.message);
+            }
+            // Transient offline / 5xx outage during refresh: never wipe session
+            throw new ApiError(err.status, err.message, err.status === 0);
+          }
+          throw new ApiError(
+            0,
+            err instanceof Error ? err.message : 'Unable to refresh your session.',
+            true
+          );
+        }
+
+        if (nextToken) {
+          result = await parseResponse(await executeFetch(nextToken));
+          if (result.ok) {
+            return unwrapOkResult(result);
+          }
+          if (result.status === 401) {
+            this.onUnauthorized?.();
+          }
+          throw toApiError(result.status, result.parsedJson, result.rawText);
+        }
+      }
+
+      this.onUnauthorized?.();
+      throw toApiError(result.status, result.parsedJson, result.rawText);
     }
 
-    if (parsedJson !== null) {
-      return parsedJson as T;
+    if (!result.ok) {
+      throw toApiError(result.status, result.parsedJson, result.rawText);
     }
-    return {} as T;
+
+    return unwrapOkResult(result);
   }
 }

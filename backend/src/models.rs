@@ -291,6 +291,77 @@ pub struct UserDto {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub location: Option<UserLocationDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_owner: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublicAuthClientsDto {
+    pub web: Option<String>,
+    pub android: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublicAuthEndpointsDto {
+    pub authorize_url: Option<String>,
+    pub token_url: Option<String>,
+    pub refresh_url: Option<String>,
+    pub logout_url: Option<String>,
+    pub handoff_url: Option<String>,
+    pub session_check_url: Option<String>,
+    pub session_token_url: Option<String>,
+    pub native_google_url: Option<String>,
+    pub native_login_url: Option<String>,
+    pub native_register_url: Option<String>,
+    pub account_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublicAuthProtocolDto {
+    pub token_request_format: String,
+    pub refresh_request_format: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublicAuthFeaturesDto {
+    pub pkce_web: bool,
+    pub pkce_android: bool,
+    pub pwa_handoff: bool,
+    pub cookie_sso: bool,
+    pub native_google: bool,
+    pub native_password: bool,
+    pub native_register: bool,
+    pub builtin_google: bool,
+    pub dev_auth: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublicAuthConfigDto {
+    pub mode: String,
+    pub provider_name: String,
+    pub issuer: Option<String>,
+    pub scopes: String,
+    pub google_client_id: Option<String>,
+    pub clients: PublicAuthClientsDto,
+    pub endpoints: PublicAuthEndpointsDto,
+    pub protocol: PublicAuthProtocolDto,
+    pub features: PublicAuthFeaturesDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublicConfigDto {
+    pub google_auth_enabled: bool,
+    pub google_client_id: Option<String>,
+    pub dev_auth_enabled: bool,
+    pub public_base_url: String,
+    pub vapid_public_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_client_id: Option<String>,
+    pub auth: PublicAuthConfigDto,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

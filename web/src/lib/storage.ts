@@ -1,7 +1,14 @@
 import type { ThemeMode } from '../types/api';
 
+export type StoredAuthProvider = 'builtin' | 'oidc' | 'dev';
+export type AuthSsoBoundState = '1' | '0' | null;
+
 const KEYS = {
   AUTH_TOKEN: 'salawat_auth_token',
+  AUTH_REFRESH_TOKEN: 'salawat_auth_refresh_token',
+  AUTH_EXPIRES_AT: 'salawat_auth_expires_at',
+  AUTH_PROVIDER: 'salawat_auth_provider',
+  AUTH_SSO_BOUND: 'salawat_auth_sso_bound',
   ACTIVE_GROUP_ID: 'salawat_active_group_id',
   PENDING_INVITE: 'salawat_pending_invite',
   THEME_MODE: 'salawat_theme_mode',
@@ -11,6 +18,10 @@ const KEYS = {
   FOREGROUND_NOTIFIED_KEYS: 'salawat_foreground_notified_keys',
   CACHE_PREFIX: 'salawat_cache_v2:',
   LEGACY_CACHE_PREFIX: 'salawat_cache_v1:',
+} as const;
+
+const SESSION_KEYS = {
+  SUPPRESS_AUTO_SSO: 'salawat_suppress_auto_sso',
 } as const;
 
 function safeGet(key: string): string | null {
@@ -35,12 +46,112 @@ function safeSet(key: string, value: string | null): void {
   }
 }
 
+function safeSessionGet(key: string): string | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionSet(key: string, value: string | null): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (value === null) {
+      sessionStorage.removeItem(key);
+    } else {
+      sessionStorage.setItem(key, value);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+/**
+ * Returns true if `token` has the 3-segment dot-separated shape of a compact JWS/JWT.
+ * Used to distinguish short-lived external JWTs from legacy 64-char opaque session tokens.
+ */
+export function isJwtToken(token: string | null | undefined): boolean {
+  if (!token) return false;
+  const trimmed = token.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  const parts = trimmed.split('.');
+  return parts.length === 3 && parts.every((part) => part.length > 0);
+}
+
 export function getAuthToken(): string | null {
   return safeGet(KEYS.AUTH_TOKEN);
 }
 
 export function setAuthToken(token: string | null): void {
   safeSet(KEYS.AUTH_TOKEN, token);
+}
+
+export function getAuthRefreshToken(): string | null {
+  return safeGet(KEYS.AUTH_REFRESH_TOKEN);
+}
+
+export function setAuthRefreshToken(refreshToken: string | null): void {
+  safeSet(KEYS.AUTH_REFRESH_TOKEN, refreshToken);
+}
+
+export function getAuthExpiresAt(): number | null {
+  const raw = safeGet(KEYS.AUTH_EXPIRES_AT);
+  if (!raw) return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
+export function setAuthExpiresAt(expiresAtMs: number | null): void {
+  if (expiresAtMs === null || !Number.isFinite(expiresAtMs) || expiresAtMs <= 0) {
+    safeSet(KEYS.AUTH_EXPIRES_AT, null);
+    return;
+  }
+  safeSet(KEYS.AUTH_EXPIRES_AT, String(Math.round(expiresAtMs)));
+}
+
+export function getAuthProvider(): StoredAuthProvider | null {
+  const raw = safeGet(KEYS.AUTH_PROVIDER)?.trim().toLowerCase();
+  if (raw === 'builtin' || raw === 'oidc' || raw === 'dev') {
+    return raw;
+  }
+  const token = getAuthToken();
+  if (!token) return null;
+  return isJwtToken(token) ? 'oidc' : 'builtin';
+}
+
+export function setAuthProvider(provider: StoredAuthProvider | null): void {
+  safeSet(KEYS.AUTH_PROVIDER, provider);
+}
+
+export function getAuthSsoBound(): AuthSsoBoundState {
+  const raw = safeGet(KEYS.AUTH_SSO_BOUND);
+  if (raw === '1' || raw === '0') {
+    return raw;
+  }
+  return null;
+}
+
+export function setAuthSsoBound(bound: AuthSsoBoundState): void {
+  safeSet(KEYS.AUTH_SSO_BOUND, bound === '1' || bound === '0' ? bound : null);
+}
+
+export function clearAuthTokens(): void {
+  setAuthToken(null);
+  setAuthRefreshToken(null);
+  setAuthExpiresAt(null);
+  setAuthProvider(null);
+  setAuthSsoBound(null);
+}
+
+export function isAutoSsoSuppressed(): boolean {
+  return safeSessionGet(SESSION_KEYS.SUPPRESS_AUTO_SSO) === '1';
+}
+
+export function setAutoSsoSuppressed(suppressed: boolean): void {
+  safeSessionSet(SESSION_KEYS.SUPPRESS_AUTO_SSO, suppressed ? '1' : null);
 }
 
 export function getActiveGroupId(): string | null {
@@ -167,11 +278,11 @@ export function clearOfflineCache(): void {
 
 /**
  * Matches Android `SessionStore.clearAuth()`:
- * Clears auth token, active group, and user offline cache while PRESERVING
+ * Clears auth tokens, active group, and user offline cache while PRESERVING
  * `pending_invite` and `theme_mode`.
  */
 export function clearAuthStorage(): void {
-  setAuthToken(null);
+  clearAuthTokens();
   setActiveGroupId(null);
   setDeviceRemindersEnabled(false);
   safeSet(KEYS.FOREGROUND_NOTIFIED_KEYS, null);

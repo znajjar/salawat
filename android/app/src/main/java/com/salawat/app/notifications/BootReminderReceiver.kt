@@ -3,6 +3,7 @@ package com.salawat.app.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.salawat.app.auth.TokenManager
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
 import com.salawat.app.update.AppUpdater
@@ -53,7 +54,7 @@ class BootReminderReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val upcoming = ApiClient().getUpcomingSchedule(
+                val upcoming = ApiClient(TokenManager.getInstance(appContext)).getUpcomingSchedule(
                     baseUrl = store.serverUrl,
                     token = token,
                     days = 7

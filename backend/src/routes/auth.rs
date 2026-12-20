@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::auth::{create_session, user_location_from_columns, verify_google_id_token, AuthUser};
 use crate::error::AppError;
-use crate::models::{AuthResponse, UserDto};
+use crate::models::{AuthResponse, PublicConfigDto, UserDto};
 use crate::routes::AppState;
 use crate::state::{HandoffPollOutcome, HANDOFF_TTL_SECS};
 
@@ -26,23 +26,14 @@ pub async fn health() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
 }
 
-#[derive(Serialize)]
-pub struct PublicConfigResponse {
-    pub google_auth_enabled: bool,
-    pub google_client_id: Option<String>,
-    pub dev_auth_enabled: bool,
-    pub public_base_url: String,
-    pub vapid_public_key: Option<String>,
-}
+pub type PublicConfigResponse = PublicConfigDto;
 
-pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigResponse> {
-    Json(PublicConfigResponse {
-        google_auth_enabled: state.config.google_client_id.is_some(),
-        google_client_id: state.config.google_client_id.clone(),
-        dev_auth_enabled: state.config.allow_dev_auth,
-        public_base_url: state.config.public_base_url.clone(),
-        vapid_public_key: Some(state.vapid_keys.public_key_b64.clone()),
-    })
+pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigDto> {
+    Json(
+        state
+            .config
+            .to_public_config(Some(state.vapid_keys.public_key_b64.clone())),
+    )
 }
 
 #[derive(Deserialize)]
@@ -79,6 +70,7 @@ async fn authenticate_google_id_token(
         claims.email,
         display_name,
         claims.picture,
+        true,
     )?;
 
     let token = create_session(&state.db, &user.id)?;
@@ -220,7 +212,7 @@ pub async fn dev_login(
         .unwrap_or_else(|| display_name.to_ascii_lowercase());
     let dev_sub = format!("dev:{sub_key}");
 
-    let user = upsert_user(&state, &dev_sub, clean_email, display_name, None)?;
+    let user = upsert_user(&state, &dev_sub, clean_email, display_name, None, false)?;
     let token = create_session(&state.db, &user.id)?;
     Ok(Json(AuthResponse { token, user }))
 }
@@ -231,6 +223,7 @@ fn upsert_user(
     email: Option<String>,
     display_name: String,
     avatar_url: Option<String>,
+    preserve_existing_name: bool,
 ) -> Result<UserDto, AppError> {
     let now = Utc::now().to_rfc3339();
     state.db.with_conn(|conn| {
@@ -269,7 +262,7 @@ fn upsert_user(
         if let Some((
             id,
             existing_email,
-            _existing_name,
+            existing_name,
             existing_avatar,
             lat,
             lon,
@@ -279,18 +272,25 @@ fn upsert_user(
         )) = existing
         {
             let next_email = email.or(existing_email);
+            let next_name = if preserve_existing_name && !existing_name.trim().is_empty() {
+                existing_name
+            } else {
+                display_name
+            };
             let next_avatar = existing_avatar.or(avatar_url);
             let location = user_location_from_columns(lat, lon, tz, method, madhab);
             conn.execute(
                 "UPDATE users SET email = ?1, display_name = ?2, avatar_url = ?3 WHERE id = ?4",
-                rusqlite::params![next_email, display_name, next_avatar, id],
+                rusqlite::params![next_email, next_name, next_avatar, id],
             )?;
             Ok(UserDto {
                 id,
                 email: next_email,
-                display_name,
+                display_name: next_name,
                 avatar_url: next_avatar,
                 location,
+                role: None,
+                is_owner: None,
             })
         } else {
             let id = Uuid::new_v4().to_string();
@@ -305,6 +305,8 @@ fn upsert_user(
                 display_name,
                 avatar_url,
                 location: None,
+                role: None,
+                is_owner: None,
             })
         }
     })
@@ -406,4 +408,62 @@ pub async fn logout(
         Ok(())
     })?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build_app_state;
+    use crate::config::{AuthConfig, Config};
+    use crate::db::Db;
+
+    fn sample_state() -> AppState {
+        let db = Db::open(":memory:").unwrap();
+        let config = Config {
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            db_path: ":memory:".to_string(),
+            public_base_url: "http://localhost:8080".to_string(),
+            pwa_base_url: None,
+            google_client_id: None,
+            allow_dev_auth: true,
+            static_dir: None,
+            vapid_public_key: None,
+            vapid_private_key: None,
+            vapid_subject: None,
+            auth: AuthConfig::default(),
+        };
+        build_app_state(db, config)
+    }
+
+    #[test]
+    fn legacy_google_upsert_preserves_existing_display_name_and_avatar() {
+        let state = sample_state();
+        let first = upsert_user(
+            &state,
+            "google-sub-preserve",
+            Some("amira@example.com".to_string()),
+            "Amira Custom".to_string(),
+            Some("https://api.dicebear.com/9.x/adventurer/png?seed=Amira".to_string()),
+            true,
+        )
+        .unwrap();
+
+        let second = upsert_user(
+            &state,
+            "google-sub-preserve",
+            Some("amira@example.com".to_string()),
+            "Google Profile Name".to_string(),
+            Some("https://lh3.googleusercontent.com/other".to_string()),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(second.id, first.id);
+        assert_eq!(second.display_name, "Amira Custom");
+        assert_eq!(
+            second.avatar_url.as_deref(),
+            Some("https://api.dicebear.com/9.x/adventurer/png?seed=Amira")
+        );
+    }
 }
