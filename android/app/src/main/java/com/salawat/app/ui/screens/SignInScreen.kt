@@ -53,6 +53,8 @@ fun SignInScreen(
     onPasswordRegister: (email: String, password: String, displayName: String) -> Unit = { _, _, _ -> },
     onBrowserSignIn: () -> Unit = {},
     onDevSignIn: (String, String?) -> Unit,
+    onRetryConfig: () -> Unit = {},
+    onDismissAuthError: () -> Unit = {},
     onThemeModeChanged: (ThemeMode) -> Unit
 ) {
     var devName by remember { mutableStateOf("") }
@@ -123,210 +125,325 @@ fun SignInScreen(
             }
         }
 
-        if (authConfig != null && authConfig.isOidc) {
-            val features = authConfig.features
-            val showNativeGoogle = features.nativeGoogle
-            val showPkceBrowser = features.pkceAndroid
-            val showPasswordSection = features.nativePassword || features.nativeRegister
-            val onlyPasswordAvailable = showPasswordSection && !showNativeGoogle && !showPkceBrowser
-            val effectiveRegisterMode = when {
-                features.nativePassword && features.nativeRegister -> isRegisterMode
-                features.nativeRegister -> true
-                else -> false
-            }
-
-            Card(modifier = Modifier.fillMaxWidth()) {
+        if (!state.configLoadError.isNullOrBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Sign In", style = MaterialTheme.typography.titleMedium)
-
-                    if (showNativeGoogle) {
-                        Button(
-                            onClick = onGoogleSignIn,
-                            enabled = !state.isLoading,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Continue with Google")
-                        }
-                        if (!hasGoogleClientId) {
-                            Text(
-                                text = "Google Web Client ID is not configured on the server or in android/local.properties.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    Text(
+                        text = "Unable to reach server",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        text = state.configLoadError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Button(
+                        onClick = onRetryConfig,
+                        enabled = !state.isLoading && !state.isLoadingConfig,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (state.isLoadingConfig) "Retrying..." else "Retry")
                     }
+                }
+            }
+        }
 
-                    if (showPkceBrowser) {
-                        if (showNativeGoogle) {
-                            FilledTonalButton(
-                                onClick = onBrowserSignIn,
-                                enabled = !state.isLoading,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Continue with ${authConfig.providerName}")
-                            }
-                            Text(
-                                text = "Use browser sign-in for SSO, GitHub, or other linked providers.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Button(
-                                onClick = onBrowserSignIn,
-                                enabled = !state.isLoading,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Continue with ${authConfig.providerName}")
-                            }
-                        }
-                    }
-
-                    if (showPasswordSection) {
-                        if (showNativeGoogle || showPkceBrowser) {
-                            HorizontalDivider()
-                            TextButton(
-                                onClick = { showEmailForm = !showEmailForm },
-                                enabled = !state.isLoading,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    if (showEmailForm) {
-                                        "Hide Email & Password"
-                                    } else {
-                                        "Sign in with Email & Password"
-                                    }
-                                )
-                            }
-                        }
-
-                        if (showEmailForm || onlyPasswordAvailable) {
-                            if (features.nativePassword && features.nativeRegister) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    FilterChip(
-                                        selected = !effectiveRegisterMode,
-                                        onClick = { isRegisterMode = false },
-                                        label = { Text("Sign In") },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    FilterChip(
-                                        selected = effectiveRegisterMode,
-                                        onClick = { isRegisterMode = true },
-                                        label = { Text("Create Account") },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-
-                            if (effectiveRegisterMode) {
-                                OutlinedTextField(
-                                    value = displayNameInput,
-                                    onValueChange = { displayNameInput = it },
-                                    label = { Text("Display Name") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        imeAction = ImeAction.Next
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-
-                            OutlinedTextField(
-                                value = emailInput,
-                                onValueChange = { emailInput = it },
-                                label = { Text("Email") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Email,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            OutlinedTextField(
-                                value = passwordInput,
-                                onValueChange = { passwordInput = it },
-                                label = { Text("Password") },
-                                singleLine = true,
-                                visualTransformation = if (passwordVisible) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                trailingIcon = {
-                                    TextButton(onClick = { passwordVisible = !passwordVisible }) {
-                                        Text(if (passwordVisible) "Hide" else "Show")
-                                    }
-                                },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Button(
-                                onClick = {
-                                    if (effectiveRegisterMode) {
-                                        onPasswordRegister(emailInput, passwordInput, displayNameInput)
-                                    } else {
-                                        onPasswordSignIn(emailInput, passwordInput)
-                                    }
-                                },
-                                enabled = !state.isLoading &&
-                                    emailInput.isNotBlank() &&
-                                    passwordInput.isNotEmpty() &&
-                                    (!effectiveRegisterMode || displayNameInput.isNotBlank()),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(if (effectiveRegisterMode) "Create Account" else "Sign In with Email")
-                            }
-                        }
-                    }
-
-                    if (!showNativeGoogle && !showPkceBrowser && !showPasswordSection) {
+        when {
+            state.isLoadingConfig && serverConfig == null -> {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator()
                         Text(
-                            text = "No Android sign-in methods are currently enabled on this server. Check your server OIDC client configuration.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Connecting to server...",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
-        } else {
-            // Built-in Google Sign-In mode (default self-hosted backend)
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("Sign In", style = MaterialTheme.typography.titleMedium)
-                    Button(
-                        onClick = onGoogleSignIn,
-                        enabled = !state.isLoading,
-                        modifier = Modifier.fillMaxWidth()
+            serverConfig == null -> {
+                if (state.configLoadError.isNullOrBlank()) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Sign-in options are currently unavailable.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = onRetryConfig,
+                                enabled = !state.isLoading && !state.isLoadingConfig,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+            }
+            authConfig != null && authConfig.isOidc -> {
+                val features = authConfig.features
+                val showNativeGoogle = features.nativeGoogle
+                val showPkceBrowser = features.pkceAndroid
+                val showPasswordSection = features.nativePassword || features.nativeRegister
+                val onlyPasswordAvailable = showPasswordSection && !showNativeGoogle && !showPkceBrowser
+                val effectiveRegisterMode = when {
+                    features.nativePassword && features.nativeRegister -> isRegisterMode
+                    features.nativeRegister -> true
+                    else -> false
+                }
+
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Sign in with Google")
+                        Text("Sign In", style = MaterialTheme.typography.titleMedium)
+
+                        if (showNativeGoogle) {
+                            Button(
+                                onClick = onGoogleSignIn,
+                                enabled = !state.isLoading,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Continue with Google")
+                            }
+                            if (!hasGoogleClientId) {
+                                Text(
+                                    text = "Google Web Client ID is not configured on the server or in android/local.properties.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (showPkceBrowser) {
+                            if (showNativeGoogle) {
+                                FilledTonalButton(
+                                    onClick = onBrowserSignIn,
+                                    enabled = !state.isLoading,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Continue with ${authConfig.providerName}")
+                                }
+                                Text(
+                                    text = "Use browser sign-in for SSO, GitHub, or other linked providers.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Button(
+                                    onClick = onBrowserSignIn,
+                                    enabled = !state.isLoading,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Continue with ${authConfig.providerName}")
+                                }
+                            }
+                        }
+
+                        if (showPasswordSection) {
+                            if (showNativeGoogle || showPkceBrowser) {
+                                HorizontalDivider()
+                                TextButton(
+                                    onClick = { showEmailForm = !showEmailForm },
+                                    enabled = !state.isLoading,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        if (showEmailForm) {
+                                            "Hide Email & Password"
+                                        } else {
+                                            "Sign in with Email & Password"
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (showEmailForm || onlyPasswordAvailable) {
+                                if (features.nativePassword && features.nativeRegister) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = !effectiveRegisterMode,
+                                            onClick = { isRegisterMode = false },
+                                            label = { Text("Sign In") },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        FilterChip(
+                                            selected = effectiveRegisterMode,
+                                            onClick = { isRegisterMode = true },
+                                            label = { Text("Create Account") },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+
+                                if (effectiveRegisterMode) {
+                                    OutlinedTextField(
+                                        value = displayNameInput,
+                                        onValueChange = { displayNameInput = it },
+                                        label = { Text("Display Name") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(
+                                            imeAction = ImeAction.Next
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = emailInput,
+                                    onValueChange = { emailInput = it },
+                                    label = { Text("Email") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Email,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = passwordInput,
+                                    onValueChange = { passwordInput = it },
+                                    label = { Text("Password") },
+                                    singleLine = true,
+                                    visualTransformation = if (passwordVisible) {
+                                        VisualTransformation.None
+                                    } else {
+                                        PasswordVisualTransformation()
+                                    },
+                                    trailingIcon = {
+                                        TextButton(onClick = { passwordVisible = !passwordVisible }) {
+                                            Text(if (passwordVisible) "Hide" else "Show")
+                                        }
+                                    },
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Button(
+                                    onClick = {
+                                        if (effectiveRegisterMode) {
+                                            onPasswordRegister(emailInput, passwordInput, displayNameInput)
+                                        } else {
+                                            onPasswordSignIn(emailInput, passwordInput)
+                                        }
+                                    },
+                                    enabled = !state.isLoading &&
+                                        emailInput.isNotBlank() &&
+                                        passwordInput.isNotEmpty() &&
+                                        (!effectiveRegisterMode || displayNameInput.isNotBlank()),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (effectiveRegisterMode) "Create Account" else "Sign In with Email")
+                                }
+                            }
+                        }
+
+                        if (!showNativeGoogle && !showPkceBrowser && !showPasswordSection) {
+                            Text(
+                                text = "No Android sign-in methods are currently enabled on this server. Check your server OIDC client configuration.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    if (!hasGoogleClientId) {
+                }
+            }
+            else -> {
+                // Built-in Google Sign-In mode (confirmed by server /api/config)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Sign In", style = MaterialTheme.typography.titleMedium)
+                        Button(
+                            onClick = onGoogleSignIn,
+                            enabled = !state.isLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Sign in with Google")
+                        }
+                        if (!hasGoogleClientId) {
+                            Text(
+                                text = "Placeholder note: GOOGLE_WEB_CLIENT_ID is empty in android/local.properties. Add your Google OAuth Web Client ID to enable Google Sign-In, or use Dev Sign-In below while testing.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!serverConfig.googleAuthEnabled) {
+                            Text(
+                                text = "Server GOOGLE_CLIENT_ID is currently empty in backend/.env.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!state.authError.isNullOrBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Placeholder note: GOOGLE_WEB_CLIENT_ID is empty in android/local.properties. Add your Google OAuth Web Client ID to enable Google Sign-In, or use Dev Sign-In below while testing.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Sign-in failed",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
                         )
+                        TextButton(onClick = onDismissAuthError) {
+                            Text(
+                                text = "Dismiss",
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
-                    if (serverConfig != null && !serverConfig.googleAuthEnabled) {
-                        Text(
-                            text = "Server GOOGLE_CLIENT_ID is currently empty in backend/.env.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = state.authError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
                 }
             }
         }

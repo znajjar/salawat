@@ -6,7 +6,8 @@ import com.salawat.app.auth.AuthConfig
 import com.salawat.app.auth.AuthTokenStore
 import com.salawat.app.auth.AuthTokens
 import com.salawat.app.auth.PendingPkceAuth
-import org.json.JSONObject
+import com.salawat.app.auth.decodeScopedCachedAuthConfig
+import com.salawat.app.auth.normalizeServerUrl
 
 class SessionStore(context: Context) : AuthTokenStore {
     private val prefs = context.getSharedPreferences("salawat_prefs", Context.MODE_PRIVATE)
@@ -53,23 +54,57 @@ class SessionStore(context: Context) : AuthTokenStore {
             prefs.edit().apply {
                 if (value.isNullOrBlank()) {
                     remove(KEY_CACHED_AUTH_CONFIG_JSON)
+                    remove(KEY_CACHED_AUTH_CONFIG_SERVER_URL)
                 } else {
                     putString(KEY_CACHED_AUTH_CONFIG_JSON, value)
+                    val normalizedUrl = normalizeServerUrl(serverUrl)
+                    if (normalizedUrl != null) {
+                        putString(KEY_CACHED_AUTH_CONFIG_SERVER_URL, normalizedUrl)
+                    } else {
+                        remove(KEY_CACHED_AUTH_CONFIG_SERVER_URL)
+                    }
                 }
             }.apply()
         }
 
-    override var cachedAuthConfig: AuthConfig?
-        get() {
-            val raw = cachedAuthConfigJson ?: return null
-            return try {
-                AuthConfig.fromJson(JSONObject(raw))
-            } catch (_: Exception) {
-                null
-            }
-        }
+    var cachedAuthConfigServerUrl: String?
+        get() = prefs.getString(KEY_CACHED_AUTH_CONFIG_SERVER_URL, null)
         set(value) {
-            cachedAuthConfigJson = value?.toJson()?.toString()
+            val normalized = normalizeServerUrl(value)
+            prefs.edit().apply {
+                if (normalized == null) {
+                    remove(KEY_CACHED_AUTH_CONFIG_SERVER_URL)
+                } else {
+                    putString(KEY_CACHED_AUTH_CONFIG_SERVER_URL, normalized)
+                }
+            }.apply()
+        }
+
+    override fun getCachedAuthConfig(serverUrl: String): AuthConfig? {
+        return decodeScopedCachedAuthConfig(
+            cachedJson = cachedAuthConfigJson,
+            cachedServerUrl = cachedAuthConfigServerUrl,
+            expectedServerUrl = serverUrl
+        )
+    }
+
+    override fun setCachedAuthConfig(serverUrl: String, config: AuthConfig?) {
+        val normalizedUrl = normalizeServerUrl(serverUrl)
+        prefs.edit().apply {
+            if (config == null || normalizedUrl == null) {
+                remove(KEY_CACHED_AUTH_CONFIG_JSON)
+                remove(KEY_CACHED_AUTH_CONFIG_SERVER_URL)
+            } else {
+                putString(KEY_CACHED_AUTH_CONFIG_JSON, config.toJson().toString())
+                putString(KEY_CACHED_AUTH_CONFIG_SERVER_URL, normalizedUrl)
+            }
+        }.apply()
+    }
+
+    override var cachedAuthConfig: AuthConfig?
+        get() = getCachedAuthConfig(serverUrl)
+        set(value) {
+            setCachedAuthConfig(serverUrl, value)
         }
 
     var pendingPkceAuth: PendingPkceAuth?
@@ -199,6 +234,7 @@ class SessionStore(context: Context) : AuthTokenStore {
         private const val KEY_TOKEN_EXPIRES_AT = "token_expires_at"
         private const val KEY_AUTH_PROVIDER_MODE = "auth_provider_mode"
         private const val KEY_CACHED_AUTH_CONFIG_JSON = "cached_auth_config_json"
+        private const val KEY_CACHED_AUTH_CONFIG_SERVER_URL = "cached_auth_config_server_url"
         private const val KEY_PENDING_PKCE_STATE = "pending_pkce_state"
         private const val KEY_PENDING_PKCE_VERIFIER = "pending_pkce_verifier"
         private const val KEY_PENDING_PKCE_REDIRECT_URI = "pending_pkce_redirect_uri"

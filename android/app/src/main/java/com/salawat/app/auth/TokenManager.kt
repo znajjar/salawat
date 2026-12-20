@@ -145,14 +145,14 @@ class TokenManager(
     }
 
     private suspend fun resolveAuthConfigLocked(baseUrl: String): AuthConfig? {
-        val cached = store.cachedAuthConfig
+        val cached = store.getCachedAuthConfig(baseUrl)
         if (cached != null && (!cached.isOidc || cached.effectiveRefreshUrl != null)) {
             return cached
         }
         return try {
             val fetched = configFetcher(baseUrl)
             if (fetched != null) {
-                store.cachedAuthConfig = fetched
+                store.setCachedAuthConfig(baseUrl, fetched)
             }
             fetched ?: cached
         } catch (_: Exception) {

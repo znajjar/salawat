@@ -116,6 +116,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onPasswordRegister = viewModel::registerWithPassword,
                             onBrowserSignIn = { viewModel.signInWithBrowser(context) },
                             onDevSignIn = viewModel::signInDev,
+                            onRetryConfig = viewModel::retryLoadConfig,
+                            onDismissAuthError = viewModel::clearAuthError,
                             onThemeModeChanged = viewModel::setThemeMode
                         )
                     }

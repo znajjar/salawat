@@ -9,8 +9,13 @@ import com.salawat.app.auth.BuiltinGoogleAuthProvider
 import com.salawat.app.auth.ExternalOidcAuthProvider
 import com.salawat.app.auth.TOKEN_FORMAT_FORM
 import com.salawat.app.auth.TOKEN_FORMAT_JSON
+import com.salawat.app.auth.decodeScopedCachedAuthConfig
+import com.salawat.app.auth.formatConfigLoadError
+import com.salawat.app.auth.normalizeServerUrl
+import com.salawat.app.data.ApiException
 import com.salawat.app.data.ServerConfig
 import com.salawat.app.data.User
+import java.net.ConnectException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -237,5 +242,108 @@ class AuthConfigParserTest {
         registry.register(customProvider)
         assertSame(customProvider, registry.resolve(AuthConfig(mode = "custom-sso")))
         assertNotNull(registry.get("CUSTOM-SSO"))
+    }
+
+    @Test
+    fun normalizesServerUrlsForCacheScoping() {
+        assertEquals(
+            "https://api.example.com",
+            normalizeServerUrl("  HTTPS://API.EXAMPLE.COM///  ")
+        )
+        assertEquals(
+            "https://api.example.com:8443/Salawat",
+            normalizeServerUrl("https://API.Example.com:8443/Salawat/")
+        )
+        assertEquals(
+            "http://10.0.2.2:8080",
+            normalizeServerUrl("http://10.0.2.2:8080/")
+        )
+        assertNull(normalizeServerUrl(null))
+        assertNull(normalizeServerUrl("   "))
+    }
+
+    @Test
+    fun decodesCachedAuthConfigOnlyWhenServerUrlMatches() {
+        val oidc = AuthConfig(
+            mode = AUTH_MODE_OIDC,
+            providerName = "SSO",
+            issuer = "https://idp.example.com"
+        )
+        val rawJson = oidc.toJson().toString()
+
+        // Exact & normalized match succeeds
+        assertEquals(
+            oidc,
+            decodeScopedCachedAuthConfig(
+                cachedJson = rawJson,
+                cachedServerUrl = "https://api.example.com/",
+                expectedServerUrl = "HTTPS://API.EXAMPLE.COM"
+            )
+        )
+
+        // Different server URL is rejected
+        assertNull(
+            decodeScopedCachedAuthConfig(
+                cachedJson = rawJson,
+                cachedServerUrl = "https://api-a.example.com",
+                expectedServerUrl = "https://api-b.example.com"
+            )
+        )
+        assertNull(
+            decodeScopedCachedAuthConfig(
+                cachedJson = rawJson,
+                cachedServerUrl = "https://api.example.com",
+                expectedServerUrl = "http://10.0.2.2:8080"
+            )
+        )
+
+        // Legacy unscoped cache (missing stored server URL) is rejected
+        assertNull(
+            decodeScopedCachedAuthConfig(
+                cachedJson = rawJson,
+                cachedServerUrl = null,
+                expectedServerUrl = "https://api.example.com"
+            )
+        )
+        assertNull(
+            decodeScopedCachedAuthConfig(
+                cachedJson = rawJson,
+                cachedServerUrl = "  ",
+                expectedServerUrl = "https://api.example.com"
+            )
+        )
+
+        // Malformed JSON is rejected safely
+        assertNull(
+            decodeScopedCachedAuthConfig(
+                cachedJson = "{not-valid-json",
+                cachedServerUrl = "https://api.example.com",
+                expectedServerUrl = "https://api.example.com"
+            )
+        )
+    }
+
+    @Test
+    fun formatsConfigLoadErrorsWithServerContext() {
+        val apiMsg = formatConfigLoadError(
+            serverUrl = "https://api.example.com/",
+            error = ApiException(503, "Service unavailable")
+        )
+        assertTrue(apiMsg.contains("https://api.example.com"))
+        assertTrue(apiMsg.contains("Service unavailable"))
+
+        val connectMsg = formatConfigLoadError(
+            serverUrl = "https://api.example.com",
+            error = ConnectException("Connection refused")
+        )
+        assertTrue(connectMsg.contains("https://api.example.com"))
+        assertTrue(connectMsg.contains("Connection refused"))
+
+        val emptyDetailMsg = formatConfigLoadError(
+            serverUrl = "https://api.example.com",
+            error = RuntimeException()
+        )
+        assertTrue(emptyDetailMsg.contains("https://api.example.com"))
+        assertFalse(emptyDetailMsg.contains("()"))
     }
 }

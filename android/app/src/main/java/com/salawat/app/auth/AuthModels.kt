@@ -1,5 +1,6 @@
 package com.salawat.app.auth
 
+import com.salawat.app.data.ApiException
 import com.salawat.app.data.User
 import org.json.JSONObject
 import java.net.URI
@@ -346,6 +347,10 @@ interface AuthTokenStore {
     var tokenExpiresAtMillis: Long?
     var authProviderMode: String?
     var cachedAuthConfig: AuthConfig?
+    fun getCachedAuthConfig(serverUrl: String): AuthConfig? = cachedAuthConfig
+    fun setCachedAuthConfig(serverUrl: String, config: AuthConfig?) {
+        cachedAuthConfig = config
+    }
     fun saveTokens(tokens: AuthTokens)
     fun clearAuth()
 }
@@ -468,6 +473,69 @@ fun parseAuthCallbackUrl(rawUrl: String?): AuthCallbackParams? {
         errorDescription = params["error_description"]?.takeIf { it.isNotBlank() },
         redirectUri = "$scheme://$host/callback"
     )
+}
+
+/**
+ * Normalizes a server base URL for stable cache-key comparison (lowercasing scheme and host
+ * and trimming trailing slashes while preserving any case-sensitive path prefix).
+ */
+fun normalizeServerUrl(url: String?): String? {
+    val trimmed = url?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return null
+    return try {
+        val uri = URI(trimmed)
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase()
+        if (scheme == null || host == null) {
+            trimmed
+        } else {
+            val port = if (uri.port != -1) ":${uri.port}" else ""
+            val path = uri.rawPath?.trimEnd('/') ?: ""
+            "$scheme://$host$port$path"
+        }
+    } catch (_: Exception) {
+        trimmed
+    }
+}
+
+/**
+ * Decodes [cachedJson] only when [cachedServerUrl] matches [expectedServerUrl]
+ * after URL normalization. Returns null for legacy unscoped caches (null/blank stored URL),
+ * server URL mismatches, or malformed JSON.
+ */
+fun decodeScopedCachedAuthConfig(
+    cachedJson: String?,
+    cachedServerUrl: String?,
+    expectedServerUrl: String
+): AuthConfig? {
+    val raw = cachedJson?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val storedUrl = normalizeServerUrl(cachedServerUrl) ?: return null
+    val targetUrl = normalizeServerUrl(expectedServerUrl) ?: return null
+    if (storedUrl != targetUrl) return null
+    return try {
+        AuthConfig.fromJson(JSONObject(raw))
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * Formats a clear, diagnostic user-facing error message when `GET {serverUrl}/api/config` fails.
+ */
+fun formatConfigLoadError(serverUrl: String, error: Throwable): String {
+    val cleanUrl = normalizeServerUrl(serverUrl) ?: serverUrl.trim().ifEmpty { "the server" }
+    val detail = error.message?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        error is ApiException -> {
+            val msg = detail ?: "HTTP ${error.statusCode}"
+            "Could not load sign-in configuration from $cleanUrl ($msg). Check the server and try again."
+        }
+        detail != null -> {
+            "Could not connect to $cleanUrl ($detail). Check your internet connection and try again."
+        }
+        else -> {
+            "Could not connect to $cleanUrl. Check your internet connection and try again."
+        }
+    }
 }
 
 internal fun JSONObject.optNullableString(key: String): String? {

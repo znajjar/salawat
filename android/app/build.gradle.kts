@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -14,8 +15,51 @@ val localProps = Properties().apply {
 
 fun propOrDefault(key: String, default: String): String {
     val cliProp = (project.findProperty(key) as String?)?.trim()?.takeIf { it.isNotEmpty() }
-    val raw = cliProp ?: localProps.getProperty(key, default).trim()
+    val raw = cliProp ?: localProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() } ?: default
     return raw.replace("\"", "\\\"")
+}
+
+fun isLoopbackOrEmulatorServerUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    val parsedHost = try {
+        val normalized = if ("://" in trimmed) trimmed else "http://$trimmed"
+        URI(normalized).host?.lowercase()
+    } catch (_: Exception) {
+        null
+    }
+    if (parsedHost != null) {
+        val bareHost = parsedHost.removePrefix("[").removeSuffix("]")
+        return bareHost == "10.0.2.2" ||
+            bareHost == "localhost" ||
+            bareHost == "127.0.0.1" ||
+            bareHost == "::1" ||
+            bareHost == "0.0.0.0" ||
+            bareHost.startsWith("127.")
+    }
+    val lower = trimmed.lowercase()
+    return lower.contains("://10.0.2.2") ||
+        lower.contains("://localhost") ||
+        lower.contains("://127.0.0.1") ||
+        lower.contains("://[::1]")
+}
+
+fun resolveServerUrlProp(key: String, default: String): String {
+    val cliProp = (project.findProperty(key) as String?)?.trim()?.takeIf { it.isNotEmpty() }
+    if (cliProp != null) {
+        return cliProp.replace("\"", "\\\"")
+    }
+    val localProp = localProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+    val resolved = if (localProp != null && isLoopbackOrEmulatorServerUrl(localProp)) {
+        logger.warn(
+            "WARNING: Ignoring loopback/emulator $key='$localProp' from android/local.properties; " +
+                "falling back to '$default'. Pass -P$key=$localProp explicitly on the Gradle CLI for emulator testing."
+        )
+        default
+    } else {
+        localProp ?: default
+    }
+    return resolved.replace("\"", "\\\"")
 }
 
 android {
@@ -26,8 +70,8 @@ android {
         applicationId = "com.salawat.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.11.0"
+        versionCode = 13
+        versionName = "0.11.1"
 
         buildConfigField(
             "String",
@@ -37,7 +81,7 @@ android {
         buildConfigField(
             "String",
             "DEFAULT_SERVER_URL",
-            "\"${propOrDefault("DEFAULT_SERVER_URL", "https://hudhud.znajjar.dev")}\""
+            "\"${resolveServerUrlProp("DEFAULT_SERVER_URL", "https://hudhud.znajjar.dev")}\""
         )
     }
 

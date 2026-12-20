@@ -12,8 +12,10 @@ import com.salawat.app.auth.AuthTokens
 import com.salawat.app.auth.PendingPkceAuth
 import com.salawat.app.auth.TokenManager
 import com.salawat.app.auth.computeTokenExpiryMillis
+import com.salawat.app.auth.decodeScopedCachedAuthConfig
 import com.salawat.app.auth.isJwtToken
 import com.salawat.app.auth.isTokenExpiringSoon
+import com.salawat.app.auth.normalizeServerUrl
 import com.salawat.app.auth.parseJwtExpiryMillis
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -38,13 +40,41 @@ class TokenUtilsTest {
         return "$header.$payload.$sig"
     }
 
-    private class InMemoryTokenStore : AuthTokenStore {
+    private class InMemoryTokenStore(
+        private val defaultServerUrl: String = "https://api.example.com"
+    ) : AuthTokenStore {
         override var authToken: String? = null
         override var refreshToken: String? = null
         override var tokenExpiresAtMillis: Long? = null
         override var authProviderMode: String? = null
-        override var cachedAuthConfig: AuthConfig? = null
+        var cachedAuthConfigJson: String? = null
+        var cachedAuthConfigServerUrl: String? = null
         var clearCount: Int = 0
+
+        override var cachedAuthConfig: AuthConfig?
+            get() = getCachedAuthConfig(defaultServerUrl)
+            set(value) {
+                setCachedAuthConfig(defaultServerUrl, value)
+            }
+
+        override fun getCachedAuthConfig(serverUrl: String): AuthConfig? {
+            return decodeScopedCachedAuthConfig(
+                cachedJson = cachedAuthConfigJson,
+                cachedServerUrl = cachedAuthConfigServerUrl,
+                expectedServerUrl = serverUrl
+            )
+        }
+
+        override fun setCachedAuthConfig(serverUrl: String, config: AuthConfig?) {
+            val normalized = normalizeServerUrl(serverUrl)
+            if (config == null || normalized == null) {
+                cachedAuthConfigJson = null
+                cachedAuthConfigServerUrl = null
+            } else {
+                cachedAuthConfigJson = config.toJson().toString()
+                cachedAuthConfigServerUrl = normalized
+            }
+        }
 
         override fun saveTokens(tokens: AuthTokens) {
             authToken = tokens.accessToken
@@ -247,5 +277,76 @@ class TokenUtilsTest {
         assertEquals(1, store.clearCount)
         assertNull(store.authToken)
         assertNull(store.refreshToken)
+    }
+
+    @Test
+    fun tokenManagerIgnoresCachedAuthConfigFromDifferentServerUrl() = runBlocking {
+        val now = 2_000_000_000L
+        val oldJwt = buildUnsignedJwt("""{"sub":"u1","exp":${(now - 5_000L) / 1000L}}""")
+        val newJwt = buildUnsignedJwt("""{"sub":"u1","exp":${(now + 900_000L) / 1000L}}""")
+
+        val serverAConfig = AuthConfig(
+            mode = AUTH_MODE_OIDC,
+            issuer = "https://idp-a.example.com",
+            clients = AuthClientsConfig(android = "salawat-android"),
+            endpoints = AuthEndpointsConfig(
+                authorizeUrl = "https://idp-a.example.com/oauth/authorize",
+                tokenUrl = "https://idp-a.example.com/oauth/token",
+                refreshUrl = "https://idp-a.example.com/api/auth/refresh"
+            )
+        )
+        val serverBConfig = AuthConfig(
+            mode = AUTH_MODE_OIDC,
+            issuer = "https://idp-b.example.com",
+            clients = AuthClientsConfig(android = "salawat-android"),
+            endpoints = AuthEndpointsConfig(
+                authorizeUrl = "https://idp-b.example.com/oauth/authorize",
+                tokenUrl = "https://idp-b.example.com/oauth/token",
+                refreshUrl = "https://idp-b.example.com/api/auth/refresh"
+            )
+        )
+
+        val store = InMemoryTokenStore(defaultServerUrl = "https://api-b.example.com").apply {
+            authToken = oldJwt
+            refreshToken = "rt-1"
+            tokenExpiresAtMillis = now - 5_000L
+            authProviderMode = AUTH_MODE_OIDC
+            // Stale cache belongs to Server A, NOT Server B
+            setCachedAuthConfig("https://api-a.example.com", serverAConfig)
+        }
+
+        var usedIssuer: String? = null
+        val fetchedUrls = mutableListOf<String>()
+        val fakeProvider = object : AuthProvider {
+            override val mode: String = AUTH_MODE_OIDC
+            override suspend fun refreshTokens(config: AuthConfig, refreshToken: String): AuthRefreshResult {
+                usedIssuer = config.issuer
+                return AuthRefreshResult.Refreshed(
+                    AuthTokens(
+                        accessToken = newJwt,
+                        refreshToken = "rt-2",
+                        expiresAtMillis = now + 900_000L,
+                        providerMode = AUTH_MODE_OIDC
+                    )
+                )
+            }
+        }
+
+        val manager = TokenManager(
+            store = store,
+            registry = AuthProviderRegistry(listOf(fakeProvider)),
+            configFetcher = { url ->
+                fetchedUrls.add(url)
+                serverBConfig
+            },
+            clockMillis = { now }
+        )
+
+        val result = manager.refreshOnUnauthorized("https://api-b.example.com", oldJwt)
+        assertTrue(result is AuthRefreshResult.Refreshed)
+        assertEquals(listOf("https://api-b.example.com"), fetchedUrls)
+        assertEquals("https://idp-b.example.com", usedIssuer)
+        assertEquals(serverBConfig, store.getCachedAuthConfig("https://api-b.example.com"))
+        assertNull(store.getCachedAuthConfig("https://api-a.example.com"))
     }
 }

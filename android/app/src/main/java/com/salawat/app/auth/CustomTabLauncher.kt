@@ -3,6 +3,7 @@ package com.salawat.app.auth
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -24,6 +25,22 @@ object CustomTabLauncher {
     private const val TOOLBAR_COLOR = 0xFF0F6B56.toInt()
 
     /**
+     * Unwraps any [ContextWrapper] chain (such as Compose's [androidx.compose.ui.platform.LocalContext])
+     * to find the host [Activity], avoiding unnecessary `FLAG_ACTIVITY_NEW_TASK` split tasks.
+     */
+    internal fun findActivity(context: Context): Activity? {
+        var current: Context? = context
+        while (current != null) {
+            if (current is Activity) return current
+            if (current !is ContextWrapper) return null
+            val next = current.baseContext
+            if (next === current) return null
+            current = next
+        }
+        return null
+    }
+
+    /**
      * Launches [url] in a Custom Tab (falling back to standard `ACTION_VIEW` browser intent).
      * Returns true if a browser activity was launched, false if no handler exists on the device.
      */
@@ -33,6 +50,10 @@ object CustomTabLauncher {
         } catch (_: Exception) {
             return false
         }
+
+        val hostActivity = findActivity(context)
+        val launchContext: Context = hostActivity ?: context
+        val needsNewTaskFlag = hostActivity == null
 
         val customTabIntent = Intent(Intent.ACTION_VIEW, uri).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
@@ -44,25 +65,29 @@ object CustomTabLauncher {
             putExtra(EXTRA_CUSTOM_TABS_TOOLBAR_COLOR, TOOLBAR_COLOR)
             putExtra(EXTRA_CUSTOM_TABS_TITLE_VISIBILITY, SHOW_PAGE_TITLE)
             putExtra(EXTRA_CUSTOM_TABS_COLOR_SCHEME, COLOR_SCHEME_SYSTEM)
-            if (context !is Activity) {
+            if (needsNewTaskFlag) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
 
         return try {
-            context.startActivity(customTabIntent)
+            launchContext.startActivity(customTabIntent)
             true
         } catch (_: ActivityNotFoundException) {
-            launchFallbackBrowser(context, uri)
+            launchFallbackBrowser(launchContext, needsNewTaskFlag, uri)
         } catch (_: Exception) {
-            launchFallbackBrowser(context, uri)
+            launchFallbackBrowser(launchContext, needsNewTaskFlag, uri)
         }
     }
 
-    private fun launchFallbackBrowser(context: Context, uri: Uri): Boolean {
+    private fun launchFallbackBrowser(
+        context: Context,
+        needsNewTaskFlag: Boolean,
+        uri: Uri
+    ): Boolean {
         val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
-            if (context !is Activity) {
+            if (needsNewTaskFlag) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
