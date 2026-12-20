@@ -1,5 +1,6 @@
 package com.salawat.app.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,12 +37,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.salawat.app.data.DecayCurve
+import com.salawat.app.data.CalculationMethodOption
+import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
+import com.salawat.app.data.WorldCities
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.DayLandscapeBanner
+import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.UserAvatar
 import com.salawat.app.util.DayLandscapeEngine
 import kotlinx.coroutines.delay
@@ -59,13 +64,21 @@ fun TodayPrayersScreen(
     onPrayedNow: (PrayerName) -> Unit,
     onLogAtTime: (PrayerName, Int, Int) -> Unit,
     onDeleteLog: (String) -> Unit,
-    onSwitchGroup: () -> Unit,
+    onSaveMyLocation: (
+        lat: Double,
+        lon: Double,
+        tz: String,
+        method: CalculationMethodOption,
+        madhab: MadhabOption
+    ) -> Unit,
+    onOpenLocationSettings: () -> Unit,
     onCustomizeAvatar: () -> Unit,
     onConsumePendingTimePicker: () -> Unit = {}
 ) {
-    val group = state.activeGroup ?: return
     val schedule = state.schedule
-    val effectiveTimezone = schedule?.timezone ?: group.myLocation.timezone
+    val location = schedule?.location ?: state.userLocation
+    val locationConfigured = schedule?.locationConfigured ?: (location != null)
+    val effectiveTimezone = schedule?.timezone ?: location?.timezone ?: ZoneId.systemDefault().id
     val zoneId = remember(effectiveTimezone) {
         try {
             ZoneId.of(effectiveTimezone)
@@ -87,7 +100,10 @@ fun TodayPrayersScreen(
     LaunchedEffect(schedule, state.pendingTimePickerRequest) {
         val req = state.pendingTimePickerRequest ?: return@LaunchedEffect
         val loaded = schedule ?: return@LaunchedEffect
-        if (loaded.groupId != req.groupId) return@LaunchedEffect
+        if (!loaded.locationConfigured) {
+            onConsumePendingTimePicker()
+            return@LaunchedEffect
+        }
         if (req.prayerDate != null && loaded.date != req.prayerDate) return@LaunchedEffect
         val targetItem = loaded.prayers.firstOrNull { it.prayer == req.prayer }
         if (targetItem != null) {
@@ -97,14 +113,31 @@ fun TodayPrayersScreen(
     }
 
     val isToday = state.selectedDate == LocalDate.now(zoneId)
-    val totalPointsToday = schedule?.prayers?.sumOf { it.log?.points ?: 0 } ?: 0
     val completedCount = schedule?.prayers?.count { it.log != null } ?: 0
+    val onTimeCount = schedule?.prayers?.count { it.log != null && !it.log.isLate } ?: 0
+    val lateCount = schedule?.prayers?.count { it.log != null && it.log.isLate } ?: 0
+    val progressSummary = remember(completedCount, onTimeCount, lateCount) {
+        DayLandscapeEngine.formatPrayerProgressSummary(completedCount, onTimeCount, lateCount)
+    }
     val heroStatusPill = remember(isToday, state.selectedDate, schedule, now, completedCount) {
         if (!isToday) {
             state.selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
         } else {
             DayLandscapeEngine.resolveActivePrayerStatus(schedule?.prayers, now)
                 ?: if (completedCount == 5) "All 5 prayers logged" else null
+        }
+    }
+    val locationSubtitle = remember(location) {
+        if (location == null) {
+            "Set your prayer location to get started"
+        } else {
+            val matchedCity = WorldCities.findMatching(
+                location.latitude,
+                location.longitude,
+                location.timezone
+            )
+            val place = matchedCity?.displayName ?: location.timezone
+            "$place • ${location.calculationMethod.label} • ${location.madhab.label}"
         }
     }
 
@@ -120,15 +153,23 @@ fun TodayPrayersScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = locationConfigured, onClick = onOpenLocationSettings)
+            ) {
                 Text(
-                    text = group.name,
+                    text = "Today's Prayers",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                TextButton(onClick = onSwitchGroup) {
-                    Text("Switch Group")
-                }
+                Text(
+                    text = locationSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -150,71 +191,78 @@ fun TodayPrayersScreen(
             }
         }
 
-        // Date switcher
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { onChangeDate(-1) }) {
-                    Text("< Prev")
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = state.selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (state.selectedDate == LocalDate.now(zoneId)) {
-                        Text(
-                            text = "Today ($effectiveTimezone)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Text(
-                            text = effectiveTimezone,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                TextButton(onClick = { onChangeDate(1) }) {
-                    Text("Next >")
-                }
-            }
-        }
-
-        // Dynamic Time-of-Day Landscape Hero Banner
-        DayLandscapeBanner(
-            now = now,
-            zoneId = zoneId,
-            prayers = schedule?.prayers,
-            totalPointsToday = totalPointsToday,
-            completedCount = completedCount,
-            statusPillText = heroStatusPill
-        )
-
-        if (schedule == null) {
-            Text(
-                text = "Loading prayer schedule...",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        if (schedule != null && !schedule.locationConfigured) {
+            InlineLocationSetupCard(
+                isSaving = state.savingLocation || state.isLoading,
+                onSaveLocation = onSaveMyLocation
             )
         } else {
-            schedule.prayers.forEach { item ->
-                PrayerCard(
-                    item = item,
-                    zoneId = zoneId,
-                    isToday = isToday,
-                    isLoading = state.isLoading,
-                    onPrayedNow = { onPrayedNow(item.prayer) },
-                    onPickTime = { pickerTarget = item },
-                    onDeleteLog = { logId -> onDeleteLog(logId) }
+            // Date switcher
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { onChangeDate(-1) }) {
+                        Text("< Prev")
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = state.selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (isToday) {
+                            Text(
+                                text = "Today ($effectiveTimezone)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Text(
+                                text = effectiveTimezone,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    TextButton(onClick = { onChangeDate(1) }) {
+                        Text("Next >")
+                    }
+                }
+            }
+
+            // Dynamic Time-of-Day Landscape Hero Banner
+            DayLandscapeBanner(
+                now = now,
+                zoneId = zoneId,
+                prayers = schedule?.prayers,
+                completedCount = completedCount,
+                progressSummary = progressSummary,
+                statusPillText = heroStatusPill
+            )
+
+            if (schedule == null) {
+                Text(
+                    text = "Loading prayer schedule...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            } else {
+                schedule.prayers.forEach { item ->
+                    PrayerCard(
+                        item = item,
+                        zoneId = zoneId,
+                        isToday = isToday,
+                        isLoading = state.isLoading,
+                        onPrayedNow = { onPrayedNow(item.prayer) },
+                        onPickTime = { pickerTarget = item },
+                        onDeleteLog = { logId -> onDeleteLog(logId) }
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(12.dp))
@@ -230,6 +278,70 @@ fun TodayPrayersScreen(
                 onLogAtTime(target.prayer, hour, minute)
             }
         )
+    }
+}
+
+@Composable
+private fun InlineLocationSetupCard(
+    isSaving: Boolean,
+    onSaveLocation: (
+        lat: Double,
+        lon: Double,
+        tz: String,
+        method: CalculationMethodOption,
+        madhab: MadhabOption
+    ) -> Unit
+) {
+    val suggested = remember { WorldCities.suggestForTimezone(ZoneId.systemDefault().id) }
+    var latText by remember { mutableStateOf(suggested.latitude.toString()) }
+    var lonText by remember { mutableStateOf(suggested.longitude.toString()) }
+    var tzText by remember { mutableStateOf(suggested.timezone) }
+    var method by remember { mutableStateOf(suggested.suggestedMethod) }
+    var madhab by remember { mutableStateOf(MadhabOption.SHAFI) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Set Your Prayer Location",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Choose your city, timezone, calculation method, and madhab to view accurate daily prayer times and log prayers. You can change this anytime in Settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            LocationEditorFields(
+                latText = latText,
+                lonText = lonText,
+                timezone = tzText,
+                method = method,
+                madhab = madhab,
+                onLatChange = { latText = it },
+                onLonChange = { lonText = it },
+                onTimezoneChange = { tzText = it },
+                onMethodChange = { method = it },
+                onMadhabChange = { madhab = it }
+            )
+
+            val lat = latText.trim().replace(',', '.').toDoubleOrNull()
+            val lon = lonText.trim().replace(',', '.').toDoubleOrNull()
+            Button(
+                onClick = {
+                    if (lat != null && lon != null && tzText.isNotBlank()) {
+                        onSaveLocation(lat, lon, tzText.trim(), method, madhab)
+                    }
+                },
+                enabled = !isSaving && lat != null && lon != null && tzText.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isSaving) "Saving..." else "Save Prayer Location")
+            }
+        }
     }
 }
 
@@ -251,13 +363,6 @@ private fun PrayerCard(
         formatInstant(item.windowEnd, zoneId, timeFmt)
     }
     val log = item.log
-
-    val curveLabel = when (val c = item.rule.curve) {
-        is DecayCurve.Linear -> "Linear"
-        is DecayCurve.Flat -> "Flat"
-        is DecayCurve.Power -> "Power (${c.exponent})"
-        is DecayCurve.Stepped -> "Stepped"
-    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -290,11 +395,6 @@ private fun PrayerCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = "${item.rule.maxPoints}→${item.rule.minPoints} pts • ${item.rule.graceMinutes}m grace • $curveLabel",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
 
                 if (log != null) {
@@ -307,7 +407,7 @@ private fun PrayerCard(
                         shape = MaterialTheme.shapes.small
                     ) {
                         Text(
-                            text = "+${log.points} pts",
+                            text = if (log.isLate) "Late" else "On Time",
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             fontWeight = FontWeight.Bold,
                             color = if (log.isLate) {
@@ -322,20 +422,28 @@ private fun PrayerCard(
 
             if (log != null) {
                 val prayedLocal = formatInstant(log.prayedAt, zoneId, timeFmt)
+                val elapsed = remember(item.windowStart, log.prayedAt, log.isLate) {
+                    if (!log.isLate) {
+                        DayLandscapeEngine.formatElapsedSinceStart(item.windowStart, log.prayedAt)
+                    } else {
+                        null
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (log.isLate) {
-                            "Logged at $prayedLocal (Late)"
-                        } else {
-                            "Prayed at $prayedLocal"
+                        text = when {
+                            log.isLate -> "Logged at $prayedLocal (Late)"
+                            elapsed != null -> "Prayed at $prayedLocal ($elapsed)"
+                            else -> "Prayed at $prayedLocal"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(onClick = onPickTime, enabled = !isLoading) {

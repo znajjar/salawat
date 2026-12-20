@@ -130,21 +130,20 @@ interface PushPayload {
   body?: string;
   tag?: string;
   url?: string;
-  group_id?: string;
   prayer?: string;
   prayer_date?: string;
+  window_end?: string;
 }
 
 function buildActionTargetUrl(params: {
   fallbackUrl: string;
-  groupId: string | null;
   prayerDate: string | null;
   prayer: string | null;
   action: string | null;
 }): string {
   const url = new URL(params.fallbackUrl || '/?tab=today', self.location.origin);
   url.searchParams.set('tab', 'today');
-  if (params.groupId) url.searchParams.set('group', params.groupId);
+  url.searchParams.delete('group');
   if (params.prayerDate) url.searchParams.set('date', params.prayerDate);
   if (params.prayer) url.searchParams.set('prayer', params.prayer);
   if (params.action) url.searchParams.set('action', params.action);
@@ -153,7 +152,6 @@ function buildActionTargetUrl(params: {
 
 async function focusOrOpenApp(params: {
   rawUrl: string;
-  groupId: string | null;
   prayerDate: string | null;
   prayer: string | null;
   action: string | null;
@@ -171,7 +169,6 @@ async function focusOrOpenApp(params: {
         client.postMessage({
           type: 'SALAWAT_NOTIFICATION_CLICK',
           url: params.rawUrl,
-          groupId: params.groupId,
           prayerDate: params.prayerDate,
           prayer: params.prayer,
           action: params.action,
@@ -187,7 +184,6 @@ async function focusOrOpenApp(params: {
 }
 
 async function handlePrayedNowInBackground(params: {
-  groupId: string;
   prayerDate: string;
   prayer: string;
   fallbackUrl: string;
@@ -196,14 +192,12 @@ async function handlePrayedNowInBackground(params: {
   if (!auth || !auth.authToken) {
     const fallbackActionUrl = buildActionTargetUrl({
       fallbackUrl: params.fallbackUrl,
-      groupId: params.groupId,
       prayerDate: params.prayerDate,
       prayer: params.prayer,
       action: ACTION_PRAYED_NOW,
     });
     await focusOrOpenApp({
       rawUrl: fallbackActionUrl,
-      groupId: params.groupId,
       prayerDate: params.prayerDate,
       prayer: params.prayer,
       action: ACTION_PRAYED_NOW,
@@ -212,7 +206,7 @@ async function handlePrayedNowInBackground(params: {
   }
 
   try {
-    const endpoint = `${auth.apiBaseUrl}/api/groups/${encodeURIComponent(params.groupId)}/logs`;
+    const endpoint = `${auth.apiBaseUrl}/api/me/logs`;
     const resp = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -231,12 +225,9 @@ async function handlePrayedNowInBackground(params: {
       throw new Error(`HTTP ${resp.status}`);
     }
 
-    const logged = (await resp.json()) as { points?: number; is_late?: boolean };
+    const logged = (await resp.json()) as { is_late?: boolean };
     const prayerLabel = PRAYER_LABELS[params.prayer.toLowerCase()] || 'Prayer';
-    const points = typeof logged.points === 'number' ? logged.points : 0;
-    const title = logged.is_late
-      ? `${prayerLabel} logged (late) · +${points} pts`
-      : `${prayerLabel} logged · +${points} pts`;
+    const title = logged.is_late ? `${prayerLabel} logged (late)` : `${prayerLabel} logged`;
 
     const clients = await self.clients.matchAll({
       type: 'window',
@@ -247,7 +238,6 @@ async function handlePrayedNowInBackground(params: {
         if (new URL(client.url).origin === self.location.origin) {
           client.postMessage({
             type: 'SALAWAT_PRAYER_LOGGED',
-            groupId: params.groupId,
             prayerDate: params.prayerDate,
             prayer: params.prayer,
           });
@@ -259,7 +249,6 @@ async function handlePrayedNowInBackground(params: {
 
     const viewUrl = buildActionTargetUrl({
       fallbackUrl: params.fallbackUrl,
-      groupId: params.groupId,
       prayerDate: params.prayerDate,
       prayer: null,
       action: null,
@@ -268,25 +257,22 @@ async function handlePrayedNowInBackground(params: {
       body: "Recorded just now. Tap to view Today's Prayers.",
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
-      tag: `salawat-logged-${params.groupId}-${params.prayerDate}-${params.prayer}`,
+      tag: `salawat-logged-${params.prayerDate}-${params.prayer}`,
       silent: true,
       data: {
         url: viewUrl,
-        groupId: params.groupId,
         prayerDate: params.prayerDate,
       },
     });
   } catch {
     const fallbackActionUrl = buildActionTargetUrl({
       fallbackUrl: params.fallbackUrl,
-      groupId: params.groupId,
       prayerDate: params.prayerDate,
       prayer: params.prayer,
       action: ACTION_PRAYED_NOW,
     });
     await focusOrOpenApp({
       rawUrl: fallbackActionUrl,
-      groupId: params.groupId,
       prayerDate: params.prayerDate,
       prayer: params.prayer,
       action: ACTION_PRAYED_NOW,
@@ -316,7 +302,7 @@ self.addEventListener('push', (event) => {
     payload.body?.trim() || 'A prayer window is about to end. Open Salawat to pray and log.';
   const tag = payload.tag?.trim() || 'salawat-prayer-reminder';
   const url = payload.url?.trim() || '/?tab=today';
-  const hasPrayerContext = Boolean(payload.group_id && payload.prayer && payload.prayer_date);
+  const hasPrayerContext = Boolean(payload.prayer && payload.prayer_date);
 
   const options: SwNotificationOptions = {
     body,
@@ -326,7 +312,6 @@ self.addEventListener('push', (event) => {
     renotify: true,
     data: {
       url,
-      groupId: payload.group_id ?? null,
       prayer: payload.prayer ?? null,
       prayerDate: payload.prayer_date ?? null,
     },
@@ -348,16 +333,14 @@ self.addEventListener('notificationclick', (event) => {
 
   const data = event.notification.data ?? {};
   const fallbackUrl = typeof data.url === 'string' && data.url.trim() ? data.url : '/?tab=today';
-  const groupId = typeof data.groupId === 'string' && data.groupId.trim() ? data.groupId : null;
   const prayer = typeof data.prayer === 'string' && data.prayer.trim() ? data.prayer : null;
   const prayerDate =
     typeof data.prayerDate === 'string' && data.prayerDate.trim() ? data.prayerDate : null;
   const action = typeof event.action === 'string' && event.action.trim() ? event.action : null;
 
-  if (action === ACTION_PRAYED_NOW && groupId && prayer && prayerDate) {
+  if (action === ACTION_PRAYED_NOW && prayer && prayerDate) {
     event.waitUntil(
       handlePrayedNowInBackground({
-        groupId,
         prayerDate,
         prayer,
         fallbackUrl,
@@ -366,10 +349,9 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
-  if (action === ACTION_EARLIER_TIME && groupId && prayer) {
+  if (action === ACTION_EARLIER_TIME && prayer) {
     const earlierUrl = buildActionTargetUrl({
       fallbackUrl,
-      groupId,
       prayerDate,
       prayer,
       action: ACTION_EARLIER_TIME,
@@ -377,7 +359,6 @@ self.addEventListener('notificationclick', (event) => {
     event.waitUntil(
       focusOrOpenApp({
         rawUrl: earlierUrl,
-        groupId,
         prayerDate,
         prayer,
         action: ACTION_EARLIER_TIME,
@@ -386,21 +367,18 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
-  const defaultUrl =
-    groupId || prayerDate
-      ? buildActionTargetUrl({
-          fallbackUrl,
-          groupId,
-          prayerDate,
-          prayer: null,
-          action: null,
-        })
-      : fallbackUrl;
+  const defaultUrl = prayerDate
+    ? buildActionTargetUrl({
+        fallbackUrl,
+        prayerDate,
+        prayer: null,
+        action: null,
+      })
+    : fallbackUrl;
 
   event.waitUntil(
     focusOrOpenApp({
       rawUrl: defaultUrl,
-      groupId,
       prayerDate,
       prayer: null,
       action: null,

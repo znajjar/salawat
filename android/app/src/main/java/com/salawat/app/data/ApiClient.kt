@@ -105,6 +105,26 @@ class ApiClient {
         }
     }
 
+    suspend fun getMyLocation(baseUrl: String, token: String): UserLocationResponse {
+        val json = executeJson("GET", baseUrl, "/api/me/location", token = token, body = null)
+        return parseUserLocationResponse(json)
+    }
+
+    suspend fun updateMyLocation(
+        baseUrl: String,
+        token: String,
+        location: UserLocation
+    ): UserLocationResponse {
+        val json = executeJson(
+            "PATCH",
+            baseUrl,
+            "/api/me/location",
+            token = token,
+            body = location.toJson()
+        )
+        return parseUserLocationResponse(json)
+    }
+
     suspend fun listGroups(baseUrl: String, token: String): List<GroupSummary> {
         val arr = executeJsonArray("GET", baseUrl, "/api/groups", token = token)
         return buildList {
@@ -116,9 +136,7 @@ class ApiClient {
                         name = obj.getString("name"),
                         role = obj.getString("role"),
                         memberCount = obj.getInt("member_count"),
-                        timezone = obj.getString("timezone"),
-                        calculationMethod = CalculationMethodOption.fromApi(obj.getString("calculation_method")),
-                        madhab = MadhabOption.fromApi(obj.getString("madhab"))
+                        timezone = obj.getString("timezone")
                     )
                 )
             }
@@ -129,19 +147,12 @@ class ApiClient {
         baseUrl: String,
         token: String,
         name: String,
-        latitude: Double,
-        longitude: Double,
-        timezone: String,
-        method: CalculationMethodOption,
-        madhab: MadhabOption
+        timezone: String? = null
     ): GroupDetail {
-        val payload = JSONObject()
-            .put("name", name)
-            .put("latitude", latitude)
-            .put("longitude", longitude)
-            .put("timezone", timezone)
-            .put("calculation_method", method.apiKey)
-            .put("madhab", madhab.apiKey)
+        val payload = JSONObject().put("name", name)
+        if (!timezone.isNullOrBlank()) {
+            payload.put("timezone", timezone.trim())
+        }
         val json = executeJson("POST", baseUrl, "/api/groups", token = token, body = payload)
         return parseGroupDetail(json)
     }
@@ -155,20 +166,16 @@ class ApiClient {
         baseUrl: String,
         token: String,
         groupId: String,
-        name: String,
-        latitude: Double,
-        longitude: Double,
-        timezone: String,
-        method: CalculationMethodOption,
-        madhab: MadhabOption
+        name: String? = null,
+        timezone: String? = null
     ): GroupDetail {
         val payload = JSONObject()
-            .put("name", name)
-            .put("latitude", latitude)
-            .put("longitude", longitude)
-            .put("timezone", timezone)
-            .put("calculation_method", method.apiKey)
-            .put("madhab", madhab.apiKey)
+        if (!name.isNullOrBlank()) {
+            payload.put("name", name.trim())
+        }
+        if (!timezone.isNullOrBlank()) {
+            payload.put("timezone", timezone.trim())
+        }
         val json = executeJson("PATCH", baseUrl, "/api/groups/$groupId", token = token, body = payload)
         return parseGroupDetail(json)
     }
@@ -204,47 +211,6 @@ class ApiClient {
             "DELETE",
             baseUrl,
             "/api/groups/$groupId/members/$encodedUserId",
-            token = token,
-            body = null
-        )
-        return parseGroupDetail(json)
-    }
-
-    suspend fun updateMyLocation(
-        baseUrl: String,
-        token: String,
-        groupId: String,
-        latitude: Double,
-        longitude: Double,
-        timezone: String,
-        method: CalculationMethodOption,
-        madhab: MadhabOption
-    ): GroupDetail {
-        val payload = JSONObject()
-            .put("latitude", latitude)
-            .put("longitude", longitude)
-            .put("timezone", timezone)
-            .put("calculation_method", method.apiKey)
-            .put("madhab", madhab.apiKey)
-        val json = executeJson(
-            "PATCH",
-            baseUrl,
-            "/api/groups/$groupId/my-location",
-            token = token,
-            body = payload
-        )
-        return parseGroupDetail(json)
-    }
-
-    suspend fun resetMyLocation(
-        baseUrl: String,
-        token: String,
-        groupId: String
-    ): GroupDetail {
-        val json = executeJson(
-            "DELETE",
-            baseUrl,
-            "/api/groups/$groupId/my-location",
             token = token,
             body = null
         )
@@ -299,14 +265,13 @@ class ApiClient {
     suspend fun getSchedule(
         baseUrl: String,
         token: String,
-        groupId: String,
         date: String?
     ): DailySchedule {
         val query = if (!date.isNullOrBlank()) "?date=$date" else ""
         val json = executeJson(
             "GET",
             baseUrl,
-            "/api/groups/$groupId/schedule$query",
+            "/api/me/schedule$query",
             token = token,
             body = null
         )
@@ -316,14 +281,13 @@ class ApiClient {
     suspend fun getUpcomingSchedule(
         baseUrl: String,
         token: String,
-        groupId: String,
         days: Int = 7
     ): UpcomingSchedule {
         val clampedDays = days.coerceIn(1, 14)
         val json = executeJson(
             "GET",
             baseUrl,
-            "/api/groups/$groupId/schedule/upcoming?days=$clampedDays",
+            "/api/me/schedule/upcoming?days=$clampedDays",
             token = token,
             body = null
         )
@@ -338,7 +302,6 @@ class ApiClient {
     suspend fun isPrayerLoggedQuick(
         baseUrl: String,
         token: String,
-        groupId: String,
         date: String,
         prayer: PrayerName
     ): Boolean? = withContext(Dispatchers.IO) {
@@ -349,7 +312,7 @@ class ApiClient {
                 .build()
             val cleanBase = baseUrl.trim().trimEnd('/')
             val req = Request.Builder()
-                .url("$cleanBase/api/groups/$groupId/schedule?date=$date")
+                .url("$cleanBase/api/me/schedule?date=$date")
                 .header("Authorization", "Bearer $token")
                 .get()
                 .build()
@@ -358,6 +321,7 @@ class ApiClient {
                 val raw = resp.body?.string().orEmpty()
                 if (raw.isBlank()) return@withContext null
                 val sched = DailySchedule.fromJson(JSONObject(raw))
+                if (!sched.locationConfigured) return@withContext true
                 sched.prayers.firstOrNull { it.prayer == prayer }?.log != null
             }
         } catch (_: Exception) {
@@ -368,7 +332,6 @@ class ApiClient {
     suspend fun logPrayer(
         baseUrl: String,
         token: String,
-        groupId: String,
         date: String,
         prayer: PrayerName,
         prayedAtIso: String?
@@ -382,15 +345,15 @@ class ApiClient {
         val json = executeJson(
             "POST",
             baseUrl,
-            "/api/groups/$groupId/logs",
+            "/api/me/logs",
             token = token,
             body = payload
         )
-        return parsePrayerLog(json)
+        return PrayerLog.fromJson(json)
     }
 
-    suspend fun deleteLog(baseUrl: String, token: String, groupId: String, logId: String) {
-        executeJson("DELETE", baseUrl, "/api/groups/$groupId/logs/$logId", token = token, body = null)
+    suspend fun deleteLog(baseUrl: String, token: String, logId: String) {
+        executeJson("DELETE", baseUrl, "/api/me/logs/$logId", token = token, body = null)
     }
 
     suspend fun getLeaderboard(
@@ -446,57 +409,54 @@ class ApiClient {
         user = parseUser(json.getJSONObject("user"))
     )
 
-    private fun parseUser(json: JSONObject): User = User(
-        id = json.getString("id"),
-        email = json.optString("email").takeIf { it.isNotEmpty() && it != "null" },
-        displayName = json.getString("display_name"),
-        avatarUrl = json.optString("avatar_url").takeIf { it.isNotEmpty() && it != "null" }
-    )
+    private fun parseUser(json: JSONObject): User {
+        val locObj = if (json.has("location") && !json.isNull("location")) {
+            json.optJSONObject("location")
+        } else {
+            null
+        }
+        return User(
+            id = json.getString("id"),
+            email = json.optString("email").takeIf { !json.isNull("email") && it.isNotEmpty() },
+            displayName = json.getString("display_name"),
+            avatarUrl = json.optString("avatar_url").takeIf { !json.isNull("avatar_url") && it.isNotEmpty() },
+            location = locObj?.let { UserLocation.fromJson(it) }
+        )
+    }
+
+    private fun parseUserLocationResponse(json: JSONObject): UserLocationResponse {
+        val configured = json.optBoolean("configured", false)
+        val locObj = if (json.has("location") && !json.isNull("location")) {
+            json.optJSONObject("location")
+        } else {
+            null
+        }
+        return UserLocationResponse(
+            configured = configured,
+            location = locObj?.let { UserLocation.fromJson(it) }
+        )
+    }
 
     private fun parseGroupDetail(json: JSONObject): GroupDetail {
-        val groupLat = json.getDouble("latitude")
-        val groupLon = json.getDouble("longitude")
         val groupTz = json.getString("timezone")
-        val groupMethod = CalculationMethodOption.fromApi(json.getString("calculation_method"))
-        val groupMadhab = MadhabOption.fromApi(json.getString("madhab"))
-
-        val myLocJson = json.optJSONObject("my_location")
-        val myLocation = if (myLocJson != null) {
-            MemberLocation(
-                usesGroupDefault = myLocJson.optBoolean("uses_group_default", true),
-                latitude = myLocJson.optDouble("latitude", groupLat),
-                longitude = myLocJson.optDouble("longitude", groupLon),
-                timezone = myLocJson.optString("timezone", groupTz),
-                calculationMethod = CalculationMethodOption.fromApi(
-                    myLocJson.optString("calculation_method", groupMethod.apiKey)
-                ),
-                madhab = MadhabOption.fromApi(myLocJson.optString("madhab", groupMadhab.apiKey))
-            )
-        } else {
-            MemberLocation(
-                usesGroupDefault = true,
-                latitude = groupLat,
-                longitude = groupLon,
-                timezone = groupTz,
-                calculationMethod = groupMethod,
-                madhab = groupMadhab
-            )
-        }
-
         val membersArr = json.getJSONArray("members")
         val members = buildList {
             for (i in 0 until membersArr.length()) {
                 val m = membersArr.getJSONObject(i)
+                val memberTz = if (m.has("timezone") && !m.isNull("timezone")) {
+                    m.optString("timezone").takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 add(
                     GroupMember(
                         userId = m.getString("user_id"),
                         displayName = m.getString("display_name"),
-                        email = m.optString("email").takeIf { it.isNotEmpty() && it != "null" },
-                        avatarUrl = m.optString("avatar_url").takeIf { it.isNotEmpty() && it != "null" },
+                        email = m.optString("email").takeIf { !m.isNull("email") && it.isNotEmpty() },
+                        avatarUrl = m.optString("avatar_url").takeIf { !m.isNull("avatar_url") && it.isNotEmpty() },
                         role = m.getString("role"),
                         joinedAt = m.getString("joined_at"),
-                        timezone = m.optString("timezone", groupTz),
-                        hasCustomLocation = m.optBoolean("has_custom_location", false)
+                        timezone = memberTz
                     )
                 )
             }
@@ -504,31 +464,12 @@ class ApiClient {
         return GroupDetail(
             id = json.getString("id"),
             name = json.getString("name"),
-            latitude = groupLat,
-            longitude = groupLon,
             timezone = groupTz,
-            calculationMethod = groupMethod,
-            madhab = groupMadhab,
             scoringConfig = GroupScoringConfig.fromJson(json.getJSONObject("scoring_config")),
             myRole = json.getString("my_role"),
-            myLocation = myLocation,
             members = members
         )
     }
-
-    private fun parsePrayerLog(json: JSONObject): PrayerLog = PrayerLog(
-        id = json.getString("id"),
-        groupId = json.getString("group_id"),
-        userId = json.getString("user_id"),
-        prayerDate = json.getString("prayer_date"),
-        prayer = PrayerName.fromApi(json.getString("prayer")),
-        prayedAt = json.getString("prayed_at"),
-        loggedAt = json.getString("logged_at"),
-        windowStart = json.getString("window_start"),
-        windowEnd = json.getString("window_end"),
-        points = json.getInt("points"),
-        isLate = json.getBoolean("is_late")
-    )
 
     private suspend fun executeJson(
         method: String,

@@ -3,49 +3,66 @@ import {
   buildLeaveConfirmationCopy,
   canKickMember,
   getNextAdminCandidate,
+  resolveNextActiveGroupId,
 } from '../groupActions';
 import type { GroupDetailDto, GroupMemberDto } from '../../types/api';
 
-function makeMember(overrides: Partial<GroupMemberDto> & { user_id: string; display_name: string }): GroupMemberDto {
+function makeMember(
+  overrides: Partial<GroupMemberDto> & { user_id: string; display_name: string }
+): GroupMemberDto {
   return {
     email: null,
     avatar_url: null,
     role: 'member',
     joined_at: '2026-12-01T10:00:00Z',
     timezone: 'Asia/Amman',
-    has_custom_location: false,
     ...overrides,
   };
 }
 
 function makeGroup(myRole: 'admin' | 'member', members: GroupMemberDto[]): GroupDetailDto {
-  const rule = { max_points: 100, min_points: 20, grace_minutes: 15, curve: { type: 'linear' as const } };
+  const rule = {
+    max_points: 100,
+    min_points: 20,
+    grace_minutes: 15,
+    curve: { type: 'linear' as const },
+  };
   return {
     id: 'group-1',
     name: 'Amman Family',
-    latitude: 31.95,
-    longitude: 35.945,
     timezone: 'Asia/Amman',
-    calculation_method: 'jordan_awqaf',
-    madhab: 'shafi',
-    scoring_config: { fajr: rule, dhuhr: rule, asr: rule, maghrib: rule, isha: rule, late_points: 0 },
-    my_role: myRole,
-    my_location: {
-      uses_group_default: true,
-      latitude: 31.95,
-      longitude: 35.945,
-      timezone: 'Asia/Amman',
-      calculation_method: 'jordan_awqaf',
-      madhab: 'shafi',
+    scoring_config: {
+      fajr: rule,
+      dhuhr: rule,
+      asr: rule,
+      maghrib: rule,
+      isha: rule,
+      late_points: 0,
     },
+    my_role: myRole,
     members,
   };
 }
 
 describe('groupActions', () => {
-  const admin = makeMember({ user_id: 'u1', display_name: 'Omar', role: 'admin', joined_at: '2026-12-01T08:00:00Z' });
-  const earlyMember = makeMember({ user_id: 'u2', display_name: 'Zaid', role: 'member', joined_at: '2026-12-02T09:00:00Z' });
-  const lateMember = makeMember({ user_id: 'u3', display_name: 'Layla', role: 'member', joined_at: '2026-12-03T09:00:00Z' });
+  const admin = makeMember({
+    user_id: 'u1',
+    display_name: 'Omar',
+    role: 'admin',
+    joined_at: '2026-12-01T08:00:00Z',
+  });
+  const earlyMember = makeMember({
+    user_id: 'u2',
+    display_name: 'Zaid',
+    role: 'member',
+    joined_at: '2026-12-02T09:00:00Z',
+  });
+  const lateMember = makeMember({
+    user_id: 'u3',
+    display_name: 'Layla',
+    role: 'member',
+    joined_at: '2026-12-03T09:00:00Z',
+  });
 
   it('allows only admins to kick non-admin other members', () => {
     const adminView = makeGroup('admin', [admin, earlyMember, lateMember]);
@@ -82,5 +99,17 @@ describe('groupActions', () => {
     expect(copy.willDeleteGroup).toBe(false);
     expect(copy.nextAdminName).toBeNull();
     expect(copy.confirmLabel).toBe('Leave Group');
+  });
+
+  it('resolves next active group cleanly across 0, 1, and multiple groups', () => {
+    const g1 = { id: 'g1' };
+    const g2 = { id: 'g2' };
+    const g3 = { id: 'g3' };
+
+    expect(resolveNextActiveGroupId([], 'g1')).toBeNull();
+    expect(resolveNextActiveGroupId([g1, g2], 'g2')).toBe('g2');
+    expect(resolveNextActiveGroupId([g1, g2], 'missing')).toBe('g1');
+    expect(resolveNextActiveGroupId([g1, g2, g3], 'g2', 'g2')).toBe('g1');
+    expect(resolveNextActiveGroupId([g1], 'g1', 'g1')).toBeNull();
   });
 });

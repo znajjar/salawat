@@ -22,7 +22,6 @@ data class WidgetPrayerSlot(
 data class WidgetRowModel(
     val slots: List<WidgetPrayerSlot>,
     val emptyMessage: String?,
-    val groupId: String?,
     val timezone: String?,
     val needsNetworkRefresh: Boolean,
     val nextRefreshAtMillis: Long?
@@ -41,19 +40,37 @@ object PrayerWidgetStateResolver {
             return WidgetRowModel(
                 slots = emptyList(),
                 emptyMessage = "Tap to sign in to Salawat",
-                groupId = null,
                 timezone = null,
                 needsNetworkRefresh = false,
                 nextRefreshAtMillis = null
             )
         }
 
-        if (upcoming == null || upcoming.days.isEmpty()) {
+        if (upcoming == null) {
             return WidgetRowModel(
                 slots = emptyList(),
                 emptyMessage = "Tap to open Salawat and load prayer times",
-                groupId = null,
                 timezone = null,
+                needsNetworkRefresh = true,
+                nextRefreshAtMillis = null
+            )
+        }
+
+        if (!upcoming.locationConfigured) {
+            return WidgetRowModel(
+                slots = emptyList(),
+                emptyMessage = "Tap to set your prayer location",
+                timezone = null,
+                needsNetworkRefresh = false,
+                nextRefreshAtMillis = null
+            )
+        }
+
+        if (upcoming.days.isEmpty()) {
+            return WidgetRowModel(
+                slots = emptyList(),
+                emptyMessage = "Tap to open Salawat and load prayer times",
+                timezone = upcoming.timezone,
                 needsNetworkRefresh = true,
                 nextRefreshAtMillis = null
             )
@@ -124,8 +141,7 @@ object PrayerWidgetStateResolver {
         return WidgetRowModel(
             slots = slots,
             emptyMessage = null,
-            groupId = upcoming.groupId,
-            timezone = chosenDay.timezone.ifBlank { upcoming.timezone },
+            timezone = chosenDay.timezone?.takeIf { it.isNotBlank() } ?: upcoming.timezone,
             needsNetworkRefresh = needsRefresh,
             nextRefreshAtMillis = nextRefresh
         )
@@ -215,9 +231,9 @@ object PrayerWidgetStateResolver {
             null
         }
 
-    private fun safeZoneId(id: String): ZoneId =
+    private fun safeZoneId(id: String?): ZoneId =
         try {
-            ZoneId.of(id)
+            if (!id.isNullOrBlank()) ZoneId.of(id) else ZoneId.systemDefault()
         } catch (_: Exception) {
             ZoneId.systemDefault()
         }

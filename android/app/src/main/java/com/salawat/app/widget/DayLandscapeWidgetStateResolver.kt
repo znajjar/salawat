@@ -13,12 +13,13 @@ import java.time.format.DateTimeFormatter
 
 data class DayLandscapeWidgetModel(
     val frame: DayLandscapeFrame,
-    val totalPointsToday: Int,
     val completedCount: Int,
+    val onTimeCount: Int,
+    val lateCount: Int,
+    val progressSummary: String,
     val statusPillText: String?,
     val emptyMessage: String?,
     val localClock: String,
-    val groupId: String?,
     val needsNetworkRefresh: Boolean,
     val nextRefreshAtMillis: Long
 )
@@ -39,28 +40,64 @@ object DayLandscapeWidgetStateResolver {
             val frame = DayLandscapeEngine.computeFrame(minutes, DayLandscapeEngine.CANONICAL_ANCHORS)
             return DayLandscapeWidgetModel(
                 frame = frame,
-                totalPointsToday = 0,
                 completedCount = 0,
+                onTimeCount = 0,
+                lateCount = 0,
+                progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0),
                 statusPillText = null,
                 emptyMessage = "Tap to sign in to Salawat",
                 localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
-                groupId = null,
                 needsNetworkRefresh = false,
                 nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
             )
         }
 
-        if (upcoming == null || upcoming.days.isEmpty()) {
+        if (upcoming == null) {
             val minutes = DayLandscapeEngine.getMinutesOfDay(nowInstant, fallbackZoneId)
             val frame = DayLandscapeEngine.computeFrame(minutes, DayLandscapeEngine.CANONICAL_ANCHORS)
             return DayLandscapeWidgetModel(
                 frame = frame,
-                totalPointsToday = 0,
                 completedCount = 0,
+                onTimeCount = 0,
+                lateCount = 0,
+                progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0),
                 statusPillText = null,
                 emptyMessage = "Tap to open Salawat and load schedule",
                 localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
-                groupId = null,
+                needsNetworkRefresh = true,
+                nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
+            )
+        }
+
+        if (!upcoming.locationConfigured) {
+            val minutes = DayLandscapeEngine.getMinutesOfDay(nowInstant, fallbackZoneId)
+            val frame = DayLandscapeEngine.computeFrame(minutes, DayLandscapeEngine.CANONICAL_ANCHORS)
+            return DayLandscapeWidgetModel(
+                frame = frame,
+                completedCount = 0,
+                onTimeCount = 0,
+                lateCount = 0,
+                progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0),
+                statusPillText = null,
+                emptyMessage = "Tap to set your prayer location",
+                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
+                needsNetworkRefresh = false,
+                nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
+            )
+        }
+
+        if (upcoming.days.isEmpty()) {
+            val minutes = DayLandscapeEngine.getMinutesOfDay(nowInstant, fallbackZoneId)
+            val frame = DayLandscapeEngine.computeFrame(minutes, DayLandscapeEngine.CANONICAL_ANCHORS)
+            return DayLandscapeWidgetModel(
+                frame = frame,
+                completedCount = 0,
+                onTimeCount = 0,
+                lateCount = 0,
+                progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0),
+                statusPillText = null,
+                emptyMessage = "Tap to open Salawat and load schedule",
+                localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
                 needsNetworkRefresh = true,
                 nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
             )
@@ -79,13 +116,18 @@ object DayLandscapeWidgetStateResolver {
         val minutes = DayLandscapeEngine.getMinutesOfDay(nowInstant, zone)
         val frame = DayLandscapeEngine.computeFrame(minutes, anchors)
 
-        val totalPointsToday = if (todaySchedule != null) {
-            prayers.sumOf { it.log?.points ?: 0 }
+        val completedCount = if (todaySchedule != null) {
+            prayers.count { it.log != null }
         } else {
             0
         }
-        val completedCount = if (todaySchedule != null) {
-            prayers.count { it.log != null }
+        val onTimeCount = if (todaySchedule != null) {
+            prayers.count { it.log != null && !it.log.isLate }
+        } else {
+            0
+        }
+        val lateCount = if (todaySchedule != null) {
+            prayers.count { it.log != null && it.log.isLate }
         } else {
             0
         }
@@ -106,12 +148,17 @@ object DayLandscapeWidgetStateResolver {
 
         return DayLandscapeWidgetModel(
             frame = frame,
-            totalPointsToday = totalPointsToday,
             completedCount = completedCount,
+            onTimeCount = onTimeCount,
+            lateCount = lateCount,
+            progressSummary = DayLandscapeEngine.formatPrayerProgressSummary(
+                completedCount = completedCount,
+                onTimeCount = onTimeCount,
+                lateCount = lateCount
+            ),
             statusPillText = statusPillText,
             emptyMessage = null,
             localClock = DayLandscapeEngine.formatClock(frame.minutesOfDay),
-            groupId = upcoming.groupId,
             needsNetworkRefresh = needsRefresh,
             nextRefreshAtMillis = nextRefresh
         )
@@ -159,9 +206,9 @@ object DayLandscapeWidgetStateResolver {
             null
         }
 
-    private fun safeZoneId(id: String, fallback: ZoneId): ZoneId =
+    private fun safeZoneId(id: String?, fallback: ZoneId): ZoneId =
         try {
-            ZoneId.of(id)
+            if (!id.isNullOrBlank()) ZoneId.of(id) else fallback
         } catch (_: Exception) {
             fallback
         }

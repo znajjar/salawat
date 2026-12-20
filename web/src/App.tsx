@@ -2,10 +2,9 @@ import React from 'react';
 import { X } from 'lucide-react';
 import { AppShell, InstallGuideModal } from './components/ui';
 import { AppProvider, useApp } from './state/AppContext';
+import { AppSettingsScreen } from './screens/AppSettingsScreen';
 import { AuthCallbackScreen } from './screens/AuthCallbackScreen';
 import { AvatarStudioScreen } from './screens/AvatarStudioScreen';
-import { GroupHubScreen } from './screens/GroupHubScreen';
-import { GroupSettingsScreen } from './screens/GroupSettingsScreen';
 import { JoinInviteScreen } from './screens/JoinInviteScreen';
 import { LeaderboardScreen } from './screens/LeaderboardScreen';
 import { SignInScreen } from './screens/SignInScreen';
@@ -17,7 +16,6 @@ const SalawatRouter: React.FC = () => {
     routeJoinCode,
     isBootstrapping,
     currentUser,
-    activeGroup,
     showAvatarStudio,
     activeTab,
     toast,
@@ -32,7 +30,6 @@ const SalawatRouter: React.FC = () => {
     !routeJoinCode &&
     !isBootstrapping &&
     Boolean(currentUser) &&
-    Boolean(activeGroup) &&
     !showAvatarStudio;
 
   let content: React.ReactNode;
@@ -67,14 +64,12 @@ const SalawatRouter: React.FC = () => {
     content = <SignInScreen />;
   } else if (showAvatarStudio) {
     content = <AvatarStudioScreen />;
-  } else if (!activeGroup) {
-    content = <GroupHubScreen />;
   } else {
     content = (
       <AppShell>
         {activeTab === 'today' && <TodayPrayersScreen />}
         {activeTab === 'leaderboard' && <LeaderboardScreen />}
-        {activeTab === 'settings' && <GroupSettingsScreen />}
+        {activeTab === 'settings' && <AppSettingsScreen />}
       </AppShell>
     );
   }

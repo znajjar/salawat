@@ -4,15 +4,16 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use crate::auth::AuthUser;
 use crate::error::AppError;
-use crate::models::{LeaderboardEntryDto, LeaderboardResponse, PrayerName};
+use crate::models::{GroupScoringConfig, LeaderboardEntryDto, LeaderboardResponse, PrayerName};
 use crate::routes::groups::require_member_role;
 use crate::routes::prayers::parse_month_bounds;
 use crate::routes::AppState;
+use crate::scoring::calculate_points;
 
 #[derive(Deserialize)]
 pub struct LeaderboardQuery {
@@ -40,14 +41,15 @@ pub async fn get_leaderboard(
     let response = state.db.with_conn(|conn| {
         require_member_role(conn, &group_id, &auth.user.id)?;
 
-        let tz_str: String = conn.query_row(
-            "SELECT timezone FROM groups WHERE id = ?1",
+        let (tz_str, scoring_json): (String, String) = conn.query_row(
+            "SELECT timezone, scoring_config_json FROM groups WHERE id = ?1",
             rusqlite::params![group_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         let tz: chrono_tz::Tz = tz_str
             .parse()
             .map_err(|_| AppError::Internal("Invalid stored timezone".to_string()))?;
+        let scoring: GroupScoringConfig = serde_json::from_str(&scoring_json)?;
 
         let (month_start, month_end) = parse_month_bounds(query.month.as_deref(), tz)?;
         let start_str = month_start.format("%Y-%m-%d").to_string();
@@ -93,10 +95,13 @@ pub async fn get_leaderboard(
             );
         }
 
+        // Dynamically score all personal prayer logs for group members in [month_start, month_end)
+        // using this group's scoring_config_json.
         let mut logs_stmt = conn.prepare(
-            "SELECT user_id, prayer, points, is_late
-             FROM prayer_logs
-             WHERE group_id = ?1 AND prayer_date >= ?2 AND prayer_date < ?3",
+            "SELECT pl.user_id, pl.prayer, pl.prayed_at, pl.window_start, pl.window_end
+             FROM group_members gm
+             JOIN prayer_logs pl ON pl.user_id = gm.user_id
+             WHERE gm.group_id = ?1 AND pl.prayer_date >= ?2 AND pl.prayer_date < ?3",
         )?;
         let log_rows = logs_stmt.query_map(
             rusqlite::params![group_id, start_str, end_str],
@@ -104,25 +109,61 @@ pub async fn get_leaderboard(
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
                 ))
             },
         )?;
 
         for row in log_rows {
-            let (user_id, prayer, points, is_late) = row?;
-            if let Some(entry) = map.get_mut(&user_id) {
-                entry.total_points += points;
-                entry.prayers_logged += 1;
-                if is_late == 0 {
-                    entry.on_time_count += 1;
-                } else {
-                    entry.late_count += 1;
+            let (user_id, prayer_str, prayed_at_str, window_start_str, window_end_str) = row?;
+            let Some(entry) = map.get_mut(&user_id) else {
+                continue;
+            };
+            let Some(prayer) = PrayerName::parse(&prayer_str) else {
+                tracing::warn!(user_id = %user_id, prayer = %prayer_str, "Skipping log with unknown prayer name");
+                continue;
+            };
+            let (Ok(prayed_at), Ok(window_start), Ok(window_end)) = (
+                DateTime::parse_from_rfc3339(&prayed_at_str).map(|dt| dt.with_timezone(&Utc)),
+                DateTime::parse_from_rfc3339(&window_start_str).map(|dt| dt.with_timezone(&Utc)),
+                DateTime::parse_from_rfc3339(&window_end_str).map(|dt| dt.with_timezone(&Utc)),
+            ) else {
+                tracing::warn!(user_id = %user_id, prayer = %prayer_str, "Skipping log with unparseable timestamps");
+                continue;
+            };
+            if window_end <= window_start {
+                tracing::warn!(user_id = %user_id, prayer = %prayer_str, "Skipping log with invalid window bounds");
+                continue;
+            }
+
+            let clamped_prayed_at = prayed_at.max(window_start);
+            let rule = scoring.rule_for(prayer);
+            let outcome = match calculate_points(
+                rule,
+                scoring.late_points,
+                window_start,
+                window_end,
+                clamped_prayed_at,
+            ) {
+                Ok(o) => o,
+                Err(err) => {
+                    tracing::warn!(user_id = %user_id, prayer = %prayer_str, error = %err, "Skipping unscorable prayer log");
+                    continue;
                 }
-                if let Some(slot) = entry.per_prayer_points.get_mut(&prayer) {
-                    *slot += points;
-                }
+            };
+
+            let pts = i64::from(outcome.points);
+            entry.total_points += pts;
+            entry.prayers_logged += 1;
+            if outcome.is_late {
+                entry.late_count += 1;
+            } else {
+                entry.on_time_count += 1;
+            }
+            if let Some(slot) = entry.per_prayer_points.get_mut(prayer.as_str()) {
+                *slot += pts;
             }
         }
 

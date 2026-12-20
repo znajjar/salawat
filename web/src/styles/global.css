@@ -512,7 +512,6 @@ a {
 
   .sidebar-brand-text,
   .sidebar-nav-label,
-  .sidebar-group-card,
   .sidebar-profile-meta,
   .sidebar-kbd {
     display: none;
@@ -593,24 +592,6 @@ a {
   .sidebar-brand-text {
     display: flex;
     flex-direction: column;
-  }
-
-  .sidebar-group-card {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-outline-variant);
-    background: var(--color-surface);
-    color: var(--color-on-surface);
-    text-align: left;
-  }
-
-  .sidebar-group-card:hover {
-    background: var(--color-surface-container-low);
   }
 
   .sidebar-nav-btn {

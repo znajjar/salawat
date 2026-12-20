@@ -4,34 +4,44 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,40 +49,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.GroupMember
 import com.salawat.app.data.GroupScoringConfig
-import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.ScoreStep
-import com.salawat.app.data.ThemeMode
+import com.salawat.app.data.formatZoneSummary
 import com.salawat.app.data.previewPoints
 import com.salawat.app.ui.SalawatUiState
-import com.salawat.app.ui.components.AppSettingsCard
-import com.salawat.app.ui.components.AppUpdateSettingsCard
-import com.salawat.app.ui.components.LocationEditorFields
-import com.salawat.app.ui.components.ReminderSettingsCard
+import com.salawat.app.ui.components.TimezonePickerSheet
 import com.salawat.app.ui.components.UserAvatar
-import com.salawat.app.ui.components.WidgetSettingsCard
 import com.salawat.app.util.buildLeaveGroupDialogCopy
 import com.salawat.app.util.canKickMember
 
-internal enum class SettingsTab(val label: String) {
+internal enum class GroupSettingsTab(val label: String) {
     GROUP("Group"),
-    ADMIN("Admin"),
-    APP("App")
+    ADMIN("Admin")
 }
 
-internal fun visibleSettingsTabs(isAdmin: Boolean): List<SettingsTab> =
+internal fun visibleGroupSettingsTabs(isAdmin: Boolean): List<GroupSettingsTab> =
     if (isAdmin) {
-        listOf(SettingsTab.GROUP, SettingsTab.ADMIN, SettingsTab.APP)
+        listOf(GroupSettingsTab.GROUP, GroupSettingsTab.ADMIN)
     } else {
-        listOf(SettingsTab.GROUP, SettingsTab.APP)
+        listOf(GroupSettingsTab.GROUP)
     }
 
 private enum class CurveKind(val label: String) {
@@ -88,101 +94,73 @@ private enum class CurveKind(val label: String) {
 @Composable
 fun GroupSettingsScreen(
     state: SalawatUiState,
-    onThemeModeChanged: (ThemeMode) -> Unit,
-    onRemindersEnabledChanged: (Boolean) -> Unit,
-    onReminderMinutesChanged: (Int) -> Unit,
-    onSendTestReminder: () -> Unit,
+    onClose: () -> Unit,
     onGenerateInvite: () -> Unit,
-    onSaveMyLocation: (
-        lat: Double,
-        lon: Double,
-        tz: String,
-        method: CalculationMethodOption,
-        madhab: MadhabOption
-    ) -> Unit,
-    onResetMyLocation: () -> Unit,
     onSaveScoring: (GroupScoringConfig) -> Unit,
-    onSaveGroupDetails: (
-        name: String,
-        lat: Double,
-        lon: Double,
-        tz: String,
-        method: CalculationMethodOption,
-        madhab: MadhabOption
-    ) -> Unit,
-    onCustomizeAvatar: () -> Unit,
-    onSwitchGroup: () -> Unit,
+    onSaveGroupDetails: (name: String, timezone: String) -> Unit,
     onLeaveGroup: () -> Unit,
-    onKickMember: (userId: String, displayName: String) -> Unit,
-    onCheckForUpdates: () -> Unit,
-    onOpenUpdateDialog: () -> Unit,
-    onSignOut: () -> Unit
+    onKickMember: (userId: String, displayName: String) -> Unit
 ) {
     val group = state.activeGroup ?: return
     val context = LocalContext.current
+
+    BackHandler(onBack = onClose)
 
     var editableScoring by remember(group.id, group.scoringConfig) {
         mutableStateOf(group.scoringConfig)
     }
     var selectedPrayer by remember { mutableStateOf(PrayerName.FAJR) }
 
-    // Participant's own prayer location & calculation settings
-    var myLatText by remember(group.id, group.myLocation) {
-        mutableStateOf(group.myLocation.latitude.toString())
-    }
-    var myLonText by remember(group.id, group.myLocation) {
-        mutableStateOf(group.myLocation.longitude.toString())
-    }
-    var myTzText by remember(group.id, group.myLocation) {
-        mutableStateOf(group.myLocation.timezone)
-    }
-    var myMethod by remember(group.id, group.myLocation) {
-        mutableStateOf(group.myLocation.calculationMethod)
-    }
-    var myMadhab by remember(group.id, group.myLocation) {
-        mutableStateOf(group.myLocation.madhab)
-    }
-
-    // Group default location & calculation settings (Admin)
+    // Group metadata (Admin)
     var groupName by remember(group.id, group.name) { mutableStateOf(group.name) }
-    var latText by remember(group.id, group.latitude) { mutableStateOf(group.latitude.toString()) }
-    var lonText by remember(group.id, group.longitude) { mutableStateOf(group.longitude.toString()) }
     var tzText by remember(group.id, group.timezone) { mutableStateOf(group.timezone) }
-    var method by remember(group.id, group.calculationMethod) { mutableStateOf(group.calculationMethod) }
-    var madhab by remember(group.id, group.madhab) { mutableStateOf(group.madhab) }
+    var showTimezoneSheet by remember { mutableStateOf(false) }
 
-    val availableTabs = remember(group.isAdmin) { visibleSettingsTabs(group.isAdmin) }
-    var selectedTab by remember(group.id, group.isAdmin) { mutableStateOf(SettingsTab.GROUP) }
-    val activeTab = if (selectedTab in availableTabs) selectedTab else SettingsTab.GROUP
+    val availableTabs = remember(group.isAdmin) { visibleGroupSettingsTabs(group.isAdmin) }
+    var selectedTab by remember(group.id, group.isAdmin) { mutableStateOf(GroupSettingsTab.GROUP) }
+    val activeTab = if (selectedTab in availableTabs) selectedTab else GroupSettingsTab.GROUP
     val selectedTabIndex = availableTabs.indexOf(activeTab).coerceAtLeast(0)
     var showLeaveConfirmDialog by remember(group.id) { mutableStateOf(false) }
     var kickTarget by remember(group.id) { mutableStateOf<GroupMember?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = group.name,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        TopAppBar(
+            windowInsets = WindowInsets(0.dp),
+            title = {
+                Column {
+                    Text(
+                        text = "Group Settings",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            navigationIcon = {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Leaderboard"
+                    )
+                }
+            }
+        )
 
-        PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
-            availableTabs.forEach { tab ->
-                Tab(
-                    selected = tab == activeTab,
-                    onClick = { selectedTab = tab },
-                    text = { Text(tab.label) }
-                )
+        if (availableTabs.size > 1) {
+            PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
+                availableTabs.forEach { tab ->
+                    Tab(
+                        selected = tab == activeTab,
+                        onClick = { selectedTab = tab },
+                        text = { Text(tab.label) }
+                    )
+                }
             }
         }
 
@@ -195,7 +173,7 @@ fun GroupSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             when (activeTab) {
-                SettingsTab.GROUP -> {
+                GroupSettingsTab.GROUP -> {
                     // Members list
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
@@ -229,16 +207,17 @@ fun GroupSettingsScreen(
                                                 text = if (isMe) "${member.displayName} (You)" else member.displayName,
                                                 fontWeight = FontWeight.Medium
                                             )
-                                            val locLabel = if (member.hasCustomLocation) {
-                                                "${member.timezone} (Custom)"
-                                            } else {
+                                            val subtitle = listOfNotNull(
+                                                member.email,
                                                 member.timezone
+                                            ).joinToString(" • ")
+                                            if (subtitle.isNotBlank()) {
+                                                Text(
+                                                    text = subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
-                                            Text(
-                                                text = listOfNotNull(member.email, locLabel).joinToString(" • "),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                     }
                                     Row(
@@ -293,32 +272,20 @@ fun GroupSettingsScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    OutlinedButton(
+                        onClick = { showLeaveConfirmDialog = true },
+                        enabled = !state.isLoading,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        OutlinedButton(
-                            onClick = onSwitchGroup,
-                            enabled = !state.isLoading,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Switch Group")
-                        }
-                        OutlinedButton(
-                            onClick = { showLeaveConfirmDialog = true },
-                            enabled = !state.isLoading,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Leave Group")
-                        }
+                        Text("Leave Group")
                     }
                 }
 
-                SettingsTab.ADMIN -> {
+                GroupSettingsTab.ADMIN -> {
                     // Invite card (Admin)
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
@@ -426,15 +393,15 @@ fun GroupSettingsScreen(
                         }
                     }
 
-                    // Group default location & calculation settings (Admin)
+                    // Group Name & Leaderboard Timezone (Admin)
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Group Default Location & Method", style = MaterialTheme.typography.titleMedium)
+                            Text("Group Details", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Used as the default for members who haven't set their own location.",
+                                text = "The group timezone determines monthly leaderboard boundaries. Each member sets their own prayer location in App Settings.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -445,167 +412,50 @@ fun GroupSettingsScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            LocationEditorFields(
-                                latText = latText,
-                                lonText = lonText,
-                                timezone = tzText,
-                                method = method,
-                                madhab = madhab,
-                                onLatChange = { latText = it },
-                                onLonChange = { lonText = it },
-                                onTimezoneChange = { tzText = it },
-                                onMethodChange = { method = it },
-                                onMadhabChange = { madhab = it }
-                            )
-                            val lat = latText.trim().replace(',', '.').toDoubleOrNull()
-                            val lon = lonText.trim().replace(',', '.').toDoubleOrNull()
-                            OutlinedButton(
-                                onClick = {
-                                    if (groupName.isNotBlank() && lat != null && lon != null && tzText.isNotBlank()) {
-                                        onSaveGroupDetails(groupName.trim(), lat, lon, tzText.trim(), method, madhab)
-                                    }
-                                },
-                                enabled = !state.isLoading && groupName.isNotBlank() && lat != null && lon != null && tzText.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Save Group Defaults")
-                            }
-                        }
-                    }
-                }
-
-                SettingsTab.APP -> {
-                    // Participant's own prayer location (editable by every member)
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("My Prayer Location & Times", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = if (group.myLocation.usesGroupDefault) {
-                                    "Currently using the group default (${group.myLocation.timezone}). Pick your own city if you live elsewhere."
-                                } else {
-                                    "Using your personal location (${group.myLocation.timezone})."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "Group Timezone (IANA)",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-
-                            LocationEditorFields(
-                                latText = myLatText,
-                                lonText = myLonText,
-                                timezone = myTzText,
-                                method = myMethod,
-                                madhab = myMadhab,
-                                onLatChange = { myLatText = it },
-                                onLonChange = { myLonText = it },
-                                onTimezoneChange = { myTzText = it },
-                                onMethodChange = { myMethod = it },
-                                onMadhabChange = { myMadhab = it }
-                            )
-
-                            val myLat = myLatText.trim().replace(',', '.').toDoubleOrNull()
-                            val myLon = myLonText.trim().replace(',', '.').toDoubleOrNull()
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        if (myLat != null && myLon != null && myTzText.isNotBlank()) {
-                                            onSaveMyLocation(myLat, myLon, myTzText.trim(), myMethod, myMadhab)
-                                        }
-                                    },
-                                    enabled = !state.isLoading && myLat != null && myLon != null && myTzText.isNotBlank(),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Save My Location")
-                                }
-                                if (!group.myLocation.usesGroupDefault) {
-                                    OutlinedButton(
-                                        onClick = onResetMyLocation,
-                                        enabled = !state.isLoading,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("Use Default")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    ReminderSettingsCard(
-                        enabled = state.remindersEnabled,
-                        minutesBeforeEnd = state.reminderMinutesBeforeEnd,
-                        isSaving = state.savingReminders,
-                        onToggleEnabled = onRemindersEnabledChanged,
-                        onChangeMinutes = onReminderMinutesChanged,
-                        onSendTestNotification = onSendTestReminder
-                    )
-
-                    AppSettingsCard(
-                        themeMode = state.themeMode,
-                        onThemeModeChanged = onThemeModeChanged
-                    )
-
-                    WidgetSettingsCard()
-
-                    AppUpdateSettingsCard(
-                        updateState = state.updateState,
-                        onCheckForUpdates = onCheckForUpdates,
-                        onOpenUpdateDialog = onOpenUpdateDialog
-                    )
-
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("Account", style = MaterialTheme.typography.titleMedium)
-                            state.currentUser?.let { user ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { showTimezoneSheet = true },
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    UserAvatar(
-                                        displayName = user.displayName,
-                                        avatarUrl = user.avatarUrl,
-                                        size = 56.dp,
-                                        showEditBadge = true,
-                                        borderColor = MaterialTheme.colorScheme.primary,
-                                        onClick = onCustomizeAvatar
+                                    Text(
+                                        text = formatZoneSummary(tzText),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(user.displayName, fontWeight = FontWeight.Medium)
-                                        user.email?.let {
-                                            Text(
-                                                text = it,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    FilledTonalButton(onClick = onCustomizeAvatar) {
-                                        Text("Edit Avatar")
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Choose timezone",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            OutlinedButton(
+                                onClick = {
+                                    if (groupName.isNotBlank() && tzText.isNotBlank()) {
+                                        onSaveGroupDetails(groupName.trim(), tzText.trim())
+                                    }
+                                },
+                                enabled = !state.isLoading && groupName.isNotBlank() && tzText.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                OutlinedButton(
-                                    onClick = onSwitchGroup,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("All Groups")
-                                }
-                                OutlinedButton(
-                                    onClick = onSignOut,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Sign Out")
-                                }
+                                Text("Save Group Settings")
                             }
                         }
                     }
@@ -614,6 +464,17 @@ fun GroupSettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showTimezoneSheet) {
+        TimezonePickerSheet(
+            currentZoneId = tzText,
+            onDismiss = { showTimezoneSheet = false },
+            onSelectZone = { picked ->
+                tzText = picked
+                showTimezoneSheet = false
+            }
+        )
     }
 
     if (showLeaveConfirmDialog) {

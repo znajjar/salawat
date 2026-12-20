@@ -1,4 +1,4 @@
-import type { GroupDetailDto, GroupMemberDto } from '../types/api';
+import type { GroupDetailDto, GroupMemberDto, GroupSummaryDto } from '../types/api';
 
 export interface LeaveConfirmationCopy {
   title: string;
@@ -77,4 +77,22 @@ export function buildLeaveConfirmationCopy(
     willDeleteGroup: false,
     nextAdminName: null,
   };
+}
+
+/**
+ * Picks the next active group ID from the user's groups list, preferring
+ * `preferredGroupId` when still present and not excluded, otherwise the first
+ * remaining group, or null when the user has 0 remaining groups.
+ */
+export function resolveNextActiveGroupId(
+  groups: readonly Pick<GroupSummaryDto, 'id'>[],
+  preferredGroupId?: string | null,
+  excludedGroupId?: string | null
+): string | null {
+  const eligible = excludedGroupId ? groups.filter((g) => g.id !== excludedGroupId) : groups;
+  if (eligible.length === 0) return null;
+  if (preferredGroupId && eligible.some((g) => g.id === preferredGroupId)) {
+    return preferredGroupId;
+  }
+  return eligible[0]?.id ?? null;
 }

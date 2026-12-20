@@ -16,8 +16,7 @@ class DailyReminderRefreshReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val store = SessionStore(appContext)
         val token = store.authToken
-        val groupId = store.activeGroupId
-        if (!store.remindersEnabled || token.isNullOrBlank() || groupId.isNullOrBlank()) {
+        if (!store.remindersEnabled || token.isNullOrBlank()) {
             return
         }
 
@@ -33,7 +32,7 @@ class DailyReminderRefreshReceiver : BroadcastReceiver() {
                 }
 
                 try {
-                    val upcoming = api.getUpcomingSchedule(store.serverUrl, token, groupId, days = 7)
+                    val upcoming = api.getUpcomingSchedule(store.serverUrl, token, days = 7)
                     store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
                 } catch (_: Exception) {
                     // Reschedule remaining cached days even if offline

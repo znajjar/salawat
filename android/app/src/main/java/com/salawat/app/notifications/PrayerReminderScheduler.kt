@@ -14,7 +14,6 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 object PrayerReminderScheduler {
-    const val EXTRA_GROUP_ID = "extra_group_id"
     const val EXTRA_PRAYER_DATE = "extra_prayer_date"
     const val EXTRA_PRAYER_API_KEY = "extra_prayer_api_key"
     const val EXTRA_WINDOW_END_MILLIS = "extra_window_end_millis"
@@ -82,6 +81,10 @@ object PrayerReminderScheduler {
             return 0
         }
 
+        if (!upcoming.locationConfigured) {
+            return 0
+        }
+
         val nowMillis = System.currentTimeMillis()
         val planned = planUpcomingReminders(
             upcoming = upcoming,
@@ -94,7 +97,6 @@ object PrayerReminderScheduler {
 
         for (reminder in planned) {
             val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
-                putExtra(EXTRA_GROUP_ID, reminder.groupId)
                 putExtra(EXTRA_PRAYER_DATE, reminder.prayerDate)
                 putExtra(EXTRA_PRAYER_API_KEY, reminder.prayer.apiKey)
                 putExtra(EXTRA_WINDOW_END_MILLIS, reminder.windowEndMillis)

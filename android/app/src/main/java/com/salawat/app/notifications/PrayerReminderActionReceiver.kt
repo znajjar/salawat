@@ -16,7 +16,6 @@ class PrayerReminderActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_PRAYED_NOW) return
 
-        val groupId = intent.getStringExtra(PrayerReminderScheduler.EXTRA_GROUP_ID) ?: return
         val prayerDate = intent.getStringExtra(PrayerReminderScheduler.EXTRA_PRAYER_DATE) ?: return
         val prayerKey = intent.getStringExtra(PrayerReminderScheduler.EXTRA_PRAYER_API_KEY) ?: return
         val timezone = intent.getStringExtra(PrayerReminderScheduler.EXTRA_TIMEZONE) ?: "UTC"
@@ -39,18 +38,16 @@ class PrayerReminderActionReceiver : BroadcastReceiver() {
                 val log = api.logPrayer(
                     baseUrl = store.serverUrl,
                     token = token,
-                    groupId = groupId,
                     date = prayerDate,
                     prayer = prayer,
                     prayedAtIso = null
                 )
 
-                val title = formatLoggedNotificationTitle(prayer, log.points, log.isLate)
+                val title = formatLoggedNotificationTitle(prayer, log.isLate)
                 val body = formatLoggedNotificationBody(log.prayedAt, timezone)
                 PrayerReminderNotifications.showLoggedConfirmation(
                     context = appContext,
                     notificationId = notificationId,
-                    groupId = groupId,
                     prayerDate = prayerDate,
                     title = title,
                     body = body
@@ -58,7 +55,7 @@ class PrayerReminderActionReceiver : BroadcastReceiver() {
 
                 // Keep cached 7-day schedule, alarms, and home screen widgets synchronized.
                 try {
-                    val upcoming = api.getUpcomingSchedule(store.serverUrl, token, groupId, days = 7)
+                    val upcoming = api.getUpcomingSchedule(store.serverUrl, token, days = 7)
                     store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
                     if (store.remindersEnabled) {
                         PrayerReminderScheduler.rescheduleFromCache(appContext)
@@ -72,7 +69,6 @@ class PrayerReminderActionReceiver : BroadcastReceiver() {
                 // Notify active UI (if running) so Today's Prayers refreshes immediately.
                 val uiRefreshIntent = Intent(PrayerReminderNotifications.ACTION_PRAYER_LOGGED_FROM_NOTIFICATION).apply {
                     setPackage(appContext.packageName)
-                    putExtra(PrayerReminderNotifications.EXTRA_OPEN_GROUP_ID, groupId)
                     putExtra(PrayerReminderNotifications.EXTRA_OPEN_PRAYER_DATE, prayerDate)
                 }
                 appContext.sendBroadcast(uiRefreshIntent)
@@ -82,7 +78,6 @@ class PrayerReminderActionReceiver : BroadcastReceiver() {
                 PrayerReminderNotifications.showPrayerReminder(
                     context = appContext,
                     notificationId = notificationId,
-                    groupId = groupId,
                     prayerDate = prayerDate,
                     prayer = prayer,
                     timezone = timezone,

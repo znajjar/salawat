@@ -197,7 +197,6 @@ pub async fn send_test_reminder(
         ),
         tag: "salawat-test-reminder".to_string(),
         url: "/?tab=settings".to_string(),
-        group_id: None,
         prayer: None,
         prayer_date: None,
         window_end: None,

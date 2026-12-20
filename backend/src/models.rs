@@ -269,12 +269,28 @@ impl GroupScoringConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UserLocationDto {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub timezone: String,
+    pub calculation_method: CalculationMethodDto,
+    pub madhab: MadhabDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UserLocationResponse {
+    pub configured: bool,
+    pub location: Option<UserLocationDto>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserDto {
     pub id: String,
     pub email: Option<String>,
     pub display_name: String,
     pub avatar_url: Option<String>,
+    pub location: Option<UserLocationDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,18 +306,6 @@ pub struct GroupSummaryDto {
     pub role: String,
     pub member_count: i64,
     pub timezone: String,
-    pub calculation_method: CalculationMethodDto,
-    pub madhab: MadhabDto,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MemberLocationDto {
-    pub uses_group_default: bool,
-    pub latitude: f64,
-    pub longitude: f64,
-    pub timezone: String,
-    pub calculation_method: CalculationMethodDto,
-    pub madhab: MadhabDto,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,22 +316,16 @@ pub struct MemberDto {
     pub avatar_url: Option<String>,
     pub role: String,
     pub joined_at: String,
-    pub timezone: String,
-    pub has_custom_location: bool,
+    pub timezone: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroupDetailDto {
     pub id: String,
     pub name: String,
-    pub latitude: f64,
-    pub longitude: f64,
     pub timezone: String,
-    pub calculation_method: CalculationMethodDto,
-    pub madhab: MadhabDto,
     pub scoring_config: GroupScoringConfig,
     pub my_role: String,
-    pub my_location: MemberLocationDto,
     pub members: Vec<MemberDto>,
 }
 
@@ -358,7 +356,6 @@ pub struct InvitePreviewDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrayerLogDto {
     pub id: String,
-    pub group_id: String,
     pub user_id: String,
     pub prayer_date: String,
     pub prayer: PrayerName,
@@ -366,7 +363,6 @@ pub struct PrayerLogDto {
     pub logged_at: String,
     pub window_start: String,
     pub window_end: String,
-    pub points: i32,
     pub is_late: bool,
 }
 
@@ -375,24 +371,22 @@ pub struct PrayerWindowDto {
     pub prayer: PrayerName,
     pub window_start: String,
     pub window_end: String,
-    pub rule: PrayerScoringRule,
     pub log: Option<PrayerLogDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DailyScheduleResponse {
-    pub group_id: String,
+    pub location_configured: bool,
     pub date: String,
-    pub timezone: String,
-    pub late_points: i32,
+    pub timezone: Option<String>,
+    pub location: Option<UserLocationDto>,
     pub prayers: Vec<PrayerWindowDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpcomingScheduleResponse {
-    pub group_id: String,
-    pub group_name: String,
-    pub timezone: String,
+    pub location_configured: bool,
+    pub timezone: Option<String>,
     pub days: Vec<DailyScheduleResponse>,
 }
 

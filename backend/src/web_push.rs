@@ -46,8 +46,6 @@ pub struct PushNotificationPayload {
     pub tag: String,
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub group_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub prayer: Option<PrayerName>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prayer_date: Option<String>,
@@ -512,9 +510,8 @@ mod tests {
         let payload = PushNotificationPayload {
             title: "Asr ends in 15 min".to_string(),
             body: "Asr time ends at 15:42. Pray and log it before the window closes.".to_string(),
-            tag: "salawat-reminder-g1-2026-12-19-asr".to_string(),
-            url: "/?tab=today&group=g1".to_string(),
-            group_id: Some("g1".to_string()),
+            tag: "salawat-reminder-2026-12-19-asr".to_string(),
+            url: "/?tab=today".to_string(),
             prayer: Some(PrayerName::Asr),
             prayer_date: Some("2026-12-19".to_string()),
             window_end: Some("2026-12-19T12:42:00+00:00".to_string()),

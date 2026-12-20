@@ -1,9 +1,7 @@
 package com.salawat.app
 
-import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
-import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.util.DayLandscapeEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -14,13 +12,6 @@ import java.time.ZoneId
 
 class DayLandscapeEngineTest {
 
-    private val dummyRule = PrayerScoringRule(
-        maxPoints = 100,
-        minPoints = 20,
-        graceMinutes = 15,
-        curve = DecayCurve.Linear
-    )
-
     private fun makeSchedule(
         offset: String,
         times: Map<PrayerName, Pair<String, String>>
@@ -30,7 +21,6 @@ class DayLandscapeEngineTest {
             prayer = prayer,
             windowStart = "2026-12-20T$start:00$offset",
             windowEnd = "2026-12-20T$end:00$offset",
-            rule = dummyRule,
             log = null
         )
     }
@@ -142,5 +132,35 @@ class DayLandscapeEngineTest {
         )
 
         assertNull(DayLandscapeEngine.resolveActivePrayerStatus(emptyList(), duringAsr))
+    }
+
+    @Test
+    fun formatsProgressSummaryAndElapsedSinceStart() {
+        assertEquals("5 remaining", DayLandscapeEngine.formatPrayerProgressSummary(0, 0, 0))
+        assertEquals("2 on time", DayLandscapeEngine.formatPrayerProgressSummary(2, 2, 0))
+        assertEquals("2 on time · 1 late", DayLandscapeEngine.formatPrayerProgressSummary(3, 2, 1))
+        assertEquals("1 late", DayLandscapeEngine.formatPrayerProgressSummary(1, 0, 1))
+        assertEquals("All on time", DayLandscapeEngine.formatPrayerProgressSummary(5, 5, 0))
+
+        assertEquals(
+            "+12m",
+            DayLandscapeEngine.formatElapsedSinceStart(
+                "2026-12-20T05:00:00Z",
+                "2026-12-20T05:12:00Z"
+            )
+        )
+        assertEquals(
+            "+1h 5m",
+            DayLandscapeEngine.formatElapsedSinceStart(
+                "2026-12-20T05:00:00Z",
+                "2026-12-20T06:05:00Z"
+            )
+        )
+        assertNull(
+            DayLandscapeEngine.formatElapsedSinceStart(
+                "2026-12-20T05:00:00Z",
+                "2026-12-20T04:55:00Z"
+            )
+        )
     }
 }

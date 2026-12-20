@@ -440,6 +440,62 @@ const CityPickerSheet: React.FC<CityPickerSheetProps> = ({
   );
 };
 
+export interface TimezonePickerFieldProps {
+  label?: string;
+  hint?: string;
+  timezone: string;
+  onTimezoneChange: (zone: string) => void;
+}
+
+export const TimezonePickerField: React.FC<TimezonePickerFieldProps> = ({
+  label = 'Timezone (IANA)',
+  hint,
+  timezone,
+  onTimezoneChange,
+}) => {
+  const [tzSheetOpen, setTzSheetOpen] = useState(false);
+
+  return (
+    <div className="field">
+      <span className="field-label">{label}</span>
+      <button
+        type="button"
+        onClick={() => setTzSheetOpen(true)}
+        style={{
+          width: '100%',
+          minHeight: 46,
+          padding: '10px 14px',
+          borderRadius: 'var(--radius-md)',
+          border: '1px solid var(--color-outline)',
+          background: 'var(--color-surface)',
+          color: 'var(--color-on-surface)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          textAlign: 'left',
+        }}
+      >
+        <Globe size={18} style={{ color: 'var(--color-on-surface-variant)', flexShrink: 0 }} />
+        <span className="font-mono truncate" style={{ flex: 1, fontSize: 14 }}>
+          {formatZoneSummary(timezone)}
+        </span>
+        <ChevronDown size={18} style={{ color: 'var(--color-on-surface-variant)', flexShrink: 0 }} />
+      </button>
+      {hint && <span className="field-hint">{hint}</span>}
+
+      <TimezonePickerSheet
+        open={tzSheetOpen}
+        currentZoneId={timezone}
+        onClose={() => setTzSheetOpen(false)}
+        onSelectZone={(zone) => {
+          onTimezoneChange(zone);
+          setTzSheetOpen(false);
+        }}
+      />
+    </div>
+  );
+};
+
 interface TimezonePickerSheetProps {
   open: boolean;
   currentZoneId: string;

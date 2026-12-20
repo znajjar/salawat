@@ -351,8 +351,9 @@ export interface DayLandscapeBannerProps {
   nowMs: number;
   timezone: string;
   prayers?: readonly PrayerScheduleItemDto[] | null;
-  totalPointsToday: number;
   completedCount: number;
+  onTimeCount: number;
+  lateCount?: number;
   statusPillText?: string | null;
   locationSubtitle?: string;
 }
@@ -368,8 +369,9 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
   nowMs,
   timezone,
   prayers,
-  totalPointsToday,
   completedCount,
+  onTimeCount,
+  lateCount = 0,
   statusPillText,
   locationSubtitle,
 }) => {
@@ -381,11 +383,17 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
   );
 
   const localClock = formatClock(frame.minutesOfDay);
+  const mobileBreakdown =
+    completedCount === 0
+      ? '0 logged'
+      : lateCount > 0
+        ? `${onTimeCount} on time · ${lateCount} late`
+        : `${onTimeCount} on time`;
 
   return (
     <section
       className="day-landscape-card"
-      aria-label={`Daily score summary, ${frame.phaseLabel} sky`}
+      aria-label={`Daily prayer progress, ${frame.phaseLabel} sky`}
     >
       <div className="day-landscape-art">
         <DayLandscapeIllustration frame={frame} showScrim />
@@ -393,13 +401,13 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
 
       <div className="day-landscape-content">
         <div className="day-landscape-top">
-          {/* Mobile (<1024px): Daily Score Hero */}
+          {/* Mobile (<1024px): Daily Progress Hero */}
           <div className="day-landscape-mobile-only">
-            <div className="day-landscape-kicker">Daily Score</div>
-            <div className="day-landscape-headline">{totalPointsToday} pts</div>
+            <div className="day-landscape-kicker">Today&apos;s Prayers</div>
+            <div className="day-landscape-headline">{completedCount} / 5</div>
           </div>
 
-          {/* Desktop/iPad Landscape (>=1024px): Sky Phase & Horizon Hero (Score Ring lives in rail) */}
+          {/* Desktop/iPad Landscape (>=1024px): Sky Phase & Horizon Hero (Progress Ring lives in rail) */}
           <div className="day-landscape-desktop-only">
             <div className="day-landscape-kicker">Today&apos;s Horizon</div>
             <div className="day-landscape-headline">{frame.phaseLabel}</div>
@@ -407,7 +415,7 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
 
           <div className="day-landscape-right">
             <div className="day-landscape-logged day-landscape-mobile-only">
-              {completedCount} / 5 logged
+              {mobileBreakdown}
             </div>
             {statusPillText && (
               <div className="day-landscape-pill">

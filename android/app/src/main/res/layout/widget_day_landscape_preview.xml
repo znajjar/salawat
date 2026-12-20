@@ -32,7 +32,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:letterSpacing="0.06"
-                    android:text="DAILY SCORE"
+                    android:text="TODAY'S PRAYERS"
                     android:textColor="#DBFFFFFF"
                     android:textSize="10sp"
                     android:textStyle="bold" />
@@ -40,7 +40,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="285 pts"
+                    android:text="3 / 5"
                     android:textColor="#FFFFFFFF"
                     android:textSize="22sp"
                     android:textStyle="bold" />
@@ -55,7 +55,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="3 / 5 logged"
+                    android:text="3 on time"
                     android:textColor="#FFFFFFFF"
                     android:textSize="13sp"
                     android:textStyle="bold" />

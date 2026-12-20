@@ -75,8 +75,7 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
 
         val store = SessionStore(appContext)
         val token = store.authToken
-        val groupId = store.activeGroupId
-        if (token.isNullOrBlank() || groupId.isNullOrBlank()) return
+        if (token.isNullOrBlank()) return
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -84,7 +83,6 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
                 val upcoming = ApiClient().getUpcomingSchedule(
                     baseUrl = store.serverUrl,
                     token = token,
-                    groupId = groupId,
                     days = 7
                 )
                 store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
@@ -205,10 +203,6 @@ object DayLandscapeWidgetUpdater {
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, true)
-            val targetGroupId = model.groupId ?: store.activeGroupId
-            if (!targetGroupId.isNullOrBlank()) {
-                putExtra(PrayerReminderNotifications.EXTRA_OPEN_GROUP_ID, targetGroupId)
-            }
         }
         val launchPi = PendingIntent.getActivity(
             appContext,
@@ -228,8 +222,8 @@ object DayLandscapeWidgetUpdater {
             views.setViewVisibility(R.id.landscape_empty_container, View.GONE)
 
             val accentRgb = model.frame.palette.accentDot.toInt()
-            views.setTextViewText(R.id.landscape_points_text, "${model.totalPointsToday} pts")
-            views.setTextViewText(R.id.landscape_logged_text, "${model.completedCount} / 5 logged")
+            views.setTextViewText(R.id.landscape_progress_text, "${model.completedCount} / 5")
+            views.setTextViewText(R.id.landscape_summary_text, model.progressSummary)
             views.setTextViewText(R.id.landscape_phase_text, model.frame.phaseLabel)
             views.setTextViewText(R.id.landscape_clock_text, model.localClock)
             views.setInt(R.id.landscape_phase_dot, "setColorFilter", accentRgb)

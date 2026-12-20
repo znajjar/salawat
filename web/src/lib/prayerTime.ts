@@ -244,6 +244,62 @@ export function formatDurationShort(ms: number): string {
   return `${minutes}m`;
 }
 
+export interface PrayerTimingFeedback {
+  kind: 'early' | 'ontime' | 'late';
+  elapsedMinutes: number | null;
+  label: string;
+}
+
+/**
+ * Evaluates a candidate prayed_at timestamp against a prayer's [windowStart, windowEnd]
+ * and produces a group-agnostic timing status for the time picker and prayer cards.
+ */
+export function evaluatePrayerLogTiming(
+  candidateIso: string,
+  windowStartIso: string,
+  windowEndIso: string
+): PrayerTimingFeedback | null {
+  const candidateMs = Date.parse(candidateIso);
+  const startMs = Date.parse(windowStartIso);
+  const endMs = Date.parse(windowEndIso);
+  if (Number.isNaN(candidateMs) || Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    return null;
+  }
+  if (candidateMs < startMs) {
+    return { kind: 'early', elapsedMinutes: null, label: 'Before window starts' };
+  }
+  if (candidateMs > endMs) {
+    return { kind: 'late', elapsedMinutes: null, label: 'Late · after window ended' };
+  }
+  const elapsedMinutes = Math.max(0, Math.round((candidateMs - startMs) / 60000));
+  if (elapsedMinutes === 0) {
+    return { kind: 'ontime', elapsedMinutes: 0, label: 'On time · at window start' };
+  }
+  return {
+    kind: 'ontime',
+    elapsedMinutes,
+    label: `On time · ${formatDurationShort(elapsedMinutes * 60000)} after start`,
+  };
+}
+
+/**
+ * Returns a short elapsed label relative to window start for an on-time logged prayer
+ * (e.g. "at Adhan", "12m after start", "1h 15m after start").
+ */
+export function formatElapsedAfterStart(
+  prayedAtIso: string,
+  windowStartIso: string
+): string | null {
+  const prayedMs = Date.parse(prayedAtIso);
+  const startMs = Date.parse(windowStartIso);
+  if (Number.isNaN(prayedMs) || Number.isNaN(startMs) || prayedMs < startMs) {
+    return null;
+  }
+  const elapsedMin = Math.round((prayedMs - startMs) / 60000);
+  if (elapsedMin <= 0) return 'at start';
+  return `+${formatDurationShort(elapsedMin * 60000)}`;
+}
+
 export function getActivePrayerWindow(
   prayers: readonly PrayerScheduleItemDto[],
   nowMs: number = Date.now()

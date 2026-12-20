@@ -139,7 +139,7 @@ fun WidgetSettingsCard(modifier: Modifier = Modifier) {
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Live time-of-day landscape anchored to your prayer times, with daily score, active prayer countdown, and 5-prayer progress.",
+                    text = "Live time-of-day landscape anchored to your prayer times, with daily prayer progress and active countdown.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -152,8 +152,8 @@ fun WidgetSettingsCard(modifier: Modifier = Modifier) {
                     now = nowInstant,
                     zoneId = previewZone,
                     prayers = todayPrayers,
-                    totalPointsToday = if (bannerModel.emptyMessage == null) bannerModel.totalPointsToday else 285,
                     completedCount = if (bannerModel.emptyMessage == null) bannerModel.completedCount else 3,
+                    progressSummary = if (bannerModel.emptyMessage == null) bannerModel.progressSummary else "3 on time",
                     statusPillText = bannerModel.statusPillText ?: "Live prayer horizon"
                 )
 

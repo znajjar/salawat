@@ -237,6 +237,7 @@ mod tests {
                 email: Some("aisha@example.com".to_string()),
                 display_name: "Aisha".to_string(),
                 avatar_url: None,
+                location: None,
             },
         }
     }

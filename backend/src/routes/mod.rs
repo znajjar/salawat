@@ -95,6 +95,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/me", get(auth::me).patch(auth::update_me))
         .route(
+            "/me/location",
+            get(prayers::get_my_location).patch(prayers::update_my_location),
+        )
+        .route("/me/schedule", get(prayers::get_schedule))
+        .route("/me/schedule/upcoming", get(prayers::get_upcoming_schedule))
+        .route("/me/logs", get(prayers::list_logs).post(prayers::upsert_log))
+        .route("/me/logs/{log_id}", delete(prayers::delete_log))
+        .route(
             "/me/reminders",
             get(reminders::get_reminder_settings).patch(reminders::update_reminder_settings),
         )
@@ -113,27 +121,10 @@ pub fn build_router(state: AppState) -> Router {
             "/groups/{group_id}/members/{user_id}",
             delete(groups::kick_member),
         )
-        .route(
-            "/groups/{group_id}/my-location",
-            patch(groups::update_my_location).delete(groups::reset_my_location),
-        )
         .route("/groups/{group_id}/scoring", patch(groups::update_scoring))
         .route("/groups/{group_id}/invites", post(groups::create_invite))
         .route("/invites/{code}", get(groups::preview_invite))
         .route("/invites/{code}/join", post(groups::join_invite))
-        .route("/groups/{group_id}/schedule", get(prayers::get_schedule))
-        .route(
-            "/groups/{group_id}/schedule/upcoming",
-            get(prayers::get_upcoming_schedule),
-        )
-        .route(
-            "/groups/{group_id}/logs",
-            get(prayers::list_logs).post(prayers::upsert_log),
-        )
-        .route(
-            "/groups/{group_id}/logs/{log_id}",
-            delete(prayers::delete_log),
-        )
         .route(
             "/groups/{group_id}/leaderboard",
             get(leaderboard::get_leaderboard),

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPrayedAtIso,
+  evaluatePrayerLogTiming,
+  formatElapsedAfterStart,
   formatTimeInTimezone,
   getActivePrayerWindow,
   shiftDate,
   shiftMonth,
 } from '../prayerTime';
-import type { PrayerScheduleItemDto } from '../../types/api';
+import type { PrayerWindowDto } from '../../types/api';
 
 describe('buildPrayedAtIso (parity with Android PrayerTimeInputTest)', () => {
   it('always includes seconds for non-UTC offset', () => {
@@ -83,7 +85,7 @@ describe('buildPrayedAtIso (parity with Android PrayerTimeInputTest)', () => {
   });
 });
 
-describe('date, time, and active window helpers', () => {
+describe('date, time, active window, and group-agnostic timing helpers', () => {
   it('shifts dates and months cleanly across year boundaries', () => {
     expect(shiftDate('2026-12-31', 1)).toBe('2027-01-01');
     expect(shiftDate('2026-01-01', -1)).toBe('2025-12-31');
@@ -97,25 +99,17 @@ describe('date, time, and active window helpers', () => {
   });
 
   it('detects active prayer window and remaining time', () => {
-    const rule = {
-      max_points: 100,
-      min_points: 20,
-      grace_minutes: 15,
-      curve: { type: 'linear' as const },
-    };
-    const prayers: PrayerScheduleItemDto[] = [
+    const prayers: PrayerWindowDto[] = [
       {
         prayer: 'fajr',
         window_start: '2026-12-18T03:00:00Z',
         window_end: '2026-12-18T04:30:00Z',
-        rule,
         log: null,
       },
       {
         prayer: 'dhuhr',
         window_start: '2026-12-18T09:30:00Z',
         window_end: '2026-12-18T12:30:00Z',
-        rule,
         log: null,
       },
     ];
@@ -129,5 +123,45 @@ describe('date, time, and active window helpers', () => {
     expect(beforeDhuhr.active).toBeNull();
     expect(beforeDhuhr.next?.prayer).toBe('dhuhr');
     expect(beforeDhuhr.remainingLabel).toBe('1h 30m');
+  });
+
+  it('evaluates early, on-time, and late prayer log timing without group scoring rules', () => {
+    const start = '2026-12-18T03:00:00Z';
+    const end = '2026-12-18T04:30:00Z';
+
+    expect(evaluatePrayerLogTiming('2026-12-18T02:50:00Z', start, end)).toEqual({
+      kind: 'early',
+      elapsedMinutes: null,
+      label: 'Before window starts',
+    });
+
+    expect(evaluatePrayerLogTiming('2026-12-18T03:00:00Z', start, end)).toEqual({
+      kind: 'ontime',
+      elapsedMinutes: 0,
+      label: 'On time · at window start',
+    });
+
+    expect(evaluatePrayerLogTiming('2026-12-18T03:25:00Z', start, end)).toEqual({
+      kind: 'ontime',
+      elapsedMinutes: 25,
+      label: 'On time · 25m after start',
+    });
+
+    expect(evaluatePrayerLogTiming('2026-12-18T04:35:00Z', start, end)).toEqual({
+      kind: 'late',
+      elapsedMinutes: null,
+      label: 'Late · after window ended',
+    });
+  });
+
+  it('formats elapsed time after start cleanly', () => {
+    expect(formatElapsedAfterStart('2026-12-18T03:00:00Z', '2026-12-18T03:00:00Z')).toBe(
+      'at start'
+    );
+    expect(formatElapsedAfterStart('2026-12-18T03:18:00Z', '2026-12-18T03:00:00Z')).toBe('+18m');
+    expect(formatElapsedAfterStart('2026-12-18T04:05:00Z', '2026-12-18T03:00:00Z')).toBe(
+      '+1h 5m'
+    );
+    expect(formatElapsedAfterStart('2026-12-18T02:55:00Z', '2026-12-18T03:00:00Z')).toBeNull();
   });
 });

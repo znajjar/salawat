@@ -1,5 +1,6 @@
 package com.salawat.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,8 +30,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.salawat.app.ui.components.AppUpdateBanner
 import com.salawat.app.ui.components.AppUpdateDialog
+import com.salawat.app.ui.screens.AppSettingsScreen
 import com.salawat.app.ui.screens.AvatarCreatorScreen
-import com.salawat.app.ui.screens.GroupHubScreen
 import com.salawat.app.ui.screens.GroupSettingsScreen
 import com.salawat.app.ui.screens.LeaderboardScreen
 import com.salawat.app.ui.screens.SignInScreen
@@ -63,16 +64,18 @@ fun SalawatApp(viewModel: SalawatViewModel) {
         }
     }
 
+    val showingGroupSettings = state.showGroupSettings && state.activeGroup != null
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (state.currentUser != null && state.activeGroup != null && !state.showAvatarCreator) {
+            if (state.currentUser != null && !state.showAvatarCreator && !showingGroupSettings) {
                 NavigationBar {
                     MainTab.entries.forEach { tab ->
                         val icon = when (tab) {
                             MainTab.TODAY -> Icons.Default.CheckCircle
                             MainTab.LEADERBOARD -> Icons.Default.DateRange
-                            MainTab.GROUP -> Icons.Default.Settings
+                            MainTab.SETTINGS -> Icons.Default.Settings
                         }
                         NavigationBarItem(
                             selected = state.activeTab == tab,
@@ -105,73 +108,72 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                     .fillMaxWidth()
             ) {
                 when {
-                state.currentUser == null -> {
-                    SignInScreen(
-                        state = state,
-                        onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                        onDevSignIn = viewModel::signInDev,
-                        onThemeModeChanged = viewModel::setThemeMode
-                    )
-                }
-                state.showAvatarCreator -> {
-                    AvatarCreatorScreen(
-                        currentUser = state.currentUser!!,
-                        isSaving = state.savingAvatar,
-                        onClose = viewModel::closeAvatarCreator,
-                        onSave = viewModel::saveAvatar
-                    )
-                }
-                state.activeGroup == null -> {
-                    GroupHubScreen(
-                        state = state,
-                        onOpenGroup = viewModel::openGroup,
-                        onJoinInvite = viewModel::joinInviteInput,
-                        onCreateGroup = viewModel::createGroup,
-                        onCustomizeAvatar = viewModel::openAvatarCreator,
-                        onThemeModeChanged = viewModel::setThemeMode,
-                        onSignOut = viewModel::signOut
-                    )
-                }
-                else -> {
-                    when (state.activeTab) {
-                        MainTab.TODAY -> TodayPrayersScreen(
+                    state.currentUser == null -> {
+                        SignInScreen(
                             state = state,
-                            onChangeDate = viewModel::changeDate,
-                            onRefresh = viewModel::refreshSchedule,
-                            onPrayedNow = viewModel::logPrayerNow,
-                            onLogAtTime = viewModel::logPrayerAtLocalTime,
-                            onDeleteLog = viewModel::deletePrayerLog,
-                            onSwitchGroup = viewModel::leaveActiveGroupView,
-                            onCustomizeAvatar = viewModel::openAvatarCreator,
-                            onConsumePendingTimePicker = viewModel::consumePendingTimePickerRequest
-                        )
-                        MainTab.LEADERBOARD -> LeaderboardScreen(
-                            state = state,
-                            onChangeMonth = viewModel::changeMonth,
-                            onRefresh = viewModel::refreshLeaderboard
-                        )
-                        MainTab.GROUP -> GroupSettingsScreen(
-                            state = state,
-                            onThemeModeChanged = viewModel::setThemeMode,
-                            onRemindersEnabledChanged = viewModel::setRemindersEnabled,
-                            onReminderMinutesChanged = viewModel::setReminderMinutesBeforeEnd,
-                            onSendTestReminder = viewModel::sendTestReminderNotification,
-                            onGenerateInvite = viewModel::generateInvite,
-                            onSaveMyLocation = viewModel::saveMyLocation,
-                            onResetMyLocation = viewModel::resetMyLocation,
-                            onSaveScoring = viewModel::saveScoringConfig,
-                            onSaveGroupDetails = viewModel::saveGroupDetails,
-                            onCustomizeAvatar = viewModel::openAvatarCreator,
-                            onSwitchGroup = viewModel::leaveActiveGroupView,
-                            onLeaveGroup = viewModel::leaveGroup,
-                            onKickMember = viewModel::kickMember,
-                            onCheckForUpdates = { viewModel.checkForAppUpdate(manual = true) },
-                            onOpenUpdateDialog = viewModel::openUpdateDialog,
-                            onSignOut = viewModel::signOut
+                            onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                            onDevSignIn = viewModel::signInDev,
+                            onThemeModeChanged = viewModel::setThemeMode
                         )
                     }
+                    state.showAvatarCreator -> {
+                        BackHandler(onBack = viewModel::closeAvatarCreator)
+                        AvatarCreatorScreen(
+                            currentUser = state.currentUser!!,
+                            isSaving = state.savingAvatar,
+                            onClose = viewModel::closeAvatarCreator,
+                            onSave = viewModel::saveAvatar
+                        )
+                    }
+                    showingGroupSettings -> {
+                        GroupSettingsScreen(
+                            state = state,
+                            onClose = viewModel::closeGroupSettings,
+                            onGenerateInvite = viewModel::generateInvite,
+                            onSaveScoring = viewModel::saveScoringConfig,
+                            onSaveGroupDetails = viewModel::saveGroupDetails,
+                            onLeaveGroup = viewModel::leaveGroup,
+                            onKickMember = viewModel::kickMember
+                        )
+                    }
+                    else -> {
+                        when (state.activeTab) {
+                            MainTab.TODAY -> TodayPrayersScreen(
+                                state = state,
+                                onChangeDate = viewModel::changeDate,
+                                onRefresh = viewModel::refreshSchedule,
+                                onPrayedNow = viewModel::logPrayerNow,
+                                onLogAtTime = viewModel::logPrayerAtLocalTime,
+                                onDeleteLog = viewModel::deletePrayerLog,
+                                onSaveMyLocation = viewModel::saveMyLocation,
+                                onOpenLocationSettings = { viewModel.selectTab(MainTab.SETTINGS) },
+                                onCustomizeAvatar = viewModel::openAvatarCreator,
+                                onConsumePendingTimePicker = viewModel::consumePendingTimePickerRequest
+                            )
+                            MainTab.LEADERBOARD -> LeaderboardScreen(
+                                state = state,
+                                onChangeMonth = viewModel::changeMonth,
+                                onRefresh = viewModel::refreshLeaderboard,
+                                onOpenGroup = { groupId -> viewModel.openGroup(groupId, switchToLeaderboard = true) },
+                                onCreateGroup = viewModel::createGroup,
+                                onJoinInvite = viewModel::joinInviteInput,
+                                onOpenGroupSettings = viewModel::openGroupSettings
+                            )
+                            MainTab.SETTINGS -> AppSettingsScreen(
+                                state = state,
+                                onThemeModeChanged = viewModel::setThemeMode,
+                                onRemindersEnabledChanged = viewModel::setRemindersEnabled,
+                                onReminderMinutesChanged = viewModel::setReminderMinutesBeforeEnd,
+                                onSendTestReminder = viewModel::sendTestReminderNotification,
+                                onSaveMyLocation = viewModel::saveMyLocation,
+                                onCustomizeAvatar = viewModel::openAvatarCreator,
+                                onCheckForUpdates = { viewModel.checkForAppUpdate(manual = true) },
+                                onOpenUpdateDialog = viewModel::openUpdateDialog,
+                                onSignOut = viewModel::signOut
+                            )
+                        }
+                    }
                 }
-            }
             }
         }
     }

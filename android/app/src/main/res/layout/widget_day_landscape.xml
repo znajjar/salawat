@@ -43,20 +43,20 @@
                     android:shadowColor="#66000000"
                     android:shadowDy="1"
                     android:shadowRadius="4"
-                    android:text="DAILY SCORE"
+                    android:text="TODAY'S PRAYERS"
                     android:textColor="#DBFFFFFF"
                     android:textSize="10sp"
                     android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/landscape_points_text"
+                    android:id="@+id/landscape_progress_text"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
                     android:shadowColor="#66000000"
                     android:shadowDy="2"
                     android:shadowRadius="6"
-                    android:text="0 pts"
+                    android:text="0 / 5"
                     android:textColor="#FFFFFFFF"
                     android:textSize="24sp"
                     android:textStyle="bold" />
@@ -69,14 +69,14 @@
                 android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/landscape_logged_text"
+                    android:id="@+id/landscape_summary_text"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
                     android:shadowColor="#66000000"
                     android:shadowDy="1"
                     android:shadowRadius="4"
-                    android:text="0 / 5 logged"
+                    android:text="5 remaining"
                     android:textColor="#FFFFFFFF"
                     android:textSize="14sp"
                     android:textStyle="bold" />

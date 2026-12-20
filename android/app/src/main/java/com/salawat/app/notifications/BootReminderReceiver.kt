@@ -50,14 +50,12 @@ class BootReminderReceiver : BroadcastReceiver() {
         }
 
         val token = store.authToken ?: return
-        val groupId = store.activeGroupId ?: return
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val upcoming = ApiClient().getUpcomingSchedule(
                     baseUrl = store.serverUrl,
                     token = token,
-                    groupId = groupId,
                     days = 7
                 )
                 store.cachedUpcomingScheduleJson = upcoming.toJson().toString()

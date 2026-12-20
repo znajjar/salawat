@@ -1,11 +1,9 @@
 package com.salawat.app
 
 import com.salawat.app.data.DailySchedule
-import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.PrayerLog
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
-import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.UpcomingSchedule
 import com.salawat.app.widget.DayLandscapeBitmapRenderer
 import com.salawat.app.widget.DayLandscapeWidgetStateResolver
@@ -22,18 +20,11 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 class DayLandscapeWidgetTest {
 
-    private val dummyRule = PrayerScoringRule(
-        maxPoints = 100,
-        minPoints = 20,
-        graceMinutes = 15,
-        curve = DecayCurve.Linear
-    )
-
     private fun makeUpcoming(
         date: String = "2026-12-20",
         timezone: String = "Asia/Amman",
         offset: String = "+03:00",
-        loggedPrayers: Map<PrayerName, Int> = emptyMap()
+        loggedPrayers: Map<PrayerName, Boolean> = emptyMap() // prayer -> isLate
     ): UpcomingSchedule {
         val windows = mapOf(
             PrayerName.FAJR to ("05:00" to "06:30"),
@@ -46,11 +37,10 @@ class DayLandscapeWidgetTest {
             val (start, end) = windows.getValue(prayer)
             val startIso = "${date}T$start:00$offset"
             val endIso = "${date}T$end:00$offset"
-            val pts = loggedPrayers[prayer]
-            val log = pts?.let {
+            val isLate = loggedPrayers[prayer]
+            val log = isLate?.let { late ->
                 PrayerLog(
                     id = "log-${prayer.apiKey}",
-                    groupId = "g1",
                     userId = "u1",
                     prayerDate = date,
                     prayer = prayer,
@@ -58,28 +48,25 @@ class DayLandscapeWidgetTest {
                     loggedAt = startIso,
                     windowStart = startIso,
                     windowEnd = endIso,
-                    points = it,
-                    isLate = false
+                    isLate = late
                 )
             }
             PrayerScheduleItem(
                 prayer = prayer,
                 windowStart = startIso,
                 windowEnd = endIso,
-                rule = dummyRule,
                 log = log
             )
         }
         return UpcomingSchedule(
-            groupId = "g1",
-            groupName = "Family",
+            locationConfigured = true,
             timezone = timezone,
             days = listOf(
                 DailySchedule(
-                    groupId = "g1",
+                    locationConfigured = true,
                     date = date,
                     timezone = timezone,
-                    latePoints = 10,
+                    location = null,
                     prayers = prayers
                 )
             )
@@ -119,12 +106,32 @@ class DayLandscapeWidgetTest {
     }
 
     @Test
-    fun resolvesDailyScoreProgressAndActiveCountdown() {
+    fun unconfiguredLocationPromptsUserWithoutPollingNetwork() {
+        val nowMs = Instant.parse("2026-12-20T12:30:00+03:00").toEpochMilli()
+        val unconfigured = UpcomingSchedule(
+            locationConfigured = false,
+            timezone = null,
+            days = emptyList()
+        )
+        val model = DayLandscapeWidgetStateResolver.resolve(
+            upcoming = unconfigured,
+            nowMillis = nowMs,
+            isSignedIn = true,
+            fallbackZoneId = ZoneId.of("Asia/Amman")
+        )
+
+        assertEquals("Tap to set your prayer location", model.emptyMessage)
+        assertFalse(model.needsNetworkRefresh)
+        assertEquals("Dhuhr", model.frame.phaseLabel)
+    }
+
+    @Test
+    fun resolvesDailyProgressSummaryAndActiveCountdown() {
         val upcoming = makeUpcoming(
             loggedPrayers = mapOf(
-                PrayerName.FAJR to 100,
-                PrayerName.DHUHR to 95,
-                PrayerName.ASR to 90
+                PrayerName.FAJR to false,
+                PrayerName.DHUHR to false,
+                PrayerName.ASR to true
             )
         )
         val nowMs = Instant.parse("2026-12-20T16:15:00+03:00").toEpochMilli()
@@ -136,12 +143,13 @@ class DayLandscapeWidgetTest {
 
         assertNull(model.emptyMessage)
         assertFalse(model.needsNetworkRefresh)
-        assertEquals(285, model.totalPointsToday)
         assertEquals(3, model.completedCount)
+        assertEquals(2, model.onTimeCount)
+        assertEquals(1, model.lateCount)
+        assertEquals("2 on time · 1 late", model.progressSummary)
         assertEquals("Asr • 1h 45m left", model.statusPillText)
         assertEquals("Asr Golden", model.frame.phaseLabel)
         assertEquals("16:15", model.localClock)
-        assertEquals("g1", model.groupId)
     }
 
     @Test
@@ -156,9 +164,7 @@ class DayLandscapeWidgetTest {
             m1.nextRefreshAtMillis
         )
 
-        // 17:52 -> Maghrib transition at 18:00 is earlier than 18:00 quarter-hour (equal),
-        // test 19:12 where Isha at 19:20 is earlier than 19:15? No, 19:15 is earlier;
-        // test 19:16 where Isha at 19:20 is earlier than 19:30 quarter-hour!
+        // 19:16 -> Isha at 19:20 is earlier than 19:30 quarter-hour
         val at1916 = Instant.parse("2026-12-20T19:16:00+03:00").toEpochMilli()
         val m2 = DayLandscapeWidgetStateResolver.resolve(upcoming, at1916, isSignedIn = true)
         assertEquals(

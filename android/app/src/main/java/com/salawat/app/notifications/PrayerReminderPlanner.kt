@@ -17,8 +17,6 @@ private const val MIN_REMAINING_MILLIS_TO_NOTIFY = 10_000L
 
 data class PlannedReminder(
     val requestCode: Int,
-    val groupId: String,
-    val groupName: String,
     val prayerDate: String,
     val prayer: PrayerName,
     val windowStartMillis: Long,
@@ -46,11 +44,10 @@ fun computeReminderTriggerMillis(
 }
 
 fun stableReminderRequestCode(
-    groupId: String,
     prayerDate: String,
     prayer: PrayerName
 ): Int {
-    val raw = "$groupId|$prayerDate|${prayer.apiKey}".hashCode()
+    val raw = "user|$prayerDate|${prayer.apiKey}".hashCode()
     val positive = (abs(raw.toLong()) % 900_000L).toInt() + 10_000
     return if (positive == RESERVED_DAILY_REFRESH_CODE) positive + 1 else positive
 }
@@ -64,10 +61,15 @@ fun planUpcomingReminders(
     minutesBeforeEnd: Int,
     nowMillis: Long
 ): List<PlannedReminder> {
+    if (!upcoming.locationConfigured) return emptyList()
     val planned = mutableListOf<PlannedReminder>()
     val clamped = clampReminderMinutes(minutesBeforeEnd)
 
     for (day in upcoming.days) {
+        if (!day.locationConfigured) continue
+        val resolvedTz = day.timezone?.takeIf { it.isNotBlank() }
+            ?: upcoming.timezone?.takeIf { it.isNotBlank() }
+            ?: ZoneId.systemDefault().id
         for (item in day.prayers) {
             if (item.log != null) continue
             val startMillis = parseIsoMillis(item.windowStart) ?: continue
@@ -79,15 +81,13 @@ fun planUpcomingReminders(
 
             planned.add(
                 PlannedReminder(
-                    requestCode = stableReminderRequestCode(upcoming.groupId, day.date, item.prayer),
-                    groupId = upcoming.groupId,
-                    groupName = upcoming.groupName,
+                    requestCode = stableReminderRequestCode(day.date, item.prayer),
                     prayerDate = day.date,
                     prayer = item.prayer,
                     windowStartMillis = startMillis,
                     windowEndMillis = endMillis,
                     triggerAtMillis = triggerMillis,
-                    timezone = day.timezone.ifBlank { upcoming.timezone }
+                    timezone = resolvedTz
                 )
             )
         }
@@ -126,12 +126,11 @@ fun earlierTimeActionRequestCode(notificationId: Int): Int = notificationId + 2_
 
 fun formatLoggedNotificationTitle(
     prayer: PrayerName,
-    points: Int,
     isLate: Boolean
 ): String = if (isLate) {
-    "${prayer.label} logged (late) · +$points pts"
+    "${prayer.label} logged (late)"
 } else {
-    "${prayer.label} logged · +$points pts"
+    "${prayer.label} logged"
 }
 
 fun formatLoggedNotificationBody(

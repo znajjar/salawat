@@ -29,9 +29,8 @@ class MainActivity : ComponentActivity() {
             if (intent.action != PrayerReminderNotifications.ACTION_PRAYER_LOGGED_FROM_NOTIFICATION) {
                 return
             }
-            val groupId = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_GROUP_ID)
             val prayerDate = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_PRAYER_DATE)
-            viewModel.refreshScheduleIfGroupMatches(groupId, prayerDate)
+            viewModel.refreshScheduleIfDateMatches(prayerDate)
         }
     }
 
@@ -101,13 +100,11 @@ class MainActivity : ComponentActivity() {
         }
 
         val openToday = intent.getBooleanExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, false)
-        val openGroupId = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_GROUP_ID)
         val prayerDate = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_PRAYER_DATE)
         val pickTimePrayer = intent.getStringExtra(PrayerReminderNotifications.EXTRA_PICK_TIME_PRAYER)
 
-        if (openToday || !openGroupId.isNullOrBlank() || !pickTimePrayer.isNullOrBlank()) {
+        if (openToday || !pickTimePrayer.isNullOrBlank()) {
             viewModel.handleNotificationIntent(
-                groupId = openGroupId,
                 openToday = openToday,
                 prayerDate = prayerDate,
                 pickTimePrayerKey = pickTimePrayer

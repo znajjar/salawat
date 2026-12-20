@@ -9,9 +9,11 @@ export { InstallBanner, type InstallBannerProps } from './InstallBanner';
 export { InstallGuideModal, type InstallGuideModalProps } from './InstallGuideModal';
 export {
   LocationEditor,
+  TimezonePickerField,
   parseCoordinateInput,
   type LocationEditorProps,
   type LocationEditorValue,
+  type TimezonePickerFieldProps,
 } from './LocationEditor';
 export {
   ReminderSettingsCard,

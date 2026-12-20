@@ -20,21 +20,18 @@ export type NotificationActionType =
   | typeof NOTIFICATION_ACTION_EARLIER_TIME;
 
 export interface ParsedReminderNotificationAction {
-  groupId: string | null;
   prayerDate: string | null;
   prayer: PrayerName | null;
   action: NotificationActionType | null;
 }
 
 export function buildReminderActionUrl(params: {
-  groupId: string;
   prayerDate?: string | null;
   prayer?: PrayerName | null;
   action?: NotificationActionType | null;
 }): string {
   const search = new URLSearchParams();
   search.set('tab', 'today');
-  search.set('group', params.groupId);
   if (params.prayerDate) search.set('date', params.prayerDate);
   if (params.prayer) search.set('prayer', params.prayer);
   if (params.action) search.set('action', params.action);
@@ -50,7 +47,6 @@ export function parsePrayerNameParam(raw: string | null | undefined): PrayerName
 export function parseReminderNotificationQuery(
   search: URLSearchParams
 ): ParsedReminderNotificationAction {
-  const groupId = search.get('group')?.trim() || null;
   const rawDate = search.get('date')?.trim() || null;
   const prayerDate = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
   const prayer = parsePrayerNameParam(search.get('prayer'));
@@ -60,7 +56,7 @@ export function parseReminderNotificationQuery(
       ? rawAction
       : null;
 
-  return { groupId, prayerDate, prayer, action };
+  return { prayerDate, prayer, action };
 }
 
 const MIN_REMAINING_MS_TO_NOTIFY = 10_000;
@@ -77,7 +73,6 @@ export interface NotificationCapabilities {
 
 export interface DueForegroundReminder {
   key: string;
-  groupId: string;
   prayerDate: string;
   prayer: PrayerName;
   remainingMinutes: number;
@@ -151,6 +146,10 @@ export function findDueForegroundReminders(
   nowMs: number,
   alreadyNotifiedKeys: ReadonlySet<string>
 ): DueForegroundReminder[] {
+  if (!schedule.location_configured || !schedule.timezone) {
+    return [];
+  }
+
   const due: DueForegroundReminder[] = [];
 
   for (const item of schedule.prayers) {
@@ -169,7 +168,7 @@ export function findDueForegroundReminders(
       continue;
     }
 
-    const key = `${schedule.group_id}:${schedule.date}:${item.prayer}`;
+    const key = `${schedule.date}:${item.prayer}`;
     if (alreadyNotifiedKeys.has(key)) continue;
 
     const remainingMinutes = Math.max(1, Math.ceil(remainingMs / 60_000));
@@ -178,14 +177,13 @@ export function findDueForegroundReminders(
 
     due.push({
       key,
-      groupId: schedule.group_id,
       prayerDate: schedule.date,
       prayer: item.prayer,
       remainingMinutes,
       title: `${prayerLabel} ends in ${remainingMinutes} min`,
       body: `${prayerLabel} window ends at ${endFormatted}. Pray and log it before time runs out.`,
-      tag: `salawat-reminder-${schedule.group_id}-${schedule.date}-${item.prayer}`,
-      url: `/?tab=today&group=${encodeURIComponent(schedule.group_id)}`,
+      tag: `salawat-reminder-${schedule.date}-${item.prayer}`,
+      url: buildReminderActionUrl({ prayerDate: schedule.date }),
     });
   }
 
@@ -349,7 +347,6 @@ export async function showLocalBrowserNotification(
   tag: string,
   url = '/?tab=today',
   prayerContext?: {
-    groupId: string;
     prayerDate: string;
     prayer: PrayerName;
   }
@@ -373,7 +370,6 @@ export async function showLocalBrowserNotification(
         tag,
         data: {
           url,
-          groupId: prayerContext?.groupId ?? null,
           prayerDate: prayerContext?.prayerDate ?? null,
           prayer: prayerContext?.prayer ?? null,
         },

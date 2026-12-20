@@ -18,7 +18,6 @@ import com.salawat.app.data.PrayerName
 
 object PrayerReminderNotifications {
     const val CHANNEL_ID = "salawat_prayer_reminders"
-    const val EXTRA_OPEN_GROUP_ID = "extra_open_group_id"
     const val EXTRA_OPEN_TODAY = "extra_open_today"
     const val EXTRA_OPEN_PRAYER_DATE = "extra_open_prayer_date"
     const val EXTRA_PICK_TIME_PRAYER = "extra_pick_time_prayer"
@@ -65,7 +64,6 @@ object PrayerReminderNotifications {
     fun showPrayerReminder(
         context: Context,
         notificationId: Int,
-        groupId: String,
         prayerDate: String,
         prayer: PrayerName,
         timezone: String,
@@ -79,7 +77,6 @@ object PrayerReminderNotifications {
         val contentIntent = buildOpenTodayPendingIntent(
             context = context,
             requestCode = notificationId,
-            groupId = groupId,
             prayerDate = prayerDate,
             pickTimePrayer = null,
             dismissNotificationId = notificationId
@@ -87,7 +84,6 @@ object PrayerReminderNotifications {
 
         val prayedNowIntent = Intent(context, PrayerReminderActionReceiver::class.java).apply {
             action = PrayerReminderActionReceiver.ACTION_PRAYED_NOW
-            putExtra(PrayerReminderScheduler.EXTRA_GROUP_ID, groupId)
             putExtra(PrayerReminderScheduler.EXTRA_PRAYER_DATE, prayerDate)
             putExtra(PrayerReminderScheduler.EXTRA_PRAYER_API_KEY, prayer.apiKey)
             putExtra(PrayerReminderScheduler.EXTRA_TIMEZONE, timezone)
@@ -103,7 +99,6 @@ object PrayerReminderNotifications {
         val earlierTimePendingIntent = buildOpenTodayPendingIntent(
             context = context,
             requestCode = earlierTimeActionRequestCode(notificationId),
-            groupId = groupId,
             prayerDate = prayerDate,
             pickTimePrayer = prayer,
             dismissNotificationId = notificationId
@@ -133,7 +128,6 @@ object PrayerReminderNotifications {
     fun showLoggedConfirmation(
         context: Context,
         notificationId: Int,
-        groupId: String,
         prayerDate: String,
         title: String,
         body: String
@@ -144,7 +138,6 @@ object PrayerReminderNotifications {
         val contentIntent = buildOpenTodayPendingIntent(
             context = context,
             requestCode = notificationId,
-            groupId = groupId,
             prayerDate = prayerDate,
             pickTimePrayer = null,
             dismissNotificationId = notificationId
@@ -204,14 +197,12 @@ object PrayerReminderNotifications {
     private fun buildOpenTodayPendingIntent(
         context: Context,
         requestCode: Int,
-        groupId: String,
         prayerDate: String,
         pickTimePrayer: PrayerName?,
         dismissNotificationId: Int
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(EXTRA_OPEN_GROUP_ID, groupId)
             putExtra(EXTRA_OPEN_TODAY, true)
             putExtra(EXTRA_OPEN_PRAYER_DATE, prayerDate)
             putExtra(EXTRA_DISMISS_NOTIFICATION_ID, dismissNotificationId)

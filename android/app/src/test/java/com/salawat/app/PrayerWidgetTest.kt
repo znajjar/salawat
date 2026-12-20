@@ -1,11 +1,9 @@
 package com.salawat.app
 
 import com.salawat.app.data.DailySchedule
-import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.PrayerLog
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
-import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.UpcomingSchedule
 import com.salawat.app.widget.PrayerWidgetConfig
 import com.salawat.app.widget.PrayerWidgetStateResolver
@@ -26,11 +24,9 @@ import java.time.Instant
 class PrayerWidgetTest {
 
     private fun sampleUpcoming(fajrLogged: Boolean = true): UpcomingSchedule {
-        val rule = PrayerScoringRule(100, 20, 15, DecayCurve.Linear)
         val fajrLog = if (fajrLogged) {
             PrayerLog(
                 id = "log-1",
-                groupId = "g1",
                 userId = "u1",
                 prayerDate = "2026-12-20",
                 prayer = PrayerName.FAJR,
@@ -38,7 +34,6 @@ class PrayerWidgetTest {
                 loggedAt = "2026-12-20T04:55:00Z",
                 windowStart = "2026-12-20T04:45:00Z",
                 windowEnd = "2026-12-20T06:20:00Z",
-                points = 100,
                 isLate = false
             )
         } else {
@@ -48,21 +43,20 @@ class PrayerWidgetTest {
         // Europe/Warsaw (+01:00 in winter):
         // Fajr 05:45-07:20, Dhuhr 11:34-13:20, Asr 13:20-15:25, Maghrib 15:25-17:10, Isha 17:10-next 05:45
         val day = DailySchedule(
-            groupId = "g1",
+            locationConfigured = true,
             date = "2026-12-20",
             timezone = "Europe/Warsaw",
-            latePoints = 0,
+            location = null,
             prayers = listOf(
-                PrayerScheduleItem(PrayerName.FAJR, "2026-12-20T04:45:00Z", "2026-12-20T06:20:00Z", rule, fajrLog),
-                PrayerScheduleItem(PrayerName.DHUHR, "2026-12-20T10:34:00Z", "2026-12-20T12:20:00Z", rule, null),
-                PrayerScheduleItem(PrayerName.ASR, "2026-12-20T12:20:00Z", "2026-12-20T14:25:00Z", rule, null),
-                PrayerScheduleItem(PrayerName.MAGHRIB, "2026-12-20T14:25:00Z", "2026-12-20T16:10:00Z", rule, null),
-                PrayerScheduleItem(PrayerName.ISHA, "2026-12-20T16:10:00Z", "2026-12-21T04:45:00Z", rule, null)
+                PrayerScheduleItem(PrayerName.FAJR, "2026-12-20T04:45:00Z", "2026-12-20T06:20:00Z", fajrLog),
+                PrayerScheduleItem(PrayerName.DHUHR, "2026-12-20T10:34:00Z", "2026-12-20T12:20:00Z", null),
+                PrayerScheduleItem(PrayerName.ASR, "2026-12-20T12:20:00Z", "2026-12-20T14:25:00Z", null),
+                PrayerScheduleItem(PrayerName.MAGHRIB, "2026-12-20T14:25:00Z", "2026-12-20T16:10:00Z", null),
+                PrayerScheduleItem(PrayerName.ISHA, "2026-12-20T16:10:00Z", "2026-12-21T04:45:00Z", null)
             )
         )
         return UpcomingSchedule(
-            groupId = "g1",
-            groupName = "Family",
+            locationConfigured = true,
             timezone = "Europe/Warsaw",
             days = listOf(day)
         )
@@ -146,7 +140,7 @@ class PrayerWidgetTest {
     }
 
     @Test
-    fun handlesSignedOutAndEmptyCacheStates() {
+    fun handlesSignedOutEmptyCacheAndUnconfiguredLocationStates() {
         val signedOut = PrayerWidgetStateResolver.resolve(
             upcoming = sampleUpcoming(),
             config = PrayerWidgetConfig(),
@@ -164,6 +158,15 @@ class PrayerWidgetTest {
         )
         assertNotNull(emptyCache.emptyMessage)
         assertTrue(emptyCache.needsNetworkRefresh)
+
+        val unconfigured = PrayerWidgetStateResolver.resolve(
+            upcoming = UpcomingSchedule(locationConfigured = false, timezone = null, days = emptyList()),
+            config = PrayerWidgetConfig(),
+            nowMillis = Instant.parse("2026-12-20T11:00:00Z").toEpochMilli(),
+            isSignedIn = true
+        )
+        assertEquals("Tap to set your prayer location", unconfigured.emptyMessage)
+        assertFalse(unconfigured.needsNetworkRefresh)
     }
 
     @Test

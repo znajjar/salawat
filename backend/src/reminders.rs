@@ -20,9 +20,6 @@ const MIN_REMAINING_SECS_TO_NOTIFY: i64 = 10;
 
 #[derive(Debug, Clone)]
 pub struct DueReminder {
-    pub group_id: String,
-    pub group_name: String,
-    pub include_group_name: bool,
     pub user_id: String,
     pub prayer_date: String,
     pub prayer: PrayerName,
@@ -61,14 +58,7 @@ pub fn evaluate_reminder_trigger(
 
 pub fn build_reminder_payload(reminder: &DueReminder) -> PushNotificationPayload {
     let prayer_label = reminder.prayer.label();
-    let title = if reminder.include_group_name {
-        format!(
-            "{prayer_label} ends in {} min · {}",
-            reminder.remaining_minutes, reminder.group_name
-        )
-    } else {
-        format!("{prayer_label} ends in {} min", reminder.remaining_minutes)
-    };
+    let title = format!("{prayer_label} ends in {} min", reminder.remaining_minutes);
 
     let end_local_hm = reminder
         .window_end
@@ -78,80 +68,71 @@ pub fn build_reminder_payload(reminder: &DueReminder) -> PushNotificationPayload
         "{prayer_label} window ends at {end_local_hm}. Pray and log it before time runs out."
     );
     let tag = format!(
-        "salawat-reminder-{}-{}-{}",
-        reminder.group_id,
+        "salawat-reminder-{}-{}",
         reminder.prayer_date,
         reminder.prayer.as_str()
     );
-    let url = format!("/?tab=today&group={}", reminder.group_id);
+    let url = "/?tab=today".to_string();
 
     PushNotificationPayload {
         title,
         body,
         tag,
         url,
-        group_id: Some(reminder.group_id.clone()),
         prayer: Some(reminder.prayer),
         prayer_date: Some(reminder.prayer_date.clone()),
         window_end: Some(reminder.window_end.to_rfc3339()),
     }
 }
 
-struct CandidateMembership {
-    group_id: String,
-    group_name: String,
+struct CandidateUser {
     user_id: String,
     minutes_before_end: u32,
     latitude: f64,
     longitude: f64,
     timezone: String,
-    method: String,
-    madhab: String,
-    user_group_count: i64,
+    method: Option<String>,
+    madhab: Option<String>,
 }
 
-/// Scans all users with reminders enabled and at least one active Web Push subscription,
-/// returning unlogged, unsent prayer reminders whose lead-time window is currently due.
+/// Scans all users with reminders enabled, a configured personal prayer location,
+/// and at least one active Web Push subscription, returning unlogged, unsent
+/// prayer reminders whose lead-time window is currently due. Works with 0+ groups.
 pub fn collect_due_reminders(
     conn: &Connection,
     now: DateTime<Utc>,
 ) -> Result<Vec<DueReminder>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT gm.group_id,
-                g.name,
-                gm.user_id,
+        "SELECT u.id,
                 u.reminder_minutes_before_end,
-                COALESCE(gm.latitude, g.latitude),
-                COALESCE(gm.longitude, g.longitude),
-                COALESCE(gm.timezone, g.timezone),
-                COALESCE(gm.calculation_method, g.calculation_method),
-                COALESCE(gm.madhab, g.madhab),
-                (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.user_id = u.id) AS user_group_count
-         FROM group_members gm
-         JOIN groups g ON g.id = gm.group_id
-         JOIN users u ON u.id = gm.user_id
+                u.latitude,
+                u.longitude,
+                u.timezone,
+                u.calculation_method,
+                u.madhab
+         FROM users u
          WHERE u.reminder_enabled != 0
+           AND u.latitude IS NOT NULL
+           AND u.longitude IS NOT NULL
+           AND u.timezone IS NOT NULL
            AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = u.id)",
     )?;
 
-    let candidates: Vec<CandidateMembership> = stmt
+    let candidates: Vec<CandidateUser> = stmt
         .query_map([], |row| {
-            let raw_mins: i64 = row.get(3)?;
+            let raw_mins: i64 = row.get(1)?;
             let clamped = raw_mins.clamp(
                 i64::from(MIN_REMINDER_MINUTES),
                 i64::from(MAX_REMINDER_MINUTES),
             ) as u32;
-            Ok(CandidateMembership {
-                group_id: row.get(0)?,
-                group_name: row.get(1)?,
-                user_id: row.get(2)?,
+            Ok(CandidateUser {
+                user_id: row.get(0)?,
                 minutes_before_end: clamped,
-                latitude: row.get(4)?,
-                longitude: row.get(5)?,
-                timezone: row.get(6)?,
-                method: row.get(7)?,
-                madhab: row.get(8)?,
-                user_group_count: row.get(9)?,
+                latitude: row.get(2)?,
+                longitude: row.get(3)?,
+                timezone: row.get(4)?,
+                method: row.get(5)?,
+                madhab: row.get(6)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -162,9 +143,16 @@ pub fn collect_due_reminders(
         let Ok(tz) = c.timezone.parse::<chrono_tz::Tz>() else {
             continue;
         };
-        let method =
-            CalculationMethodDto::parse(&c.method).unwrap_or(CalculationMethodDto::MuslimWorldLeague);
-        let madhab = MadhabDto::parse(&c.madhab).unwrap_or(MadhabDto::Shafi);
+        let method = c
+            .method
+            .as_deref()
+            .and_then(CalculationMethodDto::parse)
+            .unwrap_or(CalculationMethodDto::MuslimWorldLeague);
+        let madhab = c
+            .madhab
+            .as_deref()
+            .and_then(MadhabDto::parse)
+            .unwrap_or(MadhabDto::Shafi);
 
         let local_today = now.with_timezone(&tz).date_naive();
         // Check both yesterday and today so post-midnight Isha (which ends at next day's Fajr)
@@ -192,8 +180,8 @@ pub fn collect_due_reminders(
                 let already_logged: Option<String> = conn
                     .query_row(
                         "SELECT id FROM prayer_logs
-                         WHERE group_id = ?1 AND user_id = ?2 AND prayer_date = ?3 AND prayer = ?4",
-                        rusqlite::params![c.group_id, c.user_id, date_str, w.prayer.as_str()],
+                         WHERE user_id = ?1 AND prayer_date = ?2 AND prayer = ?3",
+                        rusqlite::params![c.user_id, date_str, w.prayer.as_str()],
                         |row| row.get(0),
                     )
                     .optional()?;
@@ -204,8 +192,8 @@ pub fn collect_due_reminders(
                 let already_sent: Option<String> = conn
                     .query_row(
                         "SELECT sent_at FROM sent_reminders
-                         WHERE group_id = ?1 AND user_id = ?2 AND prayer_date = ?3 AND prayer = ?4",
-                        rusqlite::params![c.group_id, c.user_id, date_str, w.prayer.as_str()],
+                         WHERE user_id = ?1 AND prayer_date = ?2 AND prayer = ?3",
+                        rusqlite::params![c.user_id, date_str, w.prayer.as_str()],
                         |row| row.get(0),
                     )
                     .optional()?;
@@ -214,9 +202,6 @@ pub fn collect_due_reminders(
                 }
 
                 due.push(DueReminder {
-                    group_id: c.group_id.clone(),
-                    group_name: c.group_name.clone(),
-                    include_group_name: c.user_group_count > 1,
                     user_id: c.user_id.clone(),
                     prayer_date: date_str.clone(),
                     prayer: w.prayer,
@@ -287,10 +272,9 @@ pub async fn run_reminder_tick(state: &AppState, now: DateTime<Utc>) -> Result<u
         // Claim row before sending to guarantee at-most-once delivery even across concurrent ticks.
         let claimed = state.db.with_conn(|conn| {
             let changed = conn.execute(
-                "INSERT OR IGNORE INTO sent_reminders (group_id, user_id, prayer_date, prayer, sent_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR IGNORE INTO sent_reminders (user_id, prayer_date, prayer, sent_at)
+                 VALUES (?1, ?2, ?3, ?4)",
                 rusqlite::params![
-                    reminder.group_id,
                     reminder.user_id,
                     reminder.prayer_date,
                     reminder.prayer.as_str(),
@@ -353,9 +337,8 @@ pub async fn run_reminder_tick(state: &AppState, now: DateTime<Utc>) -> Result<u
             let _ = state.db.with_conn(|conn| {
                 conn.execute(
                     "DELETE FROM sent_reminders
-                     WHERE group_id = ?1 AND user_id = ?2 AND prayer_date = ?3 AND prayer = ?4",
+                     WHERE user_id = ?1 AND prayer_date = ?2 AND prayer = ?3",
                     rusqlite::params![
-                        reminder.group_id,
                         reminder.user_id,
                         reminder.prayer_date,
                         reminder.prayer.as_str()
@@ -415,7 +398,6 @@ pub fn load_user_reminder_settings(
 mod tests {
     use super::*;
     use crate::db::Db;
-    use crate::models::GroupScoringConfig;
     use chrono::TimeZone;
 
     #[test]
@@ -463,10 +445,9 @@ mod tests {
     }
 
     #[test]
-    fn collect_due_reminders_handles_unlogged_logged_sent_and_post_midnight_isha() {
+    fn collect_due_reminders_works_for_zero_group_user_and_skips_unconfigured_location() {
         let db = Db::open(":memory:").unwrap();
         let tz: chrono_tz::Tz = "Asia/Amman".parse().unwrap();
-        let scoring_json = serde_json::to_string(&GroupScoringConfig::default()).unwrap();
 
         let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
         let windows = compute_day_windows(
@@ -482,19 +463,16 @@ mod tests {
         let isha = &windows[4];
 
         db.with_conn(|conn| {
+            // Solo user with 0 groups and a configured personal location
             conn.execute(
-                "INSERT INTO users (id, google_sub, email, display_name, reminder_enabled, reminder_minutes_before_end, created_at)
-                 VALUES ('u1', 'dev:u1', 'u1@example.com', 'Ahmad', 1, 20, '2026-12-01T00:00:00Z')",
+                "INSERT INTO users (id, google_sub, email, display_name, reminder_enabled, reminder_minutes_before_end, latitude, longitude, timezone, calculation_method, madhab, created_at)
+                 VALUES ('u1', 'dev:u1', 'u1@example.com', 'Ahmad', 1, 20, 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', '2026-12-01T00:00:00Z')",
                 [],
             )?;
+            // Second user with reminders enabled + subscription, but NO location configured -> skipped
             conn.execute(
-                "INSERT INTO groups (id, name, created_by, latitude, longitude, timezone, calculation_method, madhab, scoring_config_json, created_at)
-                 VALUES ('g1', 'Family', 'u1', 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', ?1, '2026-12-01T00:00:00Z')",
-                rusqlite::params![scoring_json],
-            )?;
-            conn.execute(
-                "INSERT INTO group_members (group_id, user_id, role, joined_at)
-                 VALUES ('g1', 'u1', 'admin', '2026-12-01T00:00:00Z')",
+                "INSERT INTO users (id, google_sub, email, display_name, reminder_enabled, reminder_minutes_before_end, created_at)
+                 VALUES ('u2', 'dev:u2', 'u2@example.com', 'Unconfigured', 1, 20, '2026-12-01T00:00:00Z')",
                 [],
             )?;
             conn.execute(
@@ -502,26 +480,36 @@ mod tests {
                  VALUES ('ps1', 'u1', 'https://web.push.apple.com/Qtest', 'p256dh', 'auth', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
                 [],
             )?;
+            conn.execute(
+                "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at, updated_at)
+                 VALUES ('ps2', 'u2', 'https://web.push.apple.com/Qtest2', 'p256dh', 'auth', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
             Ok(())
         })
         .unwrap();
 
-        // 1. 20 minutes before Asr ends -> due for Asr!
+        // 1. 20 minutes before Asr ends -> due for Asr (even with 0 groups)!
         let asr_trigger = asr.window_end - Duration::minutes(20);
         let due = db
             .with_conn(|conn| collect_due_reminders(conn, asr_trigger))
             .unwrap();
         assert_eq!(due.len(), 1);
+        assert_eq!(due[0].user_id, "u1");
         assert_eq!(due[0].prayer, PrayerName::Asr);
         assert_eq!(due[0].prayer_date, "2026-12-19");
         assert_eq!(due[0].remaining_minutes, 20);
-        assert!(!due[0].include_group_name);
+
+        let payload = build_reminder_payload(&due[0]);
+        assert_eq!(payload.title, "Asr ends in 20 min");
+        assert_eq!(payload.tag, "salawat-reminder-2026-12-19-asr");
+        assert_eq!(payload.url, "/?tab=today");
 
         // 2. Once logged, Asr reminder must NOT be collected!
         db.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO prayer_logs (id, group_id, user_id, prayer_date, prayer, prayed_at, logged_at, window_start, window_end, points, is_late)
-                 VALUES ('l1', 'g1', 'u1', '2026-12-19', 'asr', ?1, ?1, ?2, ?3, 90, 0)",
+                "INSERT INTO prayer_logs (id, user_id, prayer_date, prayer, prayed_at, logged_at, window_start, window_end, is_late)
+                 VALUES ('l1', 'u1', '2026-12-19', 'asr', ?1, ?1, ?2, ?3, 0)",
                 rusqlite::params![
                     asr.window_start.to_rfc3339(),
                     asr.window_start.to_rfc3339(),
@@ -555,8 +543,8 @@ mod tests {
         // 4. Once marked sent in sent_reminders, must not duplicate!
         db.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO sent_reminders (group_id, user_id, prayer_date, prayer, sent_at)
-                 VALUES ('g1', 'u1', '2026-12-19', 'isha', ?1)",
+                "INSERT INTO sent_reminders (user_id, prayer_date, prayer, sent_at)
+                 VALUES ('u1', '2026-12-19', 'isha', ?1)",
                 rusqlite::params![isha_trigger.to_rfc3339()],
             )?;
             Ok(())

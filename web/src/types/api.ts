@@ -104,11 +104,25 @@ export interface InvitePreviewResponse {
   reason: 'revoked' | 'expired' | 'max_uses' | string | null;
 }
 
+export interface UserLocationDto {
+  latitude: number;
+  longitude: number;
+  timezone: string;
+  calculation_method: CalculationMethod;
+  madhab: Madhab;
+}
+
+export interface UserLocationResponse {
+  configured: boolean;
+  location: UserLocationDto | null;
+}
+
 export interface UserDto {
   id: string;
   email: string | null;
   display_name: string;
   avatar_url: string | null;
+  location: UserLocationDto | null;
 }
 
 export interface AuthResponse {
@@ -137,17 +151,6 @@ export interface GroupSummaryDto {
   role: MemberRole;
   member_count: number;
   timezone: string;
-  calculation_method: CalculationMethod;
-  madhab: Madhab;
-}
-
-export interface EffectiveLocationDto {
-  uses_group_default: boolean;
-  latitude: number;
-  longitude: number;
-  timezone: string;
-  calculation_method: CalculationMethod;
-  madhab: Madhab;
 }
 
 export interface GroupMemberDto {
@@ -157,21 +160,15 @@ export interface GroupMemberDto {
   avatar_url: string | null;
   role: MemberRole;
   joined_at: string;
-  timezone: string;
-  has_custom_location: boolean;
+  timezone: string | null;
 }
 
 export interface GroupDetailDto {
   id: string;
   name: string;
-  latitude: number;
-  longitude: number;
   timezone: string;
-  calculation_method: CalculationMethod;
-  madhab: Madhab;
   scoring_config: GroupScoringConfig;
   my_role: MemberRole;
-  my_location: EffectiveLocationDto;
   members: GroupMemberDto[];
 }
 
@@ -191,7 +188,6 @@ export interface InviteDto {
 
 export interface PrayerLogDto {
   id: string;
-  group_id: string;
   user_id: string;
   prayer_date: string;
   prayer: PrayerName;
@@ -199,24 +195,30 @@ export interface PrayerLogDto {
   logged_at: string;
   window_start: string;
   window_end: string;
-  points: number;
   is_late: boolean;
 }
 
-export interface PrayerScheduleItemDto {
+export interface PrayerWindowDto {
   prayer: PrayerName;
   window_start: string;
   window_end: string;
-  rule: PrayerScoringRule;
   log: PrayerLogDto | null;
 }
 
+export type PrayerScheduleItemDto = PrayerWindowDto;
+
 export interface DailyScheduleResponse {
-  group_id: string;
+  location_configured: boolean;
   date: string;
-  timezone: string;
-  late_points: number;
-  prayers: PrayerScheduleItemDto[];
+  timezone: string | null;
+  location: UserLocationDto | null;
+  prayers: PrayerWindowDto[];
+}
+
+export interface UpcomingScheduleResponse {
+  location_configured: boolean;
+  timezone: string | null;
+  days: DailyScheduleResponse[];
 }
 
 export interface LeaderboardEntryDto {
@@ -243,30 +245,16 @@ export interface LeaderboardResponse {
 
 export interface CreateGroupRequest {
   name: string;
-  latitude: number;
-  longitude: number;
-  timezone: string;
-  calculation_method: CalculationMethod;
-  madhab: Madhab;
+  timezone?: string;
   scoring_config?: GroupScoringConfig;
 }
 
 export interface UpdateGroupRequest {
   name?: string;
-  latitude?: number;
-  longitude?: number;
   timezone?: string;
-  calculation_method?: CalculationMethod;
-  madhab?: Madhab;
 }
 
-export interface UpdateMyLocationRequest {
-  latitude: number;
-  longitude: number;
-  timezone: string;
-  calculation_method: CalculationMethod;
-  madhab: Madhab;
-}
+export type UpdateMyLocationRequest = UserLocationDto;
 
 export interface LogPrayerRequest {
   prayer_date: string;

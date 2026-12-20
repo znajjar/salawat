@@ -11,7 +11,7 @@ use tokio::sync::RwLock;
 
 use crate::db::Db;
 use crate::error::AppError;
-use crate::models::UserDto;
+use crate::models::{CalculationMethodDto, MadhabDto, UserDto, UserLocationDto};
 use crate::routes::AppState;
 
 const GOOGLE_JWKS_URL: &str = "https://www.googleapis.com/oauth2/v3/certs";
@@ -175,6 +175,42 @@ pub fn create_session(db: &Db, user_id: &str) -> Result<String, AppError> {
     Ok(token)
 }
 
+pub fn user_location_from_columns(
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    timezone: Option<String>,
+    calculation_method: Option<String>,
+    madhab: Option<String>,
+) -> Option<UserLocationDto> {
+    let (Some(lat), Some(lon), Some(tz_raw)) = (latitude, longitude, timezone) else {
+        return None;
+    };
+    if !lat.is_finite()
+        || !(-90.0..=90.0).contains(&lat)
+        || !lon.is_finite()
+        || !(-180.0..=180.0).contains(&lon)
+    {
+        return None;
+    }
+    let tz = tz_raw.trim().parse::<chrono_tz::Tz>().ok()?;
+    let method = calculation_method
+        .as_deref()
+        .and_then(CalculationMethodDto::parse)
+        .unwrap_or(CalculationMethodDto::MuslimWorldLeague);
+    let madhab = madhab
+        .as_deref()
+        .and_then(MadhabDto::parse)
+        .unwrap_or(MadhabDto::Shafi);
+
+    Some(UserLocationDto {
+        latitude: lat,
+        longitude: lon,
+        timezone: tz.name().to_string(),
+        calculation_method: method,
+        madhab,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub token: String,
@@ -205,18 +241,27 @@ impl FromRequestParts<AppState> for AuthUser {
         let now = Utc::now().to_rfc3339();
         let user = state.db.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT u.id, u.email, u.display_name, u.avatar_url
+                "SELECT u.id, u.email, u.display_name, u.avatar_url,
+                        u.latitude, u.longitude, u.timezone, u.calculation_method, u.madhab
                  FROM sessions s
                  JOIN users u ON u.id = s.user_id
                  WHERE s.token = ?1 AND s.expires_at > ?2",
             )?;
             let mut rows = stmt.query(rusqlite::params![token, now])?;
             if let Some(row) = rows.next()? {
+                let location = user_location_from_columns(
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                );
                 Ok(UserDto {
                     id: row.get(0)?,
                     email: row.get(1)?,
                     display_name: row.get(2)?,
                     avatar_url: row.get(3)?,
+                    location,
                 })
             } else {
                 Err(AppError::Unauthorized(

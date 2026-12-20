@@ -19,11 +19,13 @@ import type {
   PushSubscriptionPayload,
   ReminderSettingsDto,
   TestReminderResponse,
+  UpcomingScheduleResponse,
   UpdateGroupRequest,
   UpdateMeRequest,
   UpdateMyLocationRequest,
   UpdateReminderSettingsRequest,
   UserDto,
+  UserLocationResponse,
 } from '../types/api';
 
 export class ApiError extends Error {
@@ -116,7 +118,7 @@ export class ApiClient {
     });
   }
 
-  // --- Authenticated endpoints ---
+  // --- Authenticated per-user endpoints ---
 
   async logout(allSessions = false): Promise<void> {
     try {
@@ -133,6 +135,46 @@ export class ApiClient {
 
   updateMe(payload: UpdateMeRequest): Promise<UserDto> {
     return this.request('PATCH', '/api/me', { auth: true, body: payload });
+  }
+
+  getMyLocation(): Promise<UserLocationResponse> {
+    return this.request('GET', '/api/me/location', { auth: true });
+  }
+
+  updateMyLocation(payload: UpdateMyLocationRequest): Promise<UserLocationResponse> {
+    return this.request('PATCH', '/api/me/location', {
+      auth: true,
+      body: payload,
+    });
+  }
+
+  getSchedule(date?: string): Promise<DailyScheduleResponse> {
+    const q = date ? `?date=${encodeURIComponent(date)}` : '';
+    return this.request('GET', `/api/me/schedule${q}`, { auth: true });
+  }
+
+  getUpcomingSchedule(days = 7): Promise<UpcomingScheduleResponse> {
+    return this.request('GET', `/api/me/schedule/upcoming?days=${encodeURIComponent(String(days))}`, {
+      auth: true,
+    });
+  }
+
+  getLogs(month?: string): Promise<PrayerLogDto[]> {
+    const q = month ? `?month=${encodeURIComponent(month)}` : '';
+    return this.request('GET', `/api/me/logs${q}`, { auth: true });
+  }
+
+  logPrayer(payload: LogPrayerRequest): Promise<PrayerLogDto> {
+    return this.request('POST', '/api/me/logs', {
+      auth: true,
+      body: payload,
+    });
+  }
+
+  deleteLog(logId: string): Promise<{ ok: boolean }> {
+    return this.request('DELETE', `/api/me/logs/${encodeURIComponent(logId)}`, {
+      auth: true,
+    });
   }
 
   getReminderSettings(): Promise<ReminderSettingsDto> {
@@ -162,6 +204,8 @@ export class ApiClient {
       body: endpoint ? { endpoint } : {},
     });
   }
+
+  // --- Authenticated group & leaderboard endpoints ---
 
   listGroups(): Promise<GroupSummaryDto[]> {
     return this.request('GET', '/api/groups', { auth: true });
@@ -197,19 +241,6 @@ export class ApiClient {
     );
   }
 
-  updateMyLocation(groupId: string, payload: UpdateMyLocationRequest): Promise<GroupDetailDto> {
-    return this.request('PATCH', `/api/groups/${encodeURIComponent(groupId)}/my-location`, {
-      auth: true,
-      body: payload,
-    });
-  }
-
-  resetMyLocation(groupId: string): Promise<GroupDetailDto> {
-    return this.request('DELETE', `/api/groups/${encodeURIComponent(groupId)}/my-location`, {
-      auth: true,
-    });
-  }
-
   updateScoring(groupId: string, config: GroupScoringConfig): Promise<GroupDetailDto> {
     return this.request('PATCH', `/api/groups/${encodeURIComponent(groupId)}/scoring`, {
       auth: true,
@@ -229,35 +260,6 @@ export class ApiClient {
       auth: true,
       body: {},
     });
-  }
-
-  getSchedule(groupId: string, date?: string): Promise<DailyScheduleResponse> {
-    const q = date ? `?date=${encodeURIComponent(date)}` : '';
-    return this.request('GET', `/api/groups/${encodeURIComponent(groupId)}/schedule${q}`, {
-      auth: true,
-    });
-  }
-
-  getLogs(groupId: string, month?: string): Promise<PrayerLogDto[]> {
-    const q = month ? `?month=${encodeURIComponent(month)}` : '';
-    return this.request('GET', `/api/groups/${encodeURIComponent(groupId)}/logs${q}`, {
-      auth: true,
-    });
-  }
-
-  logPrayer(groupId: string, payload: LogPrayerRequest): Promise<PrayerLogDto> {
-    return this.request('POST', `/api/groups/${encodeURIComponent(groupId)}/logs`, {
-      auth: true,
-      body: payload,
-    });
-  }
-
-  deleteLog(groupId: string, logId: string): Promise<{ ok: boolean }> {
-    return this.request(
-      'DELETE',
-      `/api/groups/${encodeURIComponent(groupId)}/logs/${encodeURIComponent(logId)}`,
-      { auth: true }
-    );
   }
 
   getLeaderboard(groupId: string, month?: string): Promise<LeaderboardResponse> {

@@ -559,6 +559,40 @@ object DayLandscapeEngine {
         return "%02d:%02d".format(h, m)
     }
 
+    fun formatPrayerProgressSummary(
+        completedCount: Int,
+        onTimeCount: Int,
+        lateCount: Int
+    ): String = when {
+        completedCount <= 0 -> "5 remaining"
+        completedCount >= 5 && lateCount == 0 -> "All on time"
+        lateCount <= 0 -> "$onTimeCount on time"
+        onTimeCount <= 0 -> "$lateCount late"
+        else -> "$onTimeCount on time · $lateCount late"
+    }
+
+    fun formatElapsedSinceStart(windowStartIso: String, prayedAtIso: String): String? {
+        val start = try {
+            Instant.parse(windowStartIso)
+        } catch (_: Exception) {
+            return null
+        }
+        val prayed = try {
+            Instant.parse(prayedAtIso)
+        } catch (_: Exception) {
+            return null
+        }
+        val totalMin = Duration.between(start, prayed).toMinutes()
+        if (totalMin < 0L) return null
+        val h = totalMin / 60L
+        val m = totalMin % 60L
+        return when {
+            h > 0L && m > 0L -> "+${h}h ${m}m"
+            h > 0L -> "+${h}h"
+            else -> "+${m}m"
+        }
+    }
+
     private fun formatDurationShort(ms: Long): String {
         val totalMin = max(0, ceil(ms / 60_000.0).toInt())
         val h = totalMin / 60

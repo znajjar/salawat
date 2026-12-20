@@ -6,21 +6,16 @@ import {
   getDayPhaseLabel,
   LANDSCAPE_STARS,
 } from '../dayLandscape';
-import type { PrayerScheduleItemDto, PrayerScoringRule } from '../../types/api';
+import type { PrayerWindowDto } from '../../types/api';
 
-const DUMMY_RULE: PrayerScoringRule = {
-  max_points: 100,
-  min_points: 20,
-  grace_minutes: 15,
-  curve: { type: 'linear' },
-};
-
-function makeSchedule(timezoneOffset: string, times: Record<string, [string, string]>): PrayerScheduleItemDto[] {
+function makeSchedule(
+  timezoneOffset: string,
+  times: Record<string, [string, string]>
+): PrayerWindowDto[] {
   return (['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as const).map((prayer) => ({
     prayer,
     window_start: `2026-12-20T${times[prayer][0]}:00${timezoneOffset}`,
     window_end: `2026-12-20T${times[prayer][1]}:00${timezoneOffset}`,
-    rule: DUMMY_RULE,
     log: null,
   }));
 }

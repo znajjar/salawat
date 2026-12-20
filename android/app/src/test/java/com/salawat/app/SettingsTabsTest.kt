@@ -1,24 +1,24 @@
 package com.salawat.app
 
-import com.salawat.app.ui.screens.SettingsTab
-import com.salawat.app.ui.screens.visibleSettingsTabs
+import com.salawat.app.ui.screens.GroupSettingsTab
+import com.salawat.app.ui.screens.visibleGroupSettingsTabs
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SettingsTabsTest {
     @Test
-    fun adminSeesAllThreeSettingsTabs() {
+    fun adminSeesGroupAndAdminTabs() {
         assertEquals(
-            listOf(SettingsTab.GROUP, SettingsTab.ADMIN, SettingsTab.APP),
-            visibleSettingsTabs(isAdmin = true)
+            listOf(GroupSettingsTab.GROUP, GroupSettingsTab.ADMIN),
+            visibleGroupSettingsTabs(isAdmin = true)
         )
     }
 
     @Test
-    fun nonAdminOnlySeesGroupAndAppTabs() {
+    fun nonAdminOnlySeesGroupSectionWithoutAdminTab() {
         assertEquals(
-            listOf(SettingsTab.GROUP, SettingsTab.APP),
-            visibleSettingsTabs(isAdmin = false)
+            listOf(GroupSettingsTab.GROUP),
+            visibleGroupSettingsTabs(isAdmin = false)
         )
     }
 }

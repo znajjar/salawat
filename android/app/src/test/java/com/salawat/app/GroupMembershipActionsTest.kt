@@ -1,12 +1,9 @@
 package com.salawat.app
 
-import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.GroupDetail
 import com.salawat.app.data.GroupMember
 import com.salawat.app.data.GroupScoringConfig
-import com.salawat.app.data.MadhabOption
-import com.salawat.app.data.MemberLocation
 import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.util.buildLeaveGroupDialogCopy
 import com.salawat.app.util.canKickMember
@@ -20,14 +17,6 @@ import org.junit.Test
 class GroupMembershipActionsTest {
     private val sampleRule = PrayerScoringRule(100, 20, 15, DecayCurve.Linear)
     private val sampleScoring = GroupScoringConfig(sampleRule, sampleRule, sampleRule, sampleRule, sampleRule, 0)
-    private val sampleLoc = MemberLocation(
-        usesGroupDefault = true,
-        latitude = 31.95,
-        longitude = 35.945,
-        timezone = "Asia/Amman",
-        calculationMethod = CalculationMethodOption.JORDAN_AWQAF,
-        madhab = MadhabOption.SHAFI
-    )
 
     private fun member(id: String, name: String, role: String = "member", joinedAt: String) = GroupMember(
         userId = id,
@@ -36,21 +25,15 @@ class GroupMembershipActionsTest {
         avatarUrl = null,
         role = role,
         joinedAt = joinedAt,
-        timezone = "Asia/Amman",
-        hasCustomLocation = false
+        timezone = "Asia/Amman"
     )
 
     private fun group(myRole: String, members: List<GroupMember>) = GroupDetail(
         id = "g1",
         name = "Siblings",
-        latitude = 31.95,
-        longitude = 35.945,
         timezone = "Asia/Amman",
-        calculationMethod = CalculationMethodOption.JORDAN_AWQAF,
-        madhab = MadhabOption.SHAFI,
         scoringConfig = sampleScoring,
         myRole = myRole,
-        myLocation = sampleLoc,
         members = members
     )
 

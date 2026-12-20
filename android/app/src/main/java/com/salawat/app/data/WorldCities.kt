@@ -279,6 +279,9 @@ object WorldCities {
         }
     }
 
+    fun suggestForTimezone(zoneId: String = ZoneId.systemDefault().id): WorldCity =
+        ALL.firstOrNull { it.timezone.equals(zoneId, ignoreCase = true) } ?: DEFAULT
+
     fun availableTimezones(): List<String> {
         val deviceZone = ZoneId.systemDefault().id
         return buildList {

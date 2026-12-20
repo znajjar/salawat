@@ -1,21 +1,25 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   Crown,
   Globe,
+  Plus,
   RefreshCw,
+  Settings,
   Trophy,
+  UserPlus,
   Users,
 } from 'lucide-react';
+import { CreateGroupModal } from '../components/CreateGroupModal';
+import { GroupSwitcherSheet } from '../components/GroupSwitcherSheet';
 import { UserAvatar } from '../components/ui';
-import {
-  formatMonthHeading,
-  getCurrentMonthInTimezone,
-} from '../lib/prayerTime';
+import { formatMonthHeading, getCurrentMonthInTimezone } from '../lib/prayerTime';
 import { getDeviceTimezone } from '../lib/worldCities';
 import { useApp } from '../state/AppContext';
 import { PRAYER_LABELS, PRAYER_NAMES, type LeaderboardEntryDto } from '../types/api';
+import { GroupSettingsView } from './GroupSettingsView';
 import './SocialSettings.css';
 
 function monthDiff(fromMonth: string, toMonth: string): number {
@@ -27,14 +31,33 @@ function monthDiff(fromMonth: string, toMonth: string): number {
 
 export const LeaderboardScreen: React.FC = () => {
   const {
+    groups,
     activeGroup,
     currentUser,
+    myLocation,
     selectedMonth,
     leaderboard,
+    pendingInviteCode,
+    showGroupSettings,
     isLoading,
+    openGroup,
+    createGroup,
+    joinInviteInput,
     changeMonth,
     refreshLeaderboard,
+    openGroupSettings,
+    closeGroupSettings,
   } = useApp();
+
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [emptyInviteInput, setEmptyInviteInput] = useState(pendingInviteCode ?? '');
+
+  useEffect(() => {
+    if (pendingInviteCode) {
+      setEmptyInviteInput(pendingInviteCode);
+    }
+  }, [pendingInviteCode]);
 
   const groupTimezone = leaderboard?.timezone || activeGroup?.timezone || getDeviceTimezone();
   const currentMonth = useMemo(
@@ -45,6 +68,7 @@ export const LeaderboardScreen: React.FC = () => {
 
   // Keyboard shortcuts [ and ] for iPad Magic Keyboard & Desktop
   useEffect(() => {
+    if (showGroupSettings || switcherOpen || createOpen || !activeGroup) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -67,7 +91,7 @@ export const LeaderboardScreen: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [changeMonth]);
+  }, [activeGroup, changeMonth, createOpen, showGroupSettings, switcherOpen]);
 
   const winner = useMemo(() => {
     if (!leaderboard || !leaderboard.winner_user_id) return null;
@@ -95,24 +119,200 @@ export const LeaderboardScreen: React.FC = () => {
     }
   };
 
+  const handleEmptyJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emptyInviteInput.trim() || isLoading) return;
+    const ok = await joinInviteInput(emptyInviteInput);
+    if (ok) {
+      setEmptyInviteInput('');
+    }
+  };
+
+  // In-tab Group & Admin Settings sub-view
+  if (showGroupSettings && activeGroup) {
+    return <GroupSettingsView onBack={closeGroupSettings} />;
+  }
+
+  // 0-Group Empty State (Create / Join inside Leaderboard tab)
+  if (groups.length === 0) {
+    return (
+      <div className="ss-screen">
+        <header className="ss-header">
+          <div style={{ minWidth: 0 }}>
+            <h1 className="ss-title">Leaderboard</h1>
+            <p className="ss-subtitle">
+              Track monthly prayer consistency together with family &amp; friends
+            </p>
+          </div>
+        </header>
+
+        <div className="lb-empty-grid">
+          <section className="card settings-card-stack">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className="lb-empty-icon" aria-hidden="true">
+                <Trophy size={22} />
+              </div>
+              <div>
+                <h2 className="ss-section-title">Start a New Group</h2>
+                <p className="field-hint" style={{ margin: '2px 0 0' }}>
+                  Invite family or friends and customize scoring curves.
+                </p>
+              </div>
+            </div>
+
+            <p style={{ margin: 0, fontSize: 14.5, color: 'var(--color-on-surface-variant)' }}>
+              Your personal prayer logs automatically count toward every group you belong to — no
+              need to log prayers twice.
+            </p>
+
+            <button
+              type="button"
+              className="btn btn-primary btn-full btn-pill"
+              disabled={isLoading}
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus size={18} />
+              Create New Group
+            </button>
+          </section>
+
+          <section className="card">
+            <form
+              onSubmit={(e) => void handleEmptyJoinSubmit(e)}
+              className="settings-card-stack"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div className="lb-empty-icon" aria-hidden="true">
+                  <UserPlus size={22} />
+                </div>
+                <div>
+                  <h2 className="ss-section-title">Join a Group</h2>
+                  <p className="field-hint" style={{ margin: '2px 0 0' }}>
+                    Have an invite link or code from a group admin?
+                  </p>
+                </div>
+              </div>
+
+              <label className="field">
+                <span className="field-label">Invite Link or Code</span>
+                <input
+                  type="text"
+                  className="input"
+                  value={emptyInviteInput}
+                  onChange={(e) => setEmptyInviteInput(e.target.value)}
+                  placeholder="Paste invite link or code"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                />
+              </label>
+
+              <button
+                type="submit"
+                className="btn btn-secondary btn-full btn-pill"
+                disabled={!emptyInviteInput.trim() || isLoading}
+              >
+                {isLoading ? <span className="spinner spinner-sm" /> : null}
+                Join Group
+              </button>
+            </form>
+          </section>
+        </div>
+
+        <CreateGroupModal
+          open={createOpen}
+          defaultTimezone={myLocation?.timezone}
+          isLoading={isLoading}
+          onClose={() => setCreateOpen(false)}
+          onCreate={async (payload) => {
+            const ok = await createGroup(payload);
+            if (ok) setCreateOpen(false);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="ss-screen">
-      {/* Screen Header */}
-      <header className="ss-header">
-        <div style={{ minWidth: 0 }}>
-          <h1 className="ss-title">Monthly Leaderboard</h1>
-          {activeGroup && <p className="ss-subtitle truncate">{activeGroup.name}</p>}
+      {/* Screen Header with Switch Group & Group Settings controls */}
+      <header className="lb-header">
+        <div className="lb-header-top">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h1 className="ss-title truncate">
+              {activeGroup?.name ?? groups[0]?.name ?? 'Leaderboard'}
+            </h1>
+            <p className="ss-subtitle">Monthly Leaderboard</p>
+          </div>
+
+          <div className="lb-header-actions-desktop">
+            <button
+              type="button"
+              className="btn btn-tonal btn-sm btn-pill"
+              onClick={() => setSwitcherOpen(true)}
+              disabled={isLoading}
+            >
+              <ArrowLeftRight size={15} />
+              Switch Group
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-pill"
+              onClick={openGroupSettings}
+              disabled={!activeGroup}
+              aria-label="Group Settings"
+            >
+              <Settings size={15} />
+              Group Settings
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void refreshLeaderboard()}
+              disabled={isLoading || !activeGroup}
+              aria-label="Refresh leaderboard"
+              title="Refresh leaderboard"
+            >
+              <RefreshCw size={20} className={isLoading ? 'ss-spin' : ''} />
+            </button>
+          </div>
+
+          <div className="lb-header-refresh-mobile">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void refreshLeaderboard()}
+              disabled={isLoading || !activeGroup}
+              aria-label="Refresh leaderboard"
+              title="Refresh leaderboard"
+            >
+              <RefreshCw size={20} className={isLoading ? 'ss-spin' : ''} />
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => void refreshLeaderboard()}
-          disabled={isLoading}
-          aria-label="Refresh leaderboard"
-          title="Refresh leaderboard"
-        >
-          <RefreshCw size={20} className={isLoading ? 'ss-spin' : ''} />
-        </button>
+
+        <div className="lb-header-actions-mobile">
+          <button
+            type="button"
+            className="btn btn-tonal btn-sm btn-pill"
+            style={{ flex: 1 }}
+            onClick={() => setSwitcherOpen(true)}
+            disabled={isLoading}
+          >
+            <ArrowLeftRight size={15} />
+            Switch Group
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm btn-pill"
+            style={{ flex: 1 }}
+            onClick={openGroupSettings}
+            disabled={!activeGroup}
+          >
+            <Settings size={15} />
+            Group Settings
+          </button>
+        </div>
       </header>
 
       {/* Month Switcher */}
@@ -300,6 +500,31 @@ export const LeaderboardScreen: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Switch Group Modal / Sheet */}
+      <GroupSwitcherSheet
+        open={switcherOpen}
+        groups={groups}
+        activeGroupId={activeGroup?.id ?? null}
+        pendingInviteCode={pendingInviteCode}
+        isLoading={isLoading}
+        onClose={() => setSwitcherOpen(false)}
+        onSelectGroup={openGroup}
+        onOpenCreateGroup={() => setCreateOpen(true)}
+        onJoinInvite={joinInviteInput}
+      />
+
+      {/* Create New Group Modal */}
+      <CreateGroupModal
+        open={createOpen}
+        defaultTimezone={myLocation?.timezone}
+        isLoading={isLoading}
+        onClose={() => setCreateOpen(false)}
+        onCreate={async (payload) => {
+          const ok = await createGroup(payload);
+          if (ok) setCreateOpen(false);
+        }}
+      />
     </div>
   );
 };

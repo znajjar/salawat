@@ -1,12 +1,13 @@
 package com.salawat.app
 
+import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.DailySchedule
-import com.salawat.app.data.DecayCurve
+import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerLog
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
-import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.UpcomingSchedule
+import com.salawat.app.data.UserLocation
 import com.salawat.app.notifications.MAX_REMINDER_MINUTES
 import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.clampReminderMinutes
@@ -20,18 +21,22 @@ import com.salawat.app.notifications.formatReminderTitle
 import com.salawat.app.notifications.planUpcomingReminders
 import com.salawat.app.notifications.prayedNowActionRequestCode
 import com.salawat.app.notifications.stableReminderRequestCode
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
 class PrayerReminderPlannerTest {
-    private val sampleRule = PrayerScoringRule(
-        maxPoints = 100,
-        minPoints = 20,
-        graceMinutes = 15,
-        curve = DecayCurve.Linear
+    private val sampleLocation = UserLocation(
+        latitude = 31.95,
+        longitude = 35.945,
+        timezone = "Asia/Amman",
+        calculationMethod = CalculationMethodOption.JORDAN_AWQAF,
+        madhab = MadhabOption.SHAFI
     )
 
     @Test
@@ -58,37 +63,34 @@ class PrayerReminderPlannerTest {
     @Test
     fun planUpcomingRemindersSkipsLoggedAndPastTriggersAndIncludesPostMidnightIsha() {
         val yesterday = DailySchedule(
-            groupId = "g1",
+            locationConfigured = true,
             date = "2026-12-18",
             timezone = "Asia/Amman",
-            latePoints = 0,
+            location = sampleLocation,
             prayers = listOf(
                 // Post-midnight Isha ending early on Dec 19 at 02:15Z
                 PrayerScheduleItem(
                     prayer = PrayerName.ISHA,
                     windowStart = "2026-12-18T15:10:00Z",
                     windowEnd = "2026-12-19T02:15:00Z",
-                    rule = sampleRule,
                     log = null
                 )
             )
         )
 
         val today = DailySchedule(
-            groupId = "g1",
+            locationConfigured = true,
             date = "2026-12-19",
             timezone = "Asia/Amman",
-            latePoints = 0,
+            location = sampleLocation,
             prayers = listOf(
                 // Already logged -> must be skipped
                 PrayerScheduleItem(
                     prayer = PrayerName.FAJR,
                     windowStart = "2026-12-19T02:15:00Z",
                     windowEnd = "2026-12-19T03:45:00Z",
-                    rule = sampleRule,
                     log = PrayerLog(
                         id = "log-fajr",
-                        groupId = "g1",
                         userId = "u1",
                         prayerDate = "2026-12-19",
                         prayer = PrayerName.FAJR,
@@ -96,7 +98,6 @@ class PrayerReminderPlannerTest {
                         loggedAt = "2026-12-19T02:20:00Z",
                         windowStart = "2026-12-19T02:15:00Z",
                         windowEnd = "2026-12-19T03:45:00Z",
-                        points = 100,
                         isLate = false
                     )
                 ),
@@ -105,15 +106,13 @@ class PrayerReminderPlannerTest {
                     prayer = PrayerName.DHUHR,
                     windowStart = "2026-12-19T09:30:00Z",
                     windowEnd = "2026-12-19T12:00:00Z",
-                    rule = sampleRule,
                     log = null
                 )
             )
         )
 
         val upcoming = UpcomingSchedule(
-            groupId = "g1",
-            groupName = "Amman Family",
+            locationConfigured = true,
             timezone = "Asia/Amman",
             days = listOf(yesterday, today)
         )
@@ -133,23 +132,32 @@ class PrayerReminderPlannerTest {
     }
 
     @Test
+    fun planUpcomingRemindersReturnsEmptyWhenLocationUnconfigured() {
+        val unconfigured = UpcomingSchedule(
+            locationConfigured = false,
+            timezone = null,
+            days = emptyList()
+        )
+        val nowMillis = Instant.parse("2026-12-19T01:00:00Z").toEpochMilli()
+        assertTrue(planUpcomingReminders(unconfigured, minutesBeforeEnd = 15, nowMillis = nowMillis).isEmpty())
+    }
+
+    @Test
     fun upcomingScheduleJsonRoundTripPreservesDaysAndLogs() {
         val original = UpcomingSchedule(
-            groupId = "group-42",
-            groupName = "Siblings",
+            locationConfigured = true,
             timezone = "Asia/Amman",
             days = listOf(
                 DailySchedule(
-                    groupId = "group-42",
+                    locationConfigured = true,
                     date = "2026-12-19",
                     timezone = "Asia/Amman",
-                    latePoints = 5,
+                    location = sampleLocation,
                     prayers = listOf(
                         PrayerScheduleItem(
                             prayer = PrayerName.ASR,
                             windowStart = "2026-12-19T12:00:00Z",
                             windowEnd = "2026-12-19T13:30:00Z",
-                            rule = sampleRule,
                             log = null
                         )
                     )
@@ -159,6 +167,69 @@ class PrayerReminderPlannerTest {
 
         val decoded = UpcomingSchedule.fromJson(original.toJson())
         assertEquals(original, decoded)
+    }
+
+    @Test
+    fun upcomingScheduleHandlesUnconfiguredV2AndLegacyV1CachedJson() {
+        val unconfiguredJson = JSONObject(
+            """
+            {
+              "location_configured": false,
+              "timezone": null,
+              "days": []
+            }
+            """.trimIndent()
+        )
+        val unconfigured = UpcomingSchedule.fromJson(unconfiguredJson)
+        assertFalse(unconfigured.locationConfigured)
+        assertNull(unconfigured.timezone)
+        assertTrue(unconfigured.days.isEmpty())
+
+        // Legacy v1 cache from pre-refactor APK contains group_id, group_name, late_points, rule, points
+        val legacyJson = JSONObject(
+            """
+            {
+              "group_id": "g-legacy",
+              "group_name": "Old Group",
+              "timezone": "Asia/Amman",
+              "days": [
+                {
+                  "group_id": "g-legacy",
+                  "date": "2026-12-19",
+                  "timezone": "Asia/Amman",
+                  "late_points": 5,
+                  "prayers": [
+                    {
+                      "prayer": "fajr",
+                      "window_start": "2026-12-19T02:15:00Z",
+                      "window_end": "2026-12-19T03:45:00Z",
+                      "rule": { "max_points": 100, "min_points": 20, "grace_minutes": 15, "curve": { "type": "linear" } },
+                      "log": {
+                        "id": "log-1",
+                        "group_id": "g-legacy",
+                        "user_id": "u1",
+                        "prayer_date": "2026-12-19",
+                        "prayer": "fajr",
+                        "prayed_at": "2026-12-19T02:20:00Z",
+                        "logged_at": "2026-12-19T02:20:00Z",
+                        "window_start": "2026-12-19T02:15:00Z",
+                        "window_end": "2026-12-19T03:45:00Z",
+                        "points": 100,
+                        "is_late": false
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val parsedLegacy = UpcomingSchedule.fromJson(legacyJson)
+        assertTrue(parsedLegacy.locationConfigured)
+        assertEquals("Asia/Amman", parsedLegacy.timezone)
+        assertEquals(1, parsedLegacy.days.size)
+        assertEquals(PrayerName.FAJR, parsedLegacy.days[0].prayers[0].prayer)
+        assertEquals("log-1", parsedLegacy.days[0].prayers[0].log?.id)
     }
 
     @Test
@@ -173,9 +244,9 @@ class PrayerReminderPlannerTest {
         val body = formatReminderBody(PrayerName.ASR, endMillis, "Asia/Amman")
         assertTrue(body.contains("15:42")) // 12:42Z -> 15:42 in Asia/Amman (+03:00)
 
-        val codeA = stableReminderRequestCode("g1", "2026-12-19", PrayerName.ASR)
-        val codeB = stableReminderRequestCode("g1", "2026-12-19", PrayerName.ASR)
-        val codeC = stableReminderRequestCode("g1", "2026-12-19", PrayerName.MAGHRIB)
+        val codeA = stableReminderRequestCode("2026-12-19", PrayerName.ASR)
+        val codeB = stableReminderRequestCode("2026-12-19", PrayerName.ASR)
+        val codeC = stableReminderRequestCode("2026-12-19", PrayerName.MAGHRIB)
         assertEquals(codeA, codeB)
         assertNotEquals(codeA, codeC)
         assertTrue(codeA > 0)
@@ -187,8 +258,8 @@ class PrayerReminderPlannerTest {
         assertNotEquals(codeA, earlierTimeCode)
         assertNotEquals(prayedNowCode, earlierTimeCode)
 
-        assertEquals("Asr logged · +88 pts", formatLoggedNotificationTitle(PrayerName.ASR, 88, false))
-        assertEquals("Asr logged (late) · +0 pts", formatLoggedNotificationTitle(PrayerName.ASR, 0, true))
+        assertEquals("Asr logged", formatLoggedNotificationTitle(PrayerName.ASR, false))
+        assertEquals("Asr logged (late)", formatLoggedNotificationTitle(PrayerName.ASR, true))
         val loggedBody = formatLoggedNotificationBody("2026-12-19T12:28:00Z", "Asia/Amman")
         assertTrue(loggedBody.contains("15:28"))
     }

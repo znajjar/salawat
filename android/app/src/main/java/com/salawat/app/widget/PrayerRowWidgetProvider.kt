@@ -80,8 +80,7 @@ class PrayerRowWidgetProvider : AppWidgetProvider() {
 
         val store = SessionStore(appContext)
         val token = store.authToken
-        val groupId = store.activeGroupId
-        if (token.isNullOrBlank() || groupId.isNullOrBlank()) return
+        if (token.isNullOrBlank()) return
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -89,7 +88,6 @@ class PrayerRowWidgetProvider : AppWidgetProvider() {
                 val upcoming = ApiClient().getUpcomingSchedule(
                     baseUrl = store.serverUrl,
                     token = token,
-                    groupId = groupId,
                     days = 7
                 )
                 store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
@@ -213,10 +211,6 @@ object PrayerRowWidgetUpdater {
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, true)
-            val targetGroupId = model.groupId ?: store.activeGroupId
-            if (!targetGroupId.isNullOrBlank()) {
-                putExtra(PrayerReminderNotifications.EXTRA_OPEN_GROUP_ID, targetGroupId)
-            }
         }
         val launchPi = PendingIntent.getActivity(
             appContext,

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeftRight,
   Calendar,
   CheckCircle2,
   ChevronLeft,
@@ -9,21 +8,41 @@ import {
   MapPin,
   RefreshCw,
   Trash2,
-  Trophy,
 } from 'lucide-react';
-import { DayLandscapeBanner, SheetModal, UserAvatar } from '../components/ui';
+import {
+  DayLandscapeBanner,
+  LocationEditor,
+  SheetModal,
+  UserAvatar,
+  parseCoordinateInput,
+} from '../components/ui';
 import {
   buildPrayedAtIso,
+  evaluatePrayerLogTiming,
   formatDateHeading,
+  formatElapsedAfterStart,
   formatTimeInTimezone,
   getActivePrayerWindow,
   getTimePartsInTimezone,
   getTodayInTimezone,
 } from '../lib/prayerTime';
-import { formatCurveLabel, previewPoints } from '../lib/scoring';
-import { getCalculationMethodMeta, getMadhabMeta } from '../lib/worldCities';
+import {
+  DEFAULT_CITY,
+  WORLD_CITIES,
+  findMatchingCity,
+  getCalculationMethodMeta,
+  getCityDisplayName,
+  getDeviceTimezone,
+  getMadhabMeta,
+  suggestedMethodForCountry,
+} from '../lib/worldCities';
 import { useApp } from '../state/AppContext';
-import { PRAYER_LABELS, type PrayerScheduleItemDto } from '../types/api';
+import {
+  PRAYER_LABELS,
+  type CalculationMethod,
+  type Madhab,
+  type PrayerWindowDto,
+} from '../types/api';
 import './TodayPrayersScreen.css';
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
@@ -33,13 +52,25 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+function validateCoordinates(lat: number | null, lon: number | null, tz: string): string | null {
+  if (lat === null || lat < -90 || lat > 90) {
+    return 'Latitude must be a valid number between -90 and 90.';
+  }
+  if (lon === null || lon < -180 || lon > 180) {
+    return 'Longitude must be a valid number between -180 and 180.';
+  }
+  if (!tz.trim()) {
+    return 'Please choose an IANA timezone.';
+  }
+  return null;
+}
+
 export const TodayPrayersScreen: React.FC = () => {
   const {
-    activeGroup,
     currentUser,
+    myLocation,
     selectedDate,
     schedule,
-    leaderboard,
     isLoading,
     changeDate,
     setDate,
@@ -47,20 +78,19 @@ export const TodayPrayersScreen: React.FC = () => {
     logPrayerNow,
     logPrayerAtLocalTime,
     deletePrayerLog,
-    leaveActiveGroupView,
+    saveMyLocation,
     openAvatarStudio,
     selectTab,
     pendingTimePickerRequest,
     consumePendingTimePickerRequest,
   } = useApp();
 
-  const [pickerTarget, setPickerTarget] = useState<PrayerScheduleItemDto | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<PrayerWindowDto | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Automatically open the Earlier Time picker when launched from a notification action.
   useEffect(() => {
-    if (!pendingTimePickerRequest || !schedule) return;
-    if (schedule.group_id !== pendingTimePickerRequest.groupId) return;
+    if (!pendingTimePickerRequest || !schedule || !schedule.location_configured) return;
     if (
       pendingTimePickerRequest.prayerDate &&
       schedule.date !== pendingTimePickerRequest.prayerDate
@@ -88,9 +118,11 @@ export const TodayPrayersScreen: React.FC = () => {
     };
   }, []);
 
+  const locationConfigured = Boolean(schedule?.location_configured ?? myLocation);
+
   // Keyboard shortcuts [ / ] for previous / next day
   useEffect(() => {
-    if (pickerTarget) return;
+    if (pickerTarget || !locationConfigured) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -108,27 +140,31 @@ export const TodayPrayersScreen: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [changeDate, pickerTarget]);
+  }, [changeDate, locationConfigured, pickerTarget]);
 
-  const effectiveTz = schedule?.timezone || activeGroup?.my_location.timezone || 'UTC';
-  const todayInTz = useMemo(() => getTodayInTimezone(effectiveTz, new Date(nowMs)), [effectiveTz, nowMs]);
+  const effectiveLocation = schedule?.location ?? myLocation;
+  const effectiveTz = schedule?.timezone || effectiveLocation?.timezone || getDeviceTimezone();
+  const todayInTz = useMemo(
+    () => getTodayInTimezone(effectiveTz, new Date(nowMs)),
+    [effectiveTz, nowMs]
+  );
   const isToday = selectedDate === todayInTz;
 
-  const totalPointsToday = useMemo(
-    () => schedule?.prayers.reduce((acc, p) => acc + (p.log?.points ?? 0), 0) ?? 0,
-    [schedule]
-  );
-  const maxDailyPoints = useMemo(
-    () => schedule?.prayers.reduce((acc, p) => acc + p.rule.max_points, 0) ?? 0,
-    [schedule]
-  );
   const completedCount = useMemo(
     () => schedule?.prayers.filter((p) => p.log !== null).length ?? 0,
     [schedule]
   );
+  const onTimeCount = useMemo(
+    () => schedule?.prayers.filter((p) => p.log !== null && !p.log.is_late).length ?? 0,
+    [schedule]
+  );
+  const lateCount = useMemo(
+    () => schedule?.prayers.filter((p) => p.log !== null && p.log.is_late).length ?? 0,
+    [schedule]
+  );
 
   const activeWindow = useMemo(() => {
-    if (!schedule || !isToday) {
+    if (!schedule || !schedule.location_configured || !isToday) {
       return {
         active: null,
         next: null,
@@ -151,31 +187,47 @@ export const TodayPrayersScreen: React.FC = () => {
     return completedCount === 5 ? 'All 5 prayers logged' : null;
   }, [activeWindow, completedCount, isToday, selectedDate]);
 
-  if (!activeGroup) return null;
+  const matchedCity = useMemo(() => {
+    if (!effectiveLocation) return null;
+    return findMatchingCity(
+      effectiveLocation.latitude,
+      effectiveLocation.longitude,
+      effectiveLocation.timezone
+    );
+  }, [effectiveLocation]);
 
-  const methodMeta = getCalculationMethodMeta(activeGroup.my_location.calculation_method);
-  const madhabMeta = getMadhabMeta(activeGroup.my_location.madhab);
-  const topThree = leaderboard?.entries.slice(0, 3) ?? [];
+  const methodMeta = effectiveLocation
+    ? getCalculationMethodMeta(effectiveLocation.calculation_method)
+    : null;
+  const madhabMeta = effectiveLocation ? getMadhabMeta(effectiveLocation.madhab) : null;
 
-  // Score ring geometry
+  const headerLocationLabel = effectiveLocation
+    ? matchedCity
+      ? `${getCityDisplayName(matchedCity)} · ${methodMeta?.label ?? ''}`
+      : `${effectiveTz} · ${methodMeta?.label ?? ''}`
+    : 'Set your prayer location to start tracking';
+
+  // Progress ring geometry
   const ringRadius = 34;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - completedCount / 5);
+
+  const progressSubline =
+    completedCount === 0
+      ? 'Log each prayer as you pray'
+      : lateCount > 0
+        ? `${onTimeCount} on time · ${lateCount} late`
+        : completedCount === 5
+          ? 'All 5 prayers on time'
+          : `${onTimeCount} on time`;
 
   return (
     <div className="today-root">
       {/* Screen Header */}
       <header className="today-header">
         <div style={{ minWidth: 0, flex: 1 }}>
-          <h1 className="today-header-title truncate">{activeGroup.name}</h1>
-          <button
-            type="button"
-            className="btn btn-ghost today-switch-group-btn"
-            onClick={leaveActiveGroupView}
-          >
-            <ArrowLeftRight size={14} />
-            Switch Group
-          </button>
+          <h1 className="today-header-title truncate">Today</h1>
+          <p className="today-header-subtitle truncate">{headerLocationLabel}</p>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -202,374 +254,364 @@ export const TodayPrayersScreen: React.FC = () => {
         </div>
       </header>
 
-      <div className="today-layout">
-        {/* Primary Column */}
-        <div className="today-primary">
-          {/* Date Switcher Card */}
-          <div className="card date-switcher">
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => changeDate(-1)}
-              aria-label="Previous day"
-            >
-              <ChevronLeft size={18} />
-              Prev
-            </button>
-
-            <div className="date-switcher-center">
-              <div style={{ fontWeight: 700, fontSize: 16 }}>
-                {formatDateHeading(selectedDate)}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexWrap: 'wrap',
-                  gap: 6,
-                }}
-              >
-                <span
-                  className={isToday ? 'text-primary' : 'text-muted'}
-                  style={{ fontSize: 12.5, fontWeight: isToday ? 600 : 400 }}
-                >
-                  {isToday ? `Today (${effectiveTz})` : effectiveTz}
-                </span>
-                {!isToday && (
-                  <button
-                    type="button"
-                    className="btn btn-tonal btn-pill"
-                    onClick={() => setDate(todayInTz)}
-                    style={{ minHeight: 26, padding: '0 10px', fontSize: 12 }}
-                  >
-                    Jump to Today
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => changeDate(1)}
-              aria-label="Next day"
-            >
-              Next
-              <ChevronRight size={18} />
-            </button>
-          </div>
-
-          {/* Dynamic Time-of-Day Landscape Hero Banner */}
-          <DayLandscapeBanner
-            nowMs={nowMs}
-            timezone={effectiveTz}
-            prayers={schedule?.prayers}
-            totalPointsToday={totalPointsToday}
-            completedCount={completedCount}
-            statusPillText={heroStatusPill}
-            locationSubtitle={`${effectiveTz} · ${methodMeta.label}`}
-          />
-
-          {/* Prayer Schedule List */}
-          {!schedule ? (
-            <div
-              className="card"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                padding: 20,
-              }}
-            >
-              <span className="spinner spinner-sm" aria-hidden="true" />
-              <span className="text-muted">Loading prayer schedule…</span>
-            </div>
-          ) : (
-            <div className="prayer-list">
-              {schedule.prayers.map((item) => {
-                const isActive = isToday && activeWindow.active?.prayer === item.prayer;
-                return (
-                  <PrayerCard
-                    key={item.prayer}
-                    item={item}
-                    timezone={effectiveTz}
-                    isToday={isToday}
-                    isActive={isActive}
-                    remainingLabel={isActive ? activeWindow.remainingLabel : null}
-                    elapsedProgress={isActive ? activeWindow.elapsedProgress : null}
-                    isLoading={isLoading}
-                    onPrayedNow={() => void logPrayerNow(item.prayer)}
-                    onPickTime={() => setPickerTarget(item)}
-                    onDeleteLog={(logId) => void deletePrayerLog(logId)}
-                  />
-                );
-              })}
-            </div>
-          )}
+      {/* Inline Location Onboarding when user hasn't set a location yet */}
+      {!schedule && !myLocation ? (
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            padding: 20,
+          }}
+        >
+          <span className="spinner spinner-sm" aria-hidden="true" />
+          <span className="text-muted">Loading prayer schedule…</span>
         </div>
-
-        {/* Sticky Companion Rail (iPad Landscape & Desktop >= 1024px) */}
-        <aside className="today-rail" aria-label="Today overview">
-          {/* Score Ring Card */}
-          <div className="card score-ring-card">
-            <svg width={84} height={84} viewBox="0 0 84 84" aria-hidden="true" style={{ flexShrink: 0 }}>
-              <circle
-                cx={42}
-                cy={42}
-                r={ringRadius}
-                fill="none"
-                stroke="var(--color-surface-variant)"
-                strokeWidth={7}
-              />
-              <circle
-                cx={42}
-                cy={42}
-                r={ringRadius}
-                fill="none"
-                stroke="var(--color-primary)"
-                strokeWidth={7}
-                strokeLinecap="round"
-                strokeDasharray={ringCircumference}
-                strokeDashoffset={ringOffset}
-                transform="rotate(-90 42 42)"
-                style={{ transition: 'stroke-dashoffset 0.35s var(--ease-ios)' }}
-              />
-              <text
-                x="42"
-                y="46"
-                textAnchor="middle"
-                fill="var(--color-on-surface)"
-                fontSize="16"
-                fontWeight="800"
+      ) : schedule && !schedule.location_configured ? (
+        <InlineLocationSetupCard isLoading={isLoading} onSave={saveMyLocation} />
+      ) : (
+        <div className="today-layout">
+          {/* Primary Column */}
+          <div className="today-primary">
+            {/* Date Switcher Card */}
+            <div className="card date-switcher">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => changeDate(-1)}
+                aria-label="Previous day"
               >
-                {completedCount}/5
-              </text>
-            </svg>
+                <ChevronLeft size={18} />
+                Prev
+              </button>
 
-            <div style={{ minWidth: 0 }}>
-              <div className="field-label">Daily Score</div>
-              <div
-                style={{
-                  fontSize: 28,
-                  fontWeight: 800,
-                  color: 'var(--color-primary)',
-                  lineHeight: 1.15,
-                }}
-              >
-                {totalPointsToday} pts
-              </div>
-              {maxDailyPoints > 0 && (
-                <div className="field-hint">Up to {maxDailyPoints} pts today</div>
-              )}
-            </div>
-          </div>
-
-          {/* Current / Next Prayer Spotlight Card */}
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 14 }}>
-              <Clock size={16} className="text-primary" />
-              <span>
-                {!isToday
-                  ? 'Selected Date'
-                  : activeWindow.active
-                    ? 'Active Prayer Window'
-                    : activeWindow.next
-                      ? 'Next Prayer'
-                      : 'All Windows Passed'}
-              </span>
-            </div>
-
-            {!isToday ? (
-              <>
-                <div style={{ fontSize: 14, color: 'var(--color-on-surface-variant)' }}>
-                  Viewing {formatDateHeading(selectedDate)}.
+              <div className="date-switcher-center">
+                <div style={{ fontWeight: 700, fontSize: 16 }}>
+                  {formatDateHeading(selectedDate)}
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-tonal btn-sm btn-pill btn-full"
-                  onClick={() => setDate(todayInTz)}
-                >
-                  <Calendar size={15} />
-                  Jump to Today
-                </button>
-              </>
-            ) : activeWindow.active ? (
-              <>
                 <div
                   style={{
                     display: 'flex',
-                    alignItems: 'baseline',
-                    justifyContent: 'space-between',
-                    gap: 8,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexWrap: 'wrap',
+                    gap: 6,
                   }}
                 >
-                  <span style={{ fontSize: 21, fontWeight: 800 }}>
-                    {PRAYER_LABELS[activeWindow.active.prayer]}
+                  <span
+                    className={isToday ? 'text-primary' : 'text-muted'}
+                    style={{ fontSize: 12.5, fontWeight: isToday ? 600 : 400 }}
+                  >
+                    {isToday ? `Today (${effectiveTz})` : effectiveTz}
                   </span>
-                  {activeWindow.remainingLabel && (
-                    <span className="badge badge-primary">
-                      {activeWindow.remainingLabel} left
-                    </span>
+                  {!isToday && (
+                    <button
+                      type="button"
+                      className="btn btn-tonal btn-pill"
+                      onClick={() => setDate(todayInTz)}
+                      style={{ minHeight: 26, padding: '0 10px', fontSize: 12 }}
+                    >
+                      Jump to Today
+                    </button>
                   )}
                 </div>
-
-                <div className="font-mono field-hint">
-                  {formatTimeInTimezone(activeWindow.active.window_start, effectiveTz)} –{' '}
-                  {formatTimeInTimezone(activeWindow.active.window_end, effectiveTz)}
-                </div>
-
-                {activeWindow.elapsedProgress !== null && (
-                  <div className="prayer-window-bar">
-                    <div
-                      className="prayer-window-bar-fill"
-                      style={{ width: `${Math.round(activeWindow.elapsedProgress * 100)}%` }}
-                    />
-                  </div>
-                )}
-
-                {activeWindow.active.log ? (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      fontSize: 13.5,
-                      fontWeight: 600,
-                      color: 'var(--color-primary)',
-                    }}
-                  >
-                    <CheckCircle2 size={16} />
-                    Logged (+{activeWindow.active.log.points} pts)
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm btn-pill btn-full"
-                    disabled={isLoading}
-                    onClick={() => void logPrayerNow(activeWindow.active!.prayer)}
-                  >
-                    Prayed {PRAYER_LABELS[activeWindow.active.prayer]} Now
-                  </button>
-                )}
-              </>
-            ) : activeWindow.next ? (
-              <>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'baseline',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                  }}
-                >
-                  <span style={{ fontSize: 20, fontWeight: 800 }}>
-                    {PRAYER_LABELS[activeWindow.next.prayer]}
-                  </span>
-                  {activeWindow.remainingLabel && (
-                    <span className="badge badge-secondary">
-                      in {activeWindow.remainingLabel}
-                    </span>
-                  )}
-                </div>
-                <div className="font-mono field-hint">
-                  Starts at {formatTimeInTimezone(activeWindow.next.window_start, effectiveTz)}
-                </div>
-              </>
-            ) : (
-              <p className="field-hint" style={{ margin: 0 }}>
-                All prayer windows for this day have elapsed. You can still log any missed prayer
-                times.
-              </p>
-            )}
-          </div>
-
-          {/* Month Top 3 Mini-Leaderboard */}
-          {topThree.length > 0 && (
-            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 14 }}>
-                <Trophy size={16} style={{ color: 'var(--color-secondary)' }} />
-                <span>Month Top 3</span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {topThree.map((entry) => (
-                  <div key={entry.user_id} className="mini-lb-row">
-                    <span
-                      className={`badge ${entry.rank === 1 ? 'badge-secondary' : 'badge-primary'}`}
-                      style={{ minWidth: 32, justifyContent: 'center', fontSize: 12 }}
-                    >
-                      #{entry.rank}
-                    </span>
-                    <UserAvatar
-                      displayName={entry.display_name}
-                      avatarUrl={entry.avatar_url}
-                      size={32}
-                      borderVariant={entry.user_id === currentUser?.id ? 'primary' : 'default'}
-                    />
-                    <span className="truncate" style={{ flex: 1, fontSize: 13.5, fontWeight: 600 }}>
-                      {entry.display_name}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: 13.5,
-                        fontWeight: 700,
-                        color: 'var(--color-primary)',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {entry.total_points}
-                    </span>
-                  </div>
-                ))}
               </div>
 
               <button
                 type="button"
-                className="btn btn-ghost btn-sm btn-full"
-                onClick={() => selectTab('leaderboard')}
+                className="btn btn-ghost btn-sm"
+                onClick={() => changeDate(1)}
+                aria-label="Next day"
               >
-                View Full Leaderboard
+                Next
+                <ChevronRight size={18} />
               </button>
             </div>
-          )}
 
-          {/* My Prayer Schedule Meta Card */}
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 14 }}>
-                <MapPin size={16} className="text-primary" />
-                <span>My Prayer Times</span>
+            {/* Dynamic Time-of-Day Landscape Hero Banner */}
+            <DayLandscapeBanner
+              nowMs={nowMs}
+              timezone={effectiveTz}
+              prayers={schedule?.prayers}
+              completedCount={completedCount}
+              onTimeCount={onTimeCount}
+              lateCount={lateCount}
+              statusPillText={heroStatusPill}
+              locationSubtitle={
+                methodMeta ? `${effectiveTz} · ${methodMeta.label}` : effectiveTz
+              }
+            />
+
+            {/* Prayer Schedule List */}
+            {!schedule ? (
+              <div
+                className="card"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                  padding: 20,
+                }}
+              >
+                <span className="spinner spinner-sm" aria-hidden="true" />
+                <span className="text-muted">Loading prayer schedule…</span>
               </div>
-              <span className="badge badge-primary" style={{ fontSize: 11.5 }}>
-                {activeGroup.my_location.uses_group_default ? 'Group Default' : 'Personal'}
-              </span>
-            </div>
-
-            <div className="font-mono" style={{ fontSize: 13, fontWeight: 600 }}>
-              {effectiveTz}
-            </div>
-            <div className="field-hint">
-              {methodMeta.label} · {madhabMeta.label}
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm btn-pill btn-full"
-              onClick={() => selectTab('settings')}
-            >
-              Change Location
-            </button>
+            ) : (
+              <div className="prayer-list">
+                {schedule.prayers.map((item) => {
+                  const isActive = isToday && activeWindow.active?.prayer === item.prayer;
+                  return (
+                    <PrayerCard
+                      key={item.prayer}
+                      item={item}
+                      timezone={effectiveTz}
+                      isToday={isToday}
+                      isActive={isActive}
+                      remainingLabel={isActive ? activeWindow.remainingLabel : null}
+                      elapsedProgress={isActive ? activeWindow.elapsedProgress : null}
+                      isLoading={isLoading}
+                      onPrayedNow={() => void logPrayerNow(item.prayer)}
+                      onPickTime={() => setPickerTarget(item)}
+                      onDeleteLog={(logId) => void deletePrayerLog(logId)}
+                    />
+                  );
+                })}
+              </div>
+            )}
           </div>
-        </aside>
-      </div>
+
+          {/* Sticky Companion Rail (iPad Landscape & Desktop >= 1024px) */}
+          <aside className="today-rail" aria-label="Today overview">
+            {/* Daily Progress Ring Card */}
+            <div className="card score-ring-card">
+              <svg
+                width={84}
+                height={84}
+                viewBox="0 0 84 84"
+                aria-hidden="true"
+                style={{ flexShrink: 0 }}
+              >
+                <circle
+                  cx={42}
+                  cy={42}
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--color-surface-variant)"
+                  strokeWidth={7}
+                />
+                <circle
+                  cx={42}
+                  cy={42}
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--color-primary)"
+                  strokeWidth={7}
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                  transform="rotate(-90 42 42)"
+                  style={{ transition: 'stroke-dashoffset 0.35s var(--ease-ios)' }}
+                />
+                <text
+                  x="42"
+                  y="46"
+                  textAnchor="middle"
+                  fill="var(--color-on-surface)"
+                  fontSize="16"
+                  fontWeight="800"
+                >
+                  {completedCount}/5
+                </text>
+              </svg>
+
+              <div style={{ minWidth: 0 }}>
+                <div className="field-label">Daily Progress</div>
+                <div
+                  style={{
+                    fontSize: 24,
+                    fontWeight: 800,
+                    color: 'var(--color-primary)',
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {completedCount === 5 ? 'All Done' : `${completedCount} of 5`}
+                </div>
+                <div className="field-hint">{progressSubline}</div>
+              </div>
+            </div>
+
+            {/* Current / Next Prayer Spotlight Card */}
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  fontWeight: 700,
+                  fontSize: 14,
+                }}
+              >
+                <Clock size={16} className="text-primary" />
+                <span>
+                  {!isToday
+                    ? 'Selected Date'
+                    : activeWindow.active
+                      ? 'Active Prayer Window'
+                      : activeWindow.next
+                        ? 'Next Prayer'
+                        : 'All Windows Passed'}
+                </span>
+              </div>
+
+              {!isToday ? (
+                <>
+                  <div style={{ fontSize: 14, color: 'var(--color-on-surface-variant)' }}>
+                    Viewing {formatDateHeading(selectedDate)}.
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-tonal btn-sm btn-pill btn-full"
+                    onClick={() => setDate(todayInTz)}
+                  >
+                    <Calendar size={15} />
+                    Jump to Today
+                  </button>
+                </>
+              ) : activeWindow.active ? (
+                <>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'baseline',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span style={{ fontSize: 21, fontWeight: 800 }}>
+                      {PRAYER_LABELS[activeWindow.active.prayer]}
+                    </span>
+                    {activeWindow.remainingLabel && (
+                      <span className="badge badge-primary">
+                        {activeWindow.remainingLabel} left
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="font-mono field-hint">
+                    {formatTimeInTimezone(activeWindow.active.window_start, effectiveTz)} –{' '}
+                    {formatTimeInTimezone(activeWindow.active.window_end, effectiveTz)}
+                  </div>
+
+                  {activeWindow.elapsedProgress !== null && (
+                    <div className="prayer-window-bar">
+                      <div
+                        className="prayer-window-bar-fill"
+                        style={{ width: `${Math.round(activeWindow.elapsedProgress * 100)}%` }}
+                      />
+                    </div>
+                  )}
+
+                  {activeWindow.active.log ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: 13.5,
+                        fontWeight: 600,
+                        color: activeWindow.active.log.is_late
+                          ? 'var(--color-secondary)'
+                          : 'var(--color-primary)',
+                      }}
+                    >
+                      <CheckCircle2 size={16} />
+                      {activeWindow.active.log.is_late
+                        ? `Logged at ${formatTimeInTimezone(activeWindow.active.log.prayed_at, effectiveTz)} (Late)`
+                        : `Prayed at ${formatTimeInTimezone(activeWindow.active.log.prayed_at, effectiveTz)}`}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm btn-pill btn-full"
+                      disabled={isLoading}
+                      onClick={() => void logPrayerNow(activeWindow.active!.prayer)}
+                    >
+                      Prayed {PRAYER_LABELS[activeWindow.active.prayer]} Now
+                    </button>
+                  )}
+                </>
+              ) : activeWindow.next ? (
+                <>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'baseline',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span style={{ fontSize: 20, fontWeight: 800 }}>
+                      {PRAYER_LABELS[activeWindow.next.prayer]}
+                    </span>
+                    {activeWindow.remainingLabel && (
+                      <span className="badge badge-secondary">
+                        in {activeWindow.remainingLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono field-hint">
+                    Starts at {formatTimeInTimezone(activeWindow.next.window_start, effectiveTz)}
+                  </div>
+                </>
+              ) : (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  All prayer windows for this day have elapsed. You can still log any missed prayer
+                  times.
+                </p>
+              )}
+            </div>
+
+            {/* My Prayer Schedule Meta Card */}
+            {effectiveLocation && methodMeta && madhabMeta && (
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    fontWeight: 700,
+                    fontSize: 14,
+                  }}
+                >
+                  <MapPin size={16} className="text-primary" />
+                  <span>My Prayer Times</span>
+                </div>
+
+                {matchedCity && (
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>
+                    {getCityDisplayName(matchedCity)}
+                  </div>
+                )}
+                <div className="font-mono" style={{ fontSize: 13, fontWeight: 600 }}>
+                  {effectiveTz}
+                </div>
+                <div className="field-hint">
+                  {methodMeta.label} · {madhabMeta.label}
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-pill btn-full"
+                  onClick={() => selectTab('settings')}
+                >
+                  Change Location
+                </button>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
 
       {/* Honor-system Earlier / Edit Time Picker Sheet */}
       {pickerTarget && (
@@ -577,7 +619,6 @@ export const TodayPrayersScreen: React.FC = () => {
           item={pickerTarget}
           prayerDate={selectedDate}
           timezone={effectiveTz}
-          latePoints={schedule?.late_points ?? activeGroup.scoring_config.late_points}
           isToday={isToday}
           isLoading={isLoading}
           onClose={() => setPickerTarget(null)}
@@ -591,8 +632,121 @@ export const TodayPrayersScreen: React.FC = () => {
   );
 };
 
+/* ================= INLINE FIRST-RUN LOCATION SETUP CARD ================= */
+
+interface InlineLocationSetupCardProps {
+  isLoading: boolean;
+  onSave: (payload: {
+    latitude: number;
+    longitude: number;
+    timezone: string;
+    calculation_method: CalculationMethod;
+    madhab: Madhab;
+  }) => Promise<boolean>;
+}
+
+const InlineLocationSetupCard: React.FC<InlineLocationSetupCardProps> = ({
+  isLoading,
+  onSave,
+}) => {
+  const initialCity = useMemo(() => {
+    const devTz = getDeviceTimezone().toLowerCase();
+    return WORLD_CITIES.find((c) => c.timezone.toLowerCase() === devTz) ?? DEFAULT_CITY;
+  }, []);
+
+  const [latText, setLatText] = useState(initialCity.latitude.toFixed(4));
+  const [lonText, setLonText] = useState(initialCity.longitude.toFixed(4));
+  const [timezone, setTimezone] = useState(initialCity.timezone);
+  const [method, setMethod] = useState<CalculationMethod>(() =>
+    suggestedMethodForCountry(initialCity.country)
+  );
+  const [madhab, setMadhab] = useState<Madhab>('shafi');
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const lat = parseCoordinateInput(latText);
+    const lon = parseCoordinateInput(lonText);
+    const validationErr = validateCoordinates(lat, lon, timezone);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
+    setError(null);
+    await onSave({
+      latitude: lat!,
+      longitude: lon!,
+      timezone: timezone.trim(),
+      calculation_method: method,
+      madhab,
+    });
+  };
+
+  return (
+    <section className="card today-location-setup">
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+        <div className="today-location-setup-icon" aria-hidden="true">
+          <MapPin size={22} />
+        </div>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>Set Your Prayer Location</h2>
+          <p className="field-hint" style={{ margin: '4px 0 0', fontSize: 13.5 }}>
+            Pick your city (or use GPS), calculation method, and madhab to compute your personal
+            daily prayer windows. You can update this anytime in Settings.
+          </p>
+        </div>
+      </div>
+
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+      >
+        <LocationEditor
+          latText={latText}
+          lonText={lonText}
+          timezone={timezone}
+          method={method}
+          madhab={madhab}
+          onLatChange={(v) => {
+            setLatText(v);
+            setError(null);
+          }}
+          onLonChange={(v) => {
+            setLonText(v);
+            setError(null);
+          }}
+          onTimezoneChange={(v) => {
+            setTimezone(v);
+            setError(null);
+          }}
+          onMethodChange={setMethod}
+          onMadhabChange={setMadhab}
+          showGeolocation
+        />
+
+        {error && (
+          <p className="field-hint text-error" role="alert" style={{ margin: 0 }}>
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          className="btn btn-primary btn-full btn-pill"
+          disabled={isLoading}
+        >
+          {isLoading ? <span className="spinner spinner-sm" /> : <MapPin size={17} />}
+          Save Location &amp; Load Prayer Times
+        </button>
+      </form>
+    </section>
+  );
+};
+
+/* ================= PRAYER CARD ================= */
+
 interface PrayerCardProps {
-  item: PrayerScheduleItemDto;
+  item: PrayerWindowDto;
   timezone: string;
   isToday: boolean;
   isActive: boolean;
@@ -620,6 +774,8 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
   const endLocal = formatTimeInTimezone(item.window_end, timezone);
   const log = item.log;
   const label = PRAYER_LABELS[item.prayer];
+  const elapsedLabel =
+    log && !log.is_late ? formatElapsedAfterStart(log.prayed_at, log.window_start) : null;
 
   const classes = [
     'prayer-card',
@@ -655,16 +811,11 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
               {startLocal} – {endLocal}
             </span>
           </div>
-
-          <div className="field-hint" style={{ marginTop: 2 }}>
-            {item.rule.max_points}→{item.rule.min_points} pts • {item.rule.grace_minutes}m grace •{' '}
-            {formatCurveLabel(item.rule.curve)}
-          </div>
         </div>
 
         {log && (
           <span className={`badge ${log.is_late ? 'badge-secondary' : 'badge-primary'}`}>
-            +{log.points} pts
+            {log.is_late ? 'Late' : 'On Time'}
           </span>
         )}
       </div>
@@ -689,7 +840,9 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
           >
             {log.is_late
               ? `Logged at ${formatTimeInTimezone(log.prayed_at, timezone)} (Late)`
-              : `Prayed at ${formatTimeInTimezone(log.prayed_at, timezone)}`}
+              : `Prayed at ${formatTimeInTimezone(log.prayed_at, timezone)}${
+                  elapsedLabel ? ` · ${elapsedLabel}` : ''
+                }`}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -742,11 +895,12 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
   );
 };
 
+/* ================= TIME PICKER SHEET ================= */
+
 interface PrayerTimePickerSheetProps {
-  item: PrayerScheduleItemDto;
+  item: PrayerWindowDto;
   prayerDate: string;
   timezone: string;
-  latePoints: number;
   isToday: boolean;
   isLoading: boolean;
   onClose: () => void;
@@ -757,7 +911,6 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
   item,
   prayerDate,
   timezone,
-  latePoints,
   isToday,
   isLoading,
   onClose,
@@ -798,8 +951,8 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
     setMinute(nowParts.minute);
   };
 
-  // Live score estimate for the selected time
-  const estimate = useMemo(() => {
+  // Group-agnostic live timing feedback for the selected time
+  const timing = useMemo(() => {
     const candidateIso = buildPrayedAtIso({
       prayerDate,
       hour,
@@ -808,23 +961,8 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
       windowStartIso: item.window_start,
       windowEndIso: item.window_end,
     });
-    const candidateMs = Date.parse(candidateIso);
-    const startMs = Date.parse(item.window_start);
-    const endMs = Date.parse(item.window_end);
-    if (Number.isNaN(candidateMs) || Number.isNaN(startMs) || Number.isNaN(endMs)) {
-      return null;
-    }
-    if (candidateMs < startMs) {
-      return { kind: 'early' as const, label: 'Before window starts' };
-    }
-    if (candidateMs > endMs) {
-      return { kind: 'late' as const, label: `Late · +${latePoints} pts` };
-    }
-    const windowMin = Math.max(1, Math.round((endMs - startMs) / 60000));
-    const elapsedMin = Math.max(0, Math.round((candidateMs - startMs) / 60000));
-    const pts = previewPoints(item.rule, windowMin, elapsedMin);
-    return { kind: 'ontime' as const, label: `Estimated: +${pts} pts` };
-  }, [hour, item.rule, item.window_end, item.window_start, latePoints, minute, prayerDate, timezone]);
+    return evaluatePrayerLogTiming(candidateIso, item.window_start, item.window_end);
+  }, [hour, item.window_end, item.window_start, minute, prayerDate, timezone]);
 
   return (
     <SheetModal
@@ -854,17 +992,17 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
           <div className="time-picker-readout" aria-live="polite">
             {pad2(hour)}:{pad2(minute)}
           </div>
-          {estimate && (
+          {timing && (
             <span
               className={`badge ${
-                estimate.kind === 'ontime'
+                timing.kind === 'ontime'
                   ? 'badge-primary'
-                  : estimate.kind === 'late'
+                  : timing.kind === 'late'
                     ? 'badge-secondary'
                     : ''
               }`}
               style={
-                estimate.kind === 'early'
+                timing.kind === 'early'
                   ? {
                       background: 'var(--color-error-container)',
                       color: 'var(--color-on-error-container)',
@@ -872,7 +1010,7 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
                   : undefined
               }
             >
-              {estimate.label}
+              {timing.label}
             </span>
           )}
         </div>
@@ -916,33 +1054,17 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
         </div>
 
         <div className="time-quick-pills">
-          <button
-            type="button"
-            className="chip"
-            onClick={() => adjustMinutes(-5)}
-          >
+          <button type="button" className="chip" onClick={() => adjustMinutes(-5)}>
             -5m
           </button>
-          <button
-            type="button"
-            className="chip"
-            onClick={() => adjustMinutes(5)}
-          >
+          <button type="button" className="chip" onClick={() => adjustMinutes(5)}>
             +5m
           </button>
-          <button
-            type="button"
-            className="chip"
-            onClick={setToWindowStart}
-          >
+          <button type="button" className="chip" onClick={setToWindowStart}>
             Window Start ({startLocal})
           </button>
           {isToday && (
-            <button
-              type="button"
-              className="chip"
-              onClick={setToNow}
-            >
+            <button type="button" className="chip" onClick={setToNow}>
               Now
             </button>
           )}

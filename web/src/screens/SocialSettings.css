@@ -50,6 +50,146 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* --- Leaderboard Header, Empty State & Group Switcher --- */
+
+.lb-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lb-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lb-header-actions-desktop {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lb-header-refresh-mobile {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.lb-header-actions-mobile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (min-width: 640px) {
+  .lb-header-actions-desktop {
+    display: inline-flex;
+  }
+
+  .lb-header-refresh-mobile,
+  .lb-header-actions-mobile {
+    display: none;
+  }
+}
+
+.lb-empty-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 820px) {
+  .lb-empty-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+.lb-empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gs-back-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: -6px;
+}
+
+.switcher-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.switcher-group-item {
+  width: 100%;
+  text-align: left;
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.switcher-group-item:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-surface-container-low);
+}
+
+.switcher-group-item-active {
+  background: var(--color-me-surface);
+  border-color: var(--color-primary);
+}
+
+.switcher-join-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.switcher-join-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* App Settings 2-column grid on iPad/Desktop */
+.app-settings-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.app-settings-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .app-settings-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+}
+
 /* --- Leaderboard --- */
 
 .lb-month-bar {

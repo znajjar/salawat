@@ -14,6 +14,7 @@ import {
   savePendingHandoffSession,
   type StoredHandoffSession,
 } from '../lib/googleAuth';
+import { resolveNextActiveGroupId } from '../lib/groupActions';
 import { parseInviteInput } from '../lib/inviteParser';
 import { getPlatformInfo, initInstallPromptListener, type PlatformInfo } from '../lib/platform';
 import {
@@ -86,6 +87,7 @@ import {
   type UpdateGroupRequest,
   type UpdateMyLocationRequest,
   type UserDto,
+  type UserLocationDto,
 } from '../types/api';
 
 export type MainTab = 'today' | 'leaderboard' | 'settings';
@@ -97,7 +99,6 @@ export interface ToastMessage {
 }
 
 export interface PendingTimePickerRequest {
-  groupId: string;
   prayerDate: string | null;
   prayer: PrayerName;
 }
@@ -112,6 +113,7 @@ export interface AppContextValue {
   isOfflineData: boolean;
   serverConfig: PublicConfigResponse | null;
   currentUser: UserDto | null;
+  myLocation: UserLocationDto | null;
   groups: GroupSummaryDto[];
   activeGroup: GroupDetailDto | null;
   selectedDate: string;
@@ -121,6 +123,7 @@ export interface AppContextValue {
   latestInvite: InviteDto | null;
   pendingInviteCode: string | null;
   activeTab: MainTab;
+  showGroupSettings: boolean;
   showAvatarStudio: boolean;
   savingAvatar: boolean;
   themeMode: ThemeMode;
@@ -143,6 +146,8 @@ export interface AppContextValue {
   dismissToast: () => void;
   setThemeMode: (mode: ThemeMode) => void;
   selectTab: (tab: MainTab) => void;
+  openGroupSettings: () => void;
+  closeGroupSettings: () => void;
   openAvatarStudio: () => void;
   closeAvatarStudio: () => void;
   openInstallGuide: () => void;
@@ -161,7 +166,6 @@ export interface AppContextValue {
   signOut: () => Promise<void>;
   refreshGroups: () => Promise<void>;
   openGroup: (groupId: string) => Promise<void>;
-  leaveActiveGroupView: () => void;
   leaveGroup: () => Promise<boolean>;
   kickMember: (userId: string, displayName?: string) => Promise<boolean>;
   refreshActiveGroup: () => Promise<void>;
@@ -177,7 +181,6 @@ export interface AppContextValue {
   refreshLeaderboard: () => Promise<void>;
   generateInvite: (opts?: CreateInviteRequest) => Promise<InviteDto | null>;
   saveMyLocation: (payload: UpdateMyLocationRequest) => Promise<boolean>;
-  resetMyLocation: () => Promise<boolean>;
   saveGroupDetails: (payload: UpdateGroupRequest) => Promise<boolean>;
   saveScoringConfig: (config: GroupScoringConfig) => Promise<boolean>;
   saveAvatar: (avatarUrl: string) => Promise<boolean>;
@@ -193,7 +196,6 @@ const AppContext = createContext<AppContextValue | null>(null);
 function parseInitialRoute(): {
   joinCode: string | null;
   tab: MainTab;
-  groupId: string | null;
   prayerDate: string | null;
   prayer: PrayerName | null;
   notificationAction: NotificationActionType | null;
@@ -203,7 +205,6 @@ function parseInitialRoute(): {
     return {
       joinCode: null,
       tab: 'today',
-      groupId: null,
       prayerDate: null,
       prayer: null,
       notificationAction: null,
@@ -238,7 +239,6 @@ function parseInitialRoute(): {
   return {
     joinCode,
     tab,
-    groupId: parsedNotif.groupId,
     prayerDate: parsedNotif.prayerDate,
     prayer: parsedNotif.prayer,
     notificationAction: parsedNotif.action,
@@ -282,6 +282,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     getPendingInviteCode()
   );
   const [activeTab, setActiveTab] = useState<MainTab>(initialRoute.tab);
+  const [showGroupSettings, setShowGroupSettings] = useState(false);
   const [showAvatarStudio, setShowAvatarStudio] = useState(false);
   const [savingAvatar, setSavingAvatar] = useState(false);
 
@@ -313,6 +314,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toastTimerRef = useRef<number | null>(null);
   const toastCounterRef = useRef(0);
+  const groupsRef = useRef<GroupSummaryDto[]>(groups);
+  groupsRef.current = groups;
+  const openGroupRef = useRef<(groupId: string, silent?: boolean) => Promise<void>>(async () => {});
+  const recoveringGroupIdRef = useRef<string | null>(null);
+
+  const myLocation = useMemo<UserLocationDto | null>(
+    () => currentUser?.location ?? schedule?.location ?? null,
+    [currentUser?.location, schedule?.location]
+  );
 
   const showToast = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
     if (!message.trim()) return;
@@ -344,6 +354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSchedule(null);
     setLeaderboard(null);
     setLatestInvite(null);
+    setShowGroupSettings(false);
     setShowAvatarStudio(false);
     setPendingTimePickerRequest(null);
     setRemindersEnabled(false);
@@ -435,14 +446,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const loadSchedule = useCallback(
-    async (groupId: string, date: string, silent = false) => {
+    async (date: string, silent = false) => {
       if (!silent) setIsLoading(true);
-      const cacheKey = `schedule:${groupId}:${date}`;
+      const cacheKey = `schedule:${date}`;
       try {
-        const data = await api.getSchedule(groupId, date);
+        const data = await api.getSchedule(date);
         cacheSet(cacheKey, data);
         setSchedule(data);
         setIsOfflineData(false);
+        if (data.location) {
+          setCurrentUser((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev, location: data.location };
+            cacheSet('me', next);
+            return next;
+          });
+        }
       } catch (err) {
         if (err instanceof ApiError && err.isNetworkError) {
           const cached = cacheGet<DailyScheduleResponse>(cacheKey);
@@ -460,6 +479,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [api, showToast]
   );
 
+  const recoverFromRemovedGroup = useCallback(
+    async (removedGroupId: string, errorMessage?: string) => {
+      if (recoveringGroupIdRef.current === removedGroupId) return;
+      recoveringGroupIdRef.current = removedGroupId;
+      try {
+        setShowGroupSettings(false);
+        setLatestInvite(null);
+
+        let updatedGroups: GroupSummaryDto[];
+        try {
+          updatedGroups = await api.listGroups();
+          cacheSet('groups', updatedGroups);
+          setGroups(updatedGroups);
+        } catch {
+          updatedGroups = groupsRef.current.filter((g) => g.id !== removedGroupId);
+          setGroups(updatedGroups);
+        }
+
+        const nextGroupId = resolveNextActiveGroupId(updatedGroups, null, removedGroupId);
+        if (nextGroupId) {
+          await openGroupRef.current(nextGroupId, true);
+        } else {
+          setActiveGroupId(null);
+          setActiveGroup(null);
+          setLeaderboard(null);
+        }
+        showToast(errorMessage || 'You are no longer a member of this group', 'error');
+      } finally {
+        if (recoveringGroupIdRef.current === removedGroupId) {
+          recoveringGroupIdRef.current = null;
+        }
+      }
+    },
+    [api, showToast]
+  );
+
   const loadLeaderboard = useCallback(
     async (groupId: string, month: string, silent = false) => {
       if (!silent) setIsLoading(true);
@@ -470,6 +525,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setLeaderboard(data);
         setIsOfflineData(false);
       } catch (err) {
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+          await recoverFromRemovedGroup(groupId, err.message);
+          return;
+        }
         if (err instanceof ApiError && err.isNetworkError) {
           const cached = cacheGet<LeaderboardResponse>(cacheKey);
           if (cached) {
@@ -483,12 +542,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!silent) setIsLoading(false);
       }
     },
-    [api, showToast]
+    [api, recoverFromRemovedGroup, showToast]
   );
 
   const openGroup = useCallback(
-    async (groupId: string, initialDateOverride?: string | null) => {
-      setIsLoading(true);
+    async (groupId: string, silent = false) => {
+      if (!silent) setIsLoading(true);
       const cacheKey = `group:${groupId}`;
       try {
         let group: GroupDetailDto;
@@ -511,26 +570,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         setActiveGroupId(group.id);
-        const tz = group.my_location.timezone || group.timezone;
-        const today = getTodayInTimezone(tz);
-        const targetDate = initialDateOverride || today;
-        const month = getCurrentMonthInTimezone(group.timezone || tz);
+        const month = getCurrentMonthInTimezone(group.timezone || deviceTz);
 
         setActiveGroup(group);
-        setSelectedDate(targetDate);
         setSelectedMonth(month);
         setLatestInvite(null);
-        setIsLoading(false);
+        setShowGroupSettings(false);
+        setLeaderboard((prev) => (prev?.group_id === group.id ? prev : null));
+        if (!silent) setIsLoading(false);
 
-        void loadSchedule(group.id, targetDate, true);
         void loadLeaderboard(group.id, month, true);
       } catch (err) {
-        setIsLoading(false);
+        if (!silent) setIsLoading(false);
         showToast(err instanceof Error ? err.message : 'Failed to open group', 'error');
       }
     },
-    [api, loadLeaderboard, loadSchedule, showToast]
+    [api, deviceTz, loadLeaderboard, showToast]
   );
+  openGroupRef.current = openGroup;
 
   const joinInviteInput = useCallback(
     async (rawInput: string): Promise<boolean> => {
@@ -557,20 +614,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveGroupId(group.id);
         dismissJoinRoute();
 
-        const tz = group.my_location.timezone || group.timezone;
-        const today = getTodayInTimezone(tz);
-        const month = getCurrentMonthInTimezone(group.timezone || tz);
+        const month = getCurrentMonthInTimezone(group.timezone || deviceTz);
 
         setGroups(updatedGroups);
         setActiveGroup(group);
-        setSelectedDate(today);
         setSelectedMonth(month);
-        setActiveTab('today');
+        setShowGroupSettings(false);
+        setActiveTab('leaderboard');
         setLatestInvite(null);
         setIsLoading(false);
         showToast(`Joined "${group.name}"`);
 
-        void loadSchedule(group.id, today, true);
         void loadLeaderboard(group.id, month, true);
         return true;
       } catch (err) {
@@ -580,7 +634,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [api, dismissJoinRoute, loadLeaderboard, loadSchedule, setPendingInviteCode, showToast]
+    [api, deviceTz, dismissJoinRoute, loadLeaderboard, setPendingInviteCode, showToast]
   );
 
   const completeSessionFromToken = useCallback(
@@ -591,19 +645,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const userGroups = await api.listGroups();
       cacheSet('groups', userGroups);
 
+      const effectiveTz = user.location?.timezone || deviceTz;
+      const today = getTodayInTimezone(effectiveTz);
+
       setCurrentUser(user);
       setGroups(userGroups);
+      setSelectedDate(today);
       setIsLoading(false);
       showToast(`Welcome, ${user.display_name}`);
+
+      void loadSchedule(today, true);
 
       const pending = getPendingInviteCode();
       if (pending) {
         await joinInviteInput(pending);
-      } else if (userGroups.length === 1) {
-        await openGroup(userGroups[0].id);
+      } else {
+        setActiveTab('today');
+        const targetGroupId = resolveNextActiveGroupId(userGroups, getActiveGroupId());
+        if (targetGroupId) {
+          void openGroup(targetGroupId, true);
+        }
       }
     },
-    [api, apiBaseUrl, joinInviteInput, openGroup, showToast]
+    [api, apiBaseUrl, deviceTz, joinInviteInput, loadSchedule, openGroup, showToast]
   );
 
   const refreshConfig = useCallback(async () => {
@@ -661,79 +725,79 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCurrentUser(user);
         setGroups(userGroups);
 
+        const effectiveTz = user.location?.timezone || deviceTz;
+        const today = getTodayInTimezone(effectiveTz);
+        const targetDate = initialRoute.prayerDate || today;
+        setSelectedDate(targetDate);
+
         // If user landed directly on /join/:code, let JoinInviteScreen handle the preview/join cleanly
         if (initialRoute.joinCode) {
           setIsBootstrapping(false);
+          void loadSchedule(targetDate, true);
           return;
         }
 
         const pending = getPendingInviteCode();
         if (pending) {
           setIsBootstrapping(false);
+          void loadSchedule(targetDate, true);
           await joinInviteInput(pending);
           return;
         }
 
-        const routeGroupId = initialRoute.groupId;
-        const savedGroupId = getActiveGroupId();
-        const targetGroupId =
-          (routeGroupId && userGroups.some((g) => g.id === routeGroupId)
-            ? routeGroupId
-            : savedGroupId && userGroups.some((g) => g.id === savedGroupId)
-              ? savedGroupId
-              : userGroups[0]?.id) ?? null;
-
+        const targetGroupId = resolveNextActiveGroupId(userGroups, getActiveGroupId());
         setIsBootstrapping(false);
+
+        // Always load per-user schedule immediately (works with 0 groups)
+        void loadSchedule(targetDate, true);
+
+        // Silently load active group for Leaderboard if user belongs to any group
         if (targetGroupId) {
-          const isNotifGroup = routeGroupId === targetGroupId;
-          const dateOverride = isNotifGroup ? initialRoute.prayerDate : null;
-          await openGroup(targetGroupId, dateOverride);
+          void openGroup(targetGroupId, true);
+        } else {
+          setActiveGroupId(null);
+          setActiveGroup(null);
+          setLeaderboard(null);
+        }
 
-          if (
-            isNotifGroup &&
-            initialRoute.prayer &&
-            initialRoute.notificationAction === NOTIFICATION_ACTION_EARLIER_TIME
-          ) {
-            setActiveTab('today');
-            setPendingTimePickerRequest({
-              groupId: targetGroupId,
-              prayerDate: initialRoute.prayerDate,
+        // Handle reminder notification deep-link actions (group-agnostic)
+        if (
+          initialRoute.prayer &&
+          initialRoute.notificationAction === NOTIFICATION_ACTION_EARLIER_TIME
+        ) {
+          setActiveTab('today');
+          setPendingTimePickerRequest({
+            prayerDate: initialRoute.prayerDate,
+            prayer: initialRoute.prayer,
+          });
+        } else if (
+          initialRoute.prayer &&
+          initialRoute.prayerDate &&
+          initialRoute.notificationAction === NOTIFICATION_ACTION_PRAYED_NOW
+        ) {
+          setActiveTab('today');
+          try {
+            const log = await api.logPrayer({
+              prayer_date: initialRoute.prayerDate,
               prayer: initialRoute.prayer,
+              prayed_at: null,
             });
-          } else if (
-            isNotifGroup &&
-            initialRoute.prayer &&
-            initialRoute.prayerDate &&
-            initialRoute.notificationAction === NOTIFICATION_ACTION_PRAYED_NOW
-          ) {
-            setActiveTab('today');
-            try {
-              const log = await api.logPrayer(targetGroupId, {
-                prayer_date: initialRoute.prayerDate,
-                prayer: initialRoute.prayer,
-                prayed_at: null,
-              });
-              void loadSchedule(targetGroupId, initialRoute.prayerDate, true);
-              const label = PRAYER_LABELS[initialRoute.prayer];
-              showToast(
-                log.is_late
-                  ? `${label} logged (late): +${log.points} pts`
-                  : `${label} logged: +${log.points} pts`
-              );
-            } catch (logErr) {
-              showToast(
-                logErr instanceof Error ? logErr.message : 'Failed to log prayer',
-                'error'
-              );
-            }
+            void loadSchedule(initialRoute.prayerDate, true);
+            const label = PRAYER_LABELS[initialRoute.prayer];
+            showToast(log.is_late ? `${label} logged (late)` : `${label} logged`);
+          } catch (logErr) {
+            showToast(
+              logErr instanceof Error ? logErr.message : 'Failed to log prayer',
+              'error'
+            );
           }
+        }
 
-          if (
-            typeof window !== 'undefined' &&
-            (initialRoute.notificationAction || initialRoute.prayer || initialRoute.prayerDate)
-          ) {
-            window.history.replaceState({}, '', '/');
-          }
+        if (
+          typeof window !== 'undefined' &&
+          (initialRoute.notificationAction || initialRoute.prayer || initialRoute.prayerDate)
+        ) {
+          window.history.replaceState({}, '', '/');
         }
       } catch (err) {
         if (cancelled) return;
@@ -908,49 +972,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshActiveGroup = useCallback(async () => {
     if (!activeGroup) return;
+    const removedGroupId = activeGroup.id;
     try {
-      const updated = await api.getGroup(activeGroup.id);
+      const updated = await api.getGroup(removedGroupId);
       cacheSet(`group:${updated.id}`, updated);
       setActiveGroup(updated);
       setIsOfflineData(false);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-        setActiveGroupId(null);
-        setActiveGroup(null);
-        setSchedule(null);
-        setLeaderboard(null);
-        setLatestInvite(null);
-        void refreshGroups();
-        showToast(err.message || 'You are no longer a member of this group', 'error');
+        await recoverFromRemovedGroup(removedGroupId, err.message);
       } else if (!(err instanceof ApiError && err.isNetworkError)) {
         showToast(err instanceof Error ? err.message : 'Failed to refresh group', 'error');
       }
     }
-  }, [activeGroup, api, refreshGroups, showToast]);
+  }, [activeGroup, api, recoverFromRemovedGroup, showToast]);
 
   const selectTab = useCallback(
     (tab: MainTab) => {
       setActiveTab(tab);
-      if (!activeGroup) return;
+      setShowGroupSettings(false);
       if (tab === 'today') {
-        void loadSchedule(activeGroup.id, selectedDate, true);
+        void loadSchedule(selectedDate, true);
       } else if (tab === 'leaderboard') {
-        void loadLeaderboard(activeGroup.id, selectedMonth, true);
-      } else {
-        void refreshActiveGroup();
+        if (activeGroup) {
+          void loadLeaderboard(activeGroup.id, selectedMonth, true);
+          void refreshActiveGroup();
+        } else if (groups.length > 0) {
+          const nextId = resolveNextActiveGroupId(groups, getActiveGroupId());
+          if (nextId) void openGroup(nextId, true);
+        } else {
+          void refreshGroups();
+        }
       }
     },
-    [activeGroup, loadLeaderboard, loadSchedule, refreshActiveGroup, selectedDate, selectedMonth]
+    [
+      activeGroup,
+      groups,
+      loadLeaderboard,
+      loadSchedule,
+      openGroup,
+      refreshActiveGroup,
+      refreshGroups,
+      selectedDate,
+      selectedMonth,
+    ]
   );
 
-  const leaveActiveGroupView = useCallback(() => {
-    setActiveGroupId(null);
-    setActiveGroup(null);
-    setSchedule(null);
-    setLeaderboard(null);
-    setLatestInvite(null);
-    void refreshGroups();
-  }, [refreshGroups]);
+  const openGroupSettings = useCallback(() => {
+    if (!activeGroup) return;
+    setShowGroupSettings(true);
+    void refreshActiveGroup();
+  }, [activeGroup, refreshActiveGroup]);
+
+  const closeGroupSettings = useCallback(() => {
+    setShowGroupSettings(false);
+  }, []);
 
   const leaveGroup = useCallback(async (): Promise<boolean> => {
     if (!activeGroup) return false;
@@ -959,18 +1035,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsLoading(true);
     try {
       const res = await api.leaveGroup(groupId);
-      setActiveGroupId(null);
-      setActiveGroup(null);
-      setSchedule(null);
-      setLeaderboard(null);
+      setShowGroupSettings(false);
       setLatestInvite(null);
+
+      let updatedGroups: GroupSummaryDto[];
       try {
-        const updatedGroups = await api.listGroups();
+        updatedGroups = await api.listGroups();
         cacheSet('groups', updatedGroups);
         setGroups(updatedGroups);
       } catch {
-        setGroups((prev) => prev.filter((g) => g.id !== groupId));
+        updatedGroups = groups.filter((g) => g.id !== groupId);
+        setGroups(updatedGroups);
       }
+
+      const nextGroupId = resolveNextActiveGroupId(updatedGroups, null, groupId);
+      if (nextGroupId) {
+        await openGroup(nextGroupId, true);
+      } else {
+        setActiveGroupId(null);
+        setActiveGroup(null);
+        setLeaderboard(null);
+      }
+
       setIsLoading(false);
       showToast(
         res.group_deleted
@@ -983,7 +1069,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast(err instanceof Error ? err.message : 'Failed to leave group', 'error');
       return false;
     }
-  }, [activeGroup, api, showToast]);
+  }, [activeGroup, api, groups, openGroup, showToast]);
 
   const kickMember = useCallback(
     async (userId: string, displayName?: string): Promise<boolean> => {
@@ -1022,20 +1108,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cacheSet(`group:${group.id}`, group);
         setActiveGroupId(group.id);
 
-        const tz = group.my_location.timezone || group.timezone;
-        const today = getTodayInTimezone(tz);
-        const month = getCurrentMonthInTimezone(group.timezone || tz);
+        const month = getCurrentMonthInTimezone(group.timezone || deviceTz);
 
         setGroups(list);
         setActiveGroup(group);
-        setSelectedDate(today);
         setSelectedMonth(month);
-        setActiveTab('today');
+        setShowGroupSettings(false);
+        setActiveTab('leaderboard');
         setLatestInvite(null);
         setIsLoading(false);
         showToast(`Group "${group.name}" created`);
 
-        void loadSchedule(group.id, today, true);
         void loadLeaderboard(group.id, month, true);
         return true;
       } catch (err) {
@@ -1044,55 +1127,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [api, loadLeaderboard, loadSchedule, showToast]
+    [api, deviceTz, loadLeaderboard, showToast]
   );
 
   const changeDate = useCallback(
     (deltaDays: number) => {
-      if (!activeGroup) return;
+      if (!currentUser) return;
       const next = shiftDate(selectedDate, deltaDays);
       setSelectedDate(next);
-      void loadSchedule(activeGroup.id, next);
+      void loadSchedule(next);
     },
-    [activeGroup, loadSchedule, selectedDate]
+    [currentUser, loadSchedule, selectedDate]
   );
 
   const setDate = useCallback(
     (date: string) => {
-      if (!activeGroup) return;
+      if (!currentUser) return;
       setSelectedDate(date);
-      void loadSchedule(activeGroup.id, date);
+      void loadSchedule(date);
     },
-    [activeGroup, loadSchedule]
+    [currentUser, loadSchedule]
   );
 
   const refreshSchedule = useCallback(async () => {
-    if (!activeGroup) return;
-    await loadSchedule(activeGroup.id, selectedDate);
-  }, [activeGroup, loadSchedule, selectedDate]);
+    if (!currentUser) return;
+    await loadSchedule(selectedDate);
+  }, [currentUser, loadSchedule, selectedDate]);
 
   const submitPrayerLog = useCallback(
     async (prayer: PrayerName, prayedAtIso: string | null): Promise<boolean> => {
-      if (!activeGroup) return false;
+      if (!currentUser) return false;
       setIsLoading(true);
       try {
-        const log = await api.logPrayer(activeGroup.id, {
+        const log = await api.logPrayer({
           prayer_date: selectedDate,
           prayer,
           prayed_at: prayedAtIso,
         });
-        const sched = await api.getSchedule(activeGroup.id, selectedDate);
-        cacheSet(`schedule:${activeGroup.id}:${selectedDate}`, sched);
+        const sched = await api.getSchedule(selectedDate);
+        cacheSet(`schedule:${selectedDate}`, sched);
         setSchedule(sched);
         setIsOfflineData(false);
         setIsLoading(false);
 
         const label = PRAYER_LABELS[prayer];
-        showToast(
-          log.is_late
-            ? `${label} logged (late): +${log.points} pts`
-            : `${label} logged: +${log.points} pts`
-        );
+        showToast(log.is_late ? `${label} logged (late)` : `${label} logged`);
+
+        if (activeGroup) {
+          void loadLeaderboard(activeGroup.id, selectedMonth, true);
+        }
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1100,7 +1183,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, selectedDate, showToast]
+    [activeGroup, api, currentUser, loadLeaderboard, selectedDate, selectedMonth, showToast]
   );
 
   const logPrayerNow = useCallback(
@@ -1110,8 +1193,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logPrayerAtLocalTime = useCallback(
     (prayer: PrayerName, hour: number, minute: number) => {
-      if (!activeGroup) return Promise.resolve(false);
-      const effectiveTz = schedule?.timezone || activeGroup.my_location.timezone;
+      if (!currentUser) return Promise.resolve(false);
+      const effectiveTz = schedule?.timezone || myLocation?.timezone || deviceTz;
       const item = schedule?.prayers.find((p) => p.prayer === prayer);
       const iso = buildPrayedAtIso({
         prayerDate: selectedDate,
@@ -1123,20 +1206,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       return submitPrayerLog(prayer, iso);
     },
-    [activeGroup, schedule, selectedDate, submitPrayerLog]
+    [currentUser, deviceTz, myLocation?.timezone, schedule, selectedDate, submitPrayerLog]
   );
 
   const deletePrayerLog = useCallback(
     async (logId: string): Promise<boolean> => {
-      if (!activeGroup) return false;
+      if (!currentUser) return false;
       setIsLoading(true);
       try {
-        await api.deleteLog(activeGroup.id, logId);
-        const sched = await api.getSchedule(activeGroup.id, selectedDate);
-        cacheSet(`schedule:${activeGroup.id}:${selectedDate}`, sched);
+        await api.deleteLog(logId);
+        const sched = await api.getSchedule(selectedDate);
+        cacheSet(`schedule:${selectedDate}`, sched);
         setSchedule(sched);
         setIsLoading(false);
         showToast('Log removed');
+
+        if (activeGroup) {
+          void loadLeaderboard(activeGroup.id, selectedMonth, true);
+        }
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1144,7 +1231,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, selectedDate, showToast]
+    [activeGroup, api, currentUser, loadLeaderboard, selectedDate, selectedMonth, showToast]
   );
 
   const changeMonth = useCallback(
@@ -1159,8 +1246,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshLeaderboard = useCallback(async () => {
     if (!activeGroup) return;
-    await loadLeaderboard(activeGroup.id, selectedMonth);
-  }, [activeGroup, loadLeaderboard, selectedMonth]);
+    await Promise.all([
+      loadLeaderboard(activeGroup.id, selectedMonth),
+      refreshActiveGroup(),
+    ]);
+  }, [activeGroup, loadLeaderboard, refreshActiveGroup, selectedMonth]);
 
   const generateInvite = useCallback(
     async (opts?: CreateInviteRequest): Promise<InviteDto | null> => {
@@ -1183,17 +1273,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const saveMyLocation = useCallback(
     async (payload: UpdateMyLocationRequest): Promise<boolean> => {
-      if (!activeGroup) return false;
+      if (!currentUser) return false;
       setIsLoading(true);
       try {
-        const updated = await api.updateMyLocation(activeGroup.id, payload);
-        cacheSet(`group:${updated.id}`, updated);
-        const today = getTodayInTimezone(updated.my_location.timezone);
-        setActiveGroup(updated);
+        const res = await api.updateMyLocation(payload);
+        const savedLoc = res.location ?? payload;
+        setCurrentUser((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev, location: savedLoc };
+          cacheSet('me', next);
+          return next;
+        });
+        setSchedule((prev) => (prev && !prev.location_configured ? null : prev));
+        const today = getTodayInTimezone(savedLoc.timezone);
         setSelectedDate(today);
+        await loadSchedule(today, true);
         setIsLoading(false);
-        showToast(`Your prayer location updated (${updated.my_location.timezone})`);
-        void loadSchedule(updated.id, today, true);
+        showToast(`Prayer location updated (${savedLoc.timezone})`);
+        if (activeGroup) {
+          void refreshActiveGroup();
+        }
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1201,28 +1300,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, loadSchedule, showToast]
+    [activeGroup, api, currentUser, loadSchedule, refreshActiveGroup, showToast]
   );
-
-  const resetMyLocation = useCallback(async (): Promise<boolean> => {
-    if (!activeGroup) return false;
-    setIsLoading(true);
-    try {
-      const updated = await api.resetMyLocation(activeGroup.id);
-      cacheSet(`group:${updated.id}`, updated);
-      const today = getTodayInTimezone(updated.my_location.timezone);
-      setActiveGroup(updated);
-      setSelectedDate(today);
-      setIsLoading(false);
-      showToast(`Reset to group default (${updated.my_location.timezone})`);
-      void loadSchedule(updated.id, today, true);
-      return true;
-    } catch (err) {
-      setIsLoading(false);
-      showToast(err instanceof Error ? err.message : 'Failed to reset location', 'error');
-      return false;
-    }
-  }, [activeGroup, api, loadSchedule, showToast]);
 
   const saveGroupDetails = useCallback(
     async (payload: UpdateGroupRequest): Promise<boolean> => {
@@ -1234,7 +1313,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveGroup(updated);
         setIsLoading(false);
         showToast('Group settings saved');
-        void loadSchedule(updated.id, selectedDate, true);
+        void refreshGroups();
+        void loadLeaderboard(updated.id, selectedMonth, true);
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1242,7 +1322,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, loadSchedule, selectedDate, showToast]
+    [activeGroup, api, loadLeaderboard, refreshGroups, selectedMonth, showToast]
   );
 
   const saveScoringConfig = useCallback(
@@ -1255,7 +1335,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveGroup(updated);
         setIsLoading(false);
         showToast('Scoring rules updated');
-        void loadSchedule(updated.id, selectedDate, true);
+        void loadLeaderboard(updated.id, selectedMonth, true);
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1263,7 +1343,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, loadSchedule, selectedDate, showToast]
+    [activeGroup, api, loadLeaderboard, selectedMonth, showToast]
   );
 
   const patchUserInState = useCallback((updatedUser: UserDto) => {
@@ -1390,13 +1470,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [api, currentUser]);
 
-  // Listen for Service Worker notification click & background log messages
+  // Listen for Service Worker notification click & background log messages (group-agnostic)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
       const data = event.data as {
         type?: string;
-        groupId?: string | null;
         prayerDate?: string | null;
         prayer?: string | null;
         action?: string | null;
@@ -1404,18 +1483,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!data) return;
 
       if (data.type === 'SALAWAT_PRAYER_LOGGED') {
-        if (activeGroup && (!data.groupId || data.groupId === activeGroup.id)) {
-          void loadSchedule(activeGroup.id, selectedDate, true);
-          void loadLeaderboard(activeGroup.id, selectedMonth, true);
+        if (currentUser) {
+          void loadSchedule(selectedDate, true);
+          if (activeGroup) {
+            void loadLeaderboard(activeGroup.id, selectedMonth, true);
+          }
         }
         return;
       }
 
       if (data.type !== 'SALAWAT_NOTIFICATION_CLICK') return;
       setActiveTab('today');
+      setShowGroupSettings(false);
       setShowAvatarStudio(false);
 
-      const targetGroupId = data.groupId?.trim() || activeGroup?.id || null;
       const targetDate =
         data.prayerDate && /^\d{4}-\d{2}-\d{2}$/.test(data.prayerDate)
           ? data.prayerDate
@@ -1423,41 +1504,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const targetPrayer = parsePrayerNameParam(data.prayer);
       const action = data.action?.trim().toLowerCase() || null;
 
-      if (targetGroupId && targetGroupId !== activeGroup?.id) {
-        void openGroup(targetGroupId, targetDate);
-      } else if (activeGroup) {
-        const tz = activeGroup.my_location.timezone || activeGroup.timezone;
-        const resolvedDate = targetDate || getTodayInTimezone(tz);
-        setSelectedDate(resolvedDate);
-        void loadSchedule(activeGroup.id, resolvedDate, true);
+      const tz = myLocation?.timezone || schedule?.timezone || deviceTz;
+      const resolvedDate = targetDate || getTodayInTimezone(tz);
+      setSelectedDate(resolvedDate);
+      if (currentUser) {
+        void loadSchedule(resolvedDate, true);
       }
 
-      if (targetGroupId && targetPrayer && action === NOTIFICATION_ACTION_EARLIER_TIME) {
+      if (targetPrayer && action === NOTIFICATION_ACTION_EARLIER_TIME) {
         setPendingTimePickerRequest({
-          groupId: targetGroupId,
           prayerDate: targetDate,
           prayer: targetPrayer,
         });
       } else if (
-        targetGroupId &&
+        currentUser &&
         targetPrayer &&
         targetDate &&
         action === NOTIFICATION_ACTION_PRAYED_NOW
       ) {
         void (async () => {
           try {
-            const log = await api.logPrayer(targetGroupId, {
+            const log = await api.logPrayer({
               prayer_date: targetDate,
               prayer: targetPrayer,
               prayed_at: null,
             });
-            void loadSchedule(targetGroupId, targetDate, true);
+            void loadSchedule(targetDate, true);
+            if (activeGroup) {
+              void loadLeaderboard(activeGroup.id, selectedMonth, true);
+            }
             const label = PRAYER_LABELS[targetPrayer];
-            showToast(
-              log.is_late
-                ? `${label} logged (late): +${log.points} pts`
-                : `${label} logged: +${log.points} pts`
-            );
+            showToast(log.is_late ? `${label} logged (late)` : `${label} logged`);
           } catch (err) {
             showToast(err instanceof Error ? err.message : 'Failed to log prayer', 'error');
           }
@@ -1466,7 +1543,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [activeGroup, api, loadLeaderboard, loadSchedule, openGroup, selectedDate, selectedMonth, showToast]);
+  }, [
+    activeGroup,
+    api,
+    currentUser,
+    deviceTz,
+    loadLeaderboard,
+    loadSchedule,
+    myLocation?.timezone,
+    schedule?.timezone,
+    selectedDate,
+    selectedMonth,
+    showToast,
+  ]);
 
   const consumePendingTimePickerRequest = useCallback(() => {
     setPendingTimePickerRequest(null);
@@ -1476,8 +1565,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (
       !currentUser ||
-      !activeGroup ||
       !schedule ||
+      !schedule.location_configured ||
       !remindersEnabled ||
       devicePushSubscribed ||
       notificationPermission !== 'granted'
@@ -1496,7 +1585,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       for (const item of due) {
         markForegroundNotifiedKey(item.key);
         void showLocalBrowserNotification(item.title, item.body, item.tag, item.url, {
-          groupId: item.groupId,
           prayerDate: item.prayerDate,
           prayer: item.prayer,
         });
@@ -1507,7 +1595,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const intervalId = window.setInterval(checkForegroundReminders, 30_000);
     return () => window.clearInterval(intervalId);
   }, [
-    activeGroup,
     currentUser,
     devicePushSubscribed,
     notificationPermission,
@@ -1681,17 +1768,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Auto-refresh active screen when coming back online
   useEffect(() => {
-    if (!isOnline || !activeGroup || !isOfflineData) return;
+    if (!isOnline || !currentUser || !isOfflineData) return;
     if (activeTab === 'today') {
-      void loadSchedule(activeGroup.id, selectedDate, true);
-    } else if (activeTab === 'leaderboard') {
+      void loadSchedule(selectedDate, true);
+    } else if (activeTab === 'leaderboard' && activeGroup) {
       void loadLeaderboard(activeGroup.id, selectedMonth, true);
-    } else {
       void refreshActiveGroup();
     }
   }, [
     activeGroup,
     activeTab,
+    currentUser,
     isOfflineData,
     isOnline,
     loadLeaderboard,
@@ -1712,6 +1799,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isOfflineData,
       serverConfig,
       currentUser,
+      myLocation,
       groups,
       activeGroup,
       selectedDate,
@@ -1721,6 +1809,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       latestInvite,
       pendingInviteCode,
       activeTab,
+      showGroupSettings,
       showAvatarStudio,
       savingAvatar,
       themeMode,
@@ -1742,6 +1831,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dismissToast,
       setThemeMode,
       selectTab,
+      openGroupSettings,
+      closeGroupSettings,
       openAvatarStudio: () => {
         if (currentUser) setShowAvatarStudio(true);
       },
@@ -1764,7 +1855,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       signOut,
       refreshGroups,
       openGroup,
-      leaveActiveGroupView,
       leaveGroup,
       kickMember,
       refreshActiveGroup,
@@ -1780,7 +1870,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       refreshLeaderboard,
       generateInvite,
       saveMyLocation,
-      resetMyLocation,
       saveGroupDetails,
       saveScoringConfig,
       saveAvatar,
@@ -1799,6 +1888,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changeDate,
       changeMonth,
       clearAuthCallbackRoute,
+      closeGroupSettings,
       completeSessionFromToken,
       consumePendingTimePickerRequest,
       createGroup,
@@ -1820,12 +1910,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       kickMember,
       latestInvite,
       leaderboard,
-      leaveActiveGroupView,
       leaveGroup,
       logPrayerAtLocalTime,
       logPrayerNow,
+      myLocation,
       notificationPermission,
       openGroup,
+      openGroupSettings,
       pendingInviteCode,
       pendingTimePickerRequest,
       platform,
@@ -1836,7 +1927,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       refreshSchedule,
       reminderMinutesBeforeEnd,
       remindersEnabled,
-      resetMyLocation,
       resolvedTheme,
       routeJoinCode,
       saveAvatar,
@@ -1857,6 +1947,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setPendingInviteCode,
       setThemeMode,
       showAvatarStudio,
+      showGroupSettings,
       showToast,
       signInDev,
       signInWithGoogleIdToken,

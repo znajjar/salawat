@@ -16,29 +16,26 @@ import {
   validateReminderMinutes,
 } from '../reminders';
 import { detectPlatform } from '../platform';
-import type { DailyScheduleResponse, PrayerScoringRule } from '../../types/api';
-
-const SAMPLE_RULE: PrayerScoringRule = {
-  max_points: 100,
-  min_points: 20,
-  grace_minutes: 15,
-  curve: { type: 'linear' },
-};
+import type { DailyScheduleResponse } from '../../types/api';
 
 const SAMPLE_SCHEDULE: DailyScheduleResponse = {
-  group_id: 'group-1',
+  location_configured: true,
   date: '2026-12-19',
   timezone: 'Asia/Amman',
-  late_points: 0,
+  location: {
+    latitude: 31.95,
+    longitude: 35.945,
+    timezone: 'Asia/Amman',
+    calculation_method: 'jordan_awqaf',
+    madhab: 'shafi',
+  },
   prayers: [
     {
       prayer: 'fajr',
       window_start: '2026-12-19T02:00:00Z',
       window_end: '2026-12-19T03:30:00Z',
-      rule: SAMPLE_RULE,
       log: {
         id: 'log-1',
-        group_id: 'group-1',
         user_id: 'user-1',
         prayer_date: '2026-12-19',
         prayer: 'fajr',
@@ -46,7 +43,6 @@ const SAMPLE_SCHEDULE: DailyScheduleResponse = {
         logged_at: '2026-12-19T02:10:00Z',
         window_start: '2026-12-19T02:00:00Z',
         window_end: '2026-12-19T03:30:00Z',
-        points: 100,
         is_late: false,
       },
     },
@@ -54,14 +50,12 @@ const SAMPLE_SCHEDULE: DailyScheduleResponse = {
       prayer: 'asr',
       window_start: '2026-12-19T12:00:00Z',
       window_end: '2026-12-19T13:30:00Z',
-      rule: SAMPLE_RULE,
       log: null,
     },
     {
       prayer: 'maghrib',
       window_start: '2026-12-19T13:30:00Z',
       window_end: '2026-12-19T14:20:00Z',
-      rule: SAMPLE_RULE,
       log: null,
     },
   ],
@@ -82,7 +76,8 @@ describe('reminder settings validation and base64url conversion', () => {
   });
 
   it('round-trips base64url VAPID/push keys without padding', () => {
-    const sample = 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4';
+    const sample =
+      'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4';
     const bytes = urlBase64ToUint8Array(sample);
     expect(bytes.length).toBe(65);
     expect(bytes[0]).toBe(0x04);
@@ -108,7 +103,7 @@ describe('computeReminderTriggerMs & findDueForegroundReminders', () => {
     expect(clamped).toBe(Date.parse('2026-12-19T13:30:00Z'));
   });
 
-  it('finds unlogged due reminders, skips logged prayers, and respects deduplication', () => {
+  it('finds unlogged due reminders per user, skips logged prayers, and respects deduplication', () => {
     // Fajr is already logged: even 5m before Fajr ends, must not fire
     const fajrDue = findDueForegroundReminders(
       SAMPLE_SCHEDULE,
@@ -135,6 +130,9 @@ describe('computeReminderTriggerMs & findDueForegroundReminders', () => {
       new Set()
     );
     expect(atAsr).toHaveLength(1);
+    expect(atAsr[0].key).toBe('2026-12-19:asr');
+    expect(atAsr[0].tag).toBe('salawat-reminder-2026-12-19-asr');
+    expect(atAsr[0].url).toBe('/?tab=today&date=2026-12-19');
     expect(atAsr[0].prayer).toBe('asr');
     expect(atAsr[0].remainingMinutes).toBe(15);
     expect(atAsr[0].title).toBe('Asr ends in 15 min');
@@ -157,6 +155,23 @@ describe('computeReminderTriggerMs & findDueForegroundReminders', () => {
       new Set()
     );
     expect(almostEnded).toHaveLength(0);
+  });
+
+  it('returns no due reminders when user location is unconfigured', () => {
+    const unconfigured: DailyScheduleResponse = {
+      location_configured: false,
+      date: '2026-12-19',
+      timezone: null,
+      location: null,
+      prayers: [],
+    };
+    const due = findDueForegroundReminders(
+      unconfigured,
+      15,
+      Date.parse('2026-12-19T13:15:00Z'),
+      new Set()
+    );
+    expect(due).toHaveLength(0);
   });
 });
 
@@ -203,25 +218,23 @@ describe('getNotificationCapabilities', () => {
 });
 
 describe('notification action URLs and query parsing', () => {
-  it('builds and parses Prayed Now and Earlier Time action URLs', () => {
+  it('builds and parses group-free Prayed Now and Earlier Time action URLs', () => {
     const earlierUrl = buildReminderActionUrl({
-      groupId: 'group-9',
       prayerDate: '2026-12-19',
       prayer: 'isha',
       action: NOTIFICATION_ACTION_EARLIER_TIME,
     });
+    expect(earlierUrl).not.toContain('group=');
     const parsedEarlier = parseReminderNotificationQuery(
       new URL(earlierUrl, 'https://salawat.example').searchParams
     );
     expect(parsedEarlier).toEqual({
-      groupId: 'group-9',
       prayerDate: '2026-12-19',
       prayer: 'isha',
       action: NOTIFICATION_ACTION_EARLIER_TIME,
     });
 
     const prayedUrl = buildReminderActionUrl({
-      groupId: 'group-9',
       prayerDate: '2026-12-19',
       prayer: 'asr',
       action: NOTIFICATION_ACTION_PRAYED_NOW,
@@ -234,10 +247,9 @@ describe('notification action URLs and query parsing', () => {
 
     // Rejects invalid dates, prayers, and unknown action names safely
     const invalid = parseReminderNotificationQuery(
-      new URLSearchParams('group=g1&date=not-a-date&prayer=unknown&action=bad')
+      new URLSearchParams('date=not-a-date&prayer=unknown&action=bad')
     );
     expect(invalid).toEqual({
-      groupId: 'g1',
       prayerDate: null,
       prayer: null,
       action: null,

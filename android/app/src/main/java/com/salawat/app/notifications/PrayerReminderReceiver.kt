@@ -12,7 +12,6 @@ import kotlinx.coroutines.launch
 
 class PrayerReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val groupId = intent.getStringExtra(PrayerReminderScheduler.EXTRA_GROUP_ID) ?: return
         val prayerDate = intent.getStringExtra(PrayerReminderScheduler.EXTRA_PRAYER_DATE) ?: return
         val prayerKey = intent.getStringExtra(PrayerReminderScheduler.EXTRA_PRAYER_API_KEY) ?: return
         val windowEndMillis = intent.getLongExtra(PrayerReminderScheduler.EXTRA_WINDOW_END_MILLIS, 0L)
@@ -39,7 +38,6 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 val alreadyLogged = ApiClient().isPrayerLoggedQuick(
                     baseUrl = store.serverUrl,
                     token = token,
-                    groupId = groupId,
                     date = prayerDate,
                     prayer = prayer
                 )
@@ -59,7 +57,6 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 PrayerReminderNotifications.showPrayerReminder(
                     context = appContext,
                     notificationId = notificationId,
-                    groupId = groupId,
                     prayerDate = prayerDate,
                     prayer = prayer,
                     timezone = timezone,

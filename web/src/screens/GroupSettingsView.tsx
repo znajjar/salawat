@@ -1,0 +1,1269 @@
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Copy,
+  LogOut,
+  Plus,
+  Share2,
+  ShieldCheck,
+  Trash2,
+  UserMinus,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import {
+  SegmentedControl,
+  SheetModal,
+  TimezonePickerField,
+  UserAvatar,
+} from '../components/ui';
+import { buildLeaveConfirmationCopy, canKickMember } from '../lib/groupActions';
+import { copyToClipboard, shareOrCopy } from '../lib/platform';
+import {
+  CURVE_KINDS,
+  CURVE_KIND_LABELS,
+  buildPreviewCheckpoints,
+  defaultStepsForRule,
+  formatCurveLabel,
+  formatScoringPreviewLine,
+  getCurveKind,
+  getRuleForPrayer,
+  previewPoints,
+  setRuleForPrayer,
+  type CurveKind,
+} from '../lib/scoring';
+import { useApp } from '../state/AppContext';
+import {
+  PRAYER_LABELS,
+  PRAYER_NAMES,
+  type DecayCurve,
+  type GroupMemberDto,
+  type GroupScoringConfig,
+  type PrayerName,
+  type PrayerScoringRule,
+} from '../types/api';
+import './SocialSettings.css';
+
+type GroupSettingsSection = 'group' | 'admin';
+
+interface SectionDef {
+  id: GroupSettingsSection;
+  label: string;
+  subtitle: string;
+  Icon: React.ComponentType<{ size?: number }>;
+}
+
+const ADMIN_SECTIONS: readonly SectionDef[] = [
+  { id: 'group', label: 'Group', subtitle: 'Members & leave group', Icon: Users },
+  { id: 'admin', label: 'Admin', subtitle: 'Invites, scoring & details', Icon: ShieldCheck },
+];
+
+function validateScoringConfig(config: GroupScoringConfig): string | null {
+  if (!Number.isInteger(config.late_points) || config.late_points < 0) {
+    return 'Late points must be a whole number of 0 or more.';
+  }
+  for (const prayer of PRAYER_NAMES) {
+    const label = PRAYER_LABELS[prayer];
+    const rule = config[prayer];
+    if (!Number.isInteger(rule.max_points) || rule.max_points < 0) {
+      return `${label}: Max points must be 0 or more.`;
+    }
+    if (!Number.isInteger(rule.min_points) || rule.min_points < 0) {
+      return `${label}: Min points must be 0 or more.`;
+    }
+    if (rule.max_points < rule.min_points) {
+      return `${label}: Max points (${rule.max_points}) must be greater than or equal to Min points (${rule.min_points}).`;
+    }
+    if (!Number.isInteger(rule.grace_minutes) || rule.grace_minutes < 0) {
+      return `${label}: Grace minutes must be 0 or more.`;
+    }
+    if (rule.curve.type === 'power') {
+      if (
+        !Number.isFinite(rule.curve.exponent) ||
+        rule.curve.exponent <= 0 ||
+        rule.curve.exponent > 20
+      ) {
+        return `${label}: Power exponent must be greater than 0 and at most 20.`;
+      }
+    }
+    if (rule.curve.type === 'stepped') {
+      if (rule.curve.steps.length === 0) {
+        return `${label}: Stepped curve requires at least one tier.`;
+      }
+      for (const step of rule.curve.steps) {
+        if (!Number.isInteger(step.within_minutes) || step.within_minutes < 0) {
+          return `${label}: Every step's minutes must be 0 or more.`;
+        }
+        if (!Number.isInteger(step.points) || step.points < 0) {
+          return `${label}: Every step's points must be 0 or more.`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function formatExpiry(iso: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(ms));
+}
+
+export interface GroupSettingsViewProps {
+  onBack: () => void;
+}
+
+export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) => {
+  const {
+    activeGroup,
+    currentUser,
+    latestInvite,
+    isLoading,
+    generateInvite,
+    saveGroupDetails,
+    saveScoringConfig,
+    leaveGroup,
+    kickMember,
+    showToast,
+  } = useApp();
+
+  const isAdmin = activeGroup?.my_role === 'admin';
+  const [selectedSection, setSelectedSection] = useState<GroupSettingsSection>('group');
+  const activeSection: GroupSettingsSection = isAdmin ? selectedSection : 'group';
+
+  const [selectedPrayer, setSelectedPrayer] = useState<PrayerName>('fajr');
+
+  // --- Admin Group Details draft (Name + Timezone only) ---
+  const [groupName, setGroupName] = useState('');
+  const [groupTz, setGroupTz] = useState('');
+  const [groupDetailsError, setGroupDetailsError] = useState<string | null>(null);
+
+  // --- Admin Scoring draft ---
+  const [scoringDraft, setScoringDraft] = useState<GroupScoringConfig | null>(null);
+  const [scoringError, setScoringError] = useState<string | null>(null);
+  const [exponentInputError, setExponentInputError] = useState<string | null>(null);
+
+  // --- Leave Group & Kick Member confirmation modals ---
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [kickTarget, setKickTarget] = useState<GroupMemberDto | null>(null);
+
+  // Sync admin group details draft when active group changes
+  useEffect(() => {
+    if (!activeGroup) return;
+    setGroupName(activeGroup.name);
+    setGroupTz(activeGroup.timezone);
+    setGroupDetailsError(null);
+  }, [activeGroup?.id, activeGroup?.name, activeGroup?.timezone]);
+
+  // Sync scoring draft when group or server scoring_config changes
+  useEffect(() => {
+    if (!activeGroup) return;
+    setScoringDraft(activeGroup.scoring_config);
+    setScoringError(null);
+    setExponentInputError(null);
+  }, [activeGroup?.id, activeGroup?.scoring_config]);
+
+  // Reset selected section if switching groups
+  useEffect(() => {
+    setSelectedSection('group');
+  }, [activeGroup?.id]);
+
+  const hasScoringChanges = useMemo(() => {
+    if (!activeGroup || !scoringDraft) return false;
+    return JSON.stringify(scoringDraft) !== JSON.stringify(activeGroup.scoring_config);
+  }, [activeGroup, scoringDraft]);
+
+  if (!activeGroup) return null;
+
+  const effectiveScoring = scoringDraft ?? activeGroup.scoring_config;
+
+  const handleSaveGroupDetails = async () => {
+    if (!groupName.trim()) {
+      setGroupDetailsError('Group name cannot be empty.');
+      return;
+    }
+    if (!groupTz.trim()) {
+      setGroupDetailsError('Please choose an IANA timezone.');
+      return;
+    }
+    setGroupDetailsError(null);
+    await saveGroupDetails({
+      name: groupName.trim(),
+      timezone: groupTz.trim(),
+    });
+  };
+
+  const handleSaveScoring = async () => {
+    if (exponentInputError) {
+      setScoringError(exponentInputError);
+      return;
+    }
+    const err = validateScoringConfig(effectiveScoring);
+    if (err) {
+      setScoringError(err);
+      return;
+    }
+    setScoringError(null);
+    await saveScoringConfig(effectiveScoring);
+  };
+
+  const handleShareInvite = async () => {
+    if (!latestInvite) return;
+    const result = await shareOrCopy({
+      title: `Join "${activeGroup.name}" on Salawat`,
+      text: `Join our Salawat group "${activeGroup.name}"!\nInvite code: ${latestInvite.code}`,
+      url: latestInvite.web_link,
+    });
+    if (result === 'copied') {
+      showToast('Invite copied to clipboard');
+    } else if (result === 'failed') {
+      showToast('Could not share invite', 'error');
+    }
+  };
+
+  const handleCopyWebLink = async () => {
+    if (!latestInvite) return;
+    const ok = await copyToClipboard(latestInvite.web_link);
+    showToast(ok ? 'Web link copied' : 'Could not copy link', ok ? 'info' : 'error');
+  };
+
+  const groupSectionContent = (
+    <>
+      {/* 1. Members List */}
+      <section className="card settings-card-stack">
+        <h2 className="ss-section-title">Members ({activeGroup.members.length})</h2>
+        <div className="member-list">
+          {activeGroup.members.map((member) => {
+            const isMe = member.user_id === currentUser?.id;
+            const kickable = canKickMember(activeGroup, currentUser?.id, member);
+            return (
+              <div key={member.user_id} className="member-row">
+                <div className="member-row-main">
+                  <UserAvatar
+                    displayName={member.display_name}
+                    avatarUrl={member.avatar_url}
+                    size={40}
+                    borderVariant={isMe ? 'primary' : 'default'}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 600, fontSize: 15 }}>
+                      {member.display_name}
+                      {isMe ? ' (You)' : ''}
+                    </div>
+                    <div className="member-meta">
+                      <span>{member.email || 'No email'}</span>
+                      <span aria-hidden="true">•</span>
+                      <span className="font-mono">
+                        {member.timezone || 'Location not set'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="member-row-actions">
+                  <span
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      color: 'var(--color-primary)',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {member.role === 'admin' ? 'Admin (Competing)' : 'Member'}
+                  </span>
+                  {kickable && (
+                    <button
+                      type="button"
+                      className="btn btn-danger-ghost btn-sm"
+                      style={{ minHeight: 34, padding: '0 10px', fontSize: 13 }}
+                      disabled={isLoading}
+                      aria-label={`Kick ${member.display_name}`}
+                      onClick={() => setKickTarget(member)}
+                    >
+                      <UserMinus size={14} />
+                      Kick
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 2. Read-only Scoring Rules (non-admin only) */}
+      {!isAdmin && (
+        <section className="card settings-card-stack">
+          <h2 className="ss-section-title">Scoring Rules</h2>
+          <div className="chip-row" role="tablist" aria-label="Select prayer rule">
+            {PRAYER_NAMES.map((p) => (
+              <button
+                key={p}
+                type="button"
+                role="tab"
+                aria-selected={selectedPrayer === p}
+                className={`chip ${selectedPrayer === p ? 'chip-selected' : ''}`}
+                onClick={() => setSelectedPrayer(p)}
+              >
+                {PRAYER_LABELS[p]}
+              </button>
+            ))}
+          </div>
+
+          <ReadOnlyScoringSummary
+            prayer={selectedPrayer}
+            rule={getRuleForPrayer(activeGroup.scoring_config, selectedPrayer)}
+            latePoints={activeGroup.scoring_config.late_points}
+          />
+        </section>
+      )}
+
+      {/* 3. Leave Group */}
+      <button
+        type="button"
+        className="btn btn-danger-outline btn-full"
+        onClick={() => setLeaveConfirmOpen(true)}
+        disabled={isLoading}
+      >
+        <LogOut size={17} />
+        Leave Group
+      </button>
+    </>
+  );
+
+  const adminSectionContent = (
+    <>
+      {/* 1. Invite Siblings */}
+      <section className="card settings-card-stack">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <UserPlus size={18} className="text-primary" aria-hidden="true" />
+          <h2 className="ss-section-title">Invite Members</h2>
+        </div>
+        <p className="field-hint" style={{ margin: 0 }}>
+          Create an invite link to add others to &ldquo;{activeGroup.name}&rdquo;.
+        </p>
+
+        <button
+          type="button"
+          className="btn btn-primary btn-full"
+          onClick={() => void generateInvite()}
+          disabled={isLoading}
+        >
+          Generate Invite Link
+        </button>
+
+        {latestInvite && (
+          <div className="invite-box">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'baseline',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+              }}
+            >
+              <div>
+                <span className="field-label" style={{ display: 'block' }}>
+                  Invite Code
+                </span>
+                <span className="invite-code-display">{latestInvite.code}</span>
+              </div>
+              {(latestInvite.expires_at || latestInvite.max_uses != null) && (
+                <span className="field-hint">
+                  {[
+                    latestInvite.expires_at
+                      ? `Expires ${formatExpiry(latestInvite.expires_at)}`
+                      : null,
+                    latestInvite.max_uses != null ? `Max ${latestInvite.max_uses} uses` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              )}
+            </div>
+
+            <hr className="ss-divider" />
+
+            <div className="invite-link-line">
+              <strong>Web Link:</strong> <span className="font-mono">{latestInvite.web_link}</span>
+            </div>
+            <div className="invite-link-line">
+              <strong>App Deep Link:</strong>{' '}
+              <span className="font-mono">{latestInvite.app_link}</span>
+            </div>
+
+            <div className="settings-btn-row" style={{ marginTop: 4 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleShareInvite()}
+              >
+                <Share2 size={17} />
+                Share Link
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void handleCopyWebLink()}
+              >
+                <Copy size={17} />
+                Copy Web Link
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Scoring Configuration */}
+      <section className="card settings-card-stack">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+          }}
+        >
+          <h2 className="ss-section-title">Scoring Configuration</h2>
+          {hasScoringChanges && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="badge badge-secondary" style={{ fontSize: 11.5 }}>
+                Unsaved changes
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ minHeight: 30, padding: '0 8px', fontSize: 12.5 }}
+                onClick={() => {
+                  setScoringDraft(activeGroup.scoring_config);
+                  setScoringError(null);
+                }}
+              >
+                Discard
+              </button>
+            </div>
+          )}
+        </div>
+
+        <p className="field-hint" style={{ margin: 0 }}>
+          Scores are calculated dynamically from each member&apos;s personal prayer logs.
+        </p>
+
+        <div className="chip-row" role="tablist" aria-label="Select prayer to configure">
+          {PRAYER_NAMES.map((p) => (
+            <button
+              key={p}
+              type="button"
+              role="tab"
+              aria-selected={selectedPrayer === p}
+              className={`chip ${selectedPrayer === p ? 'chip-selected' : ''}`}
+              onClick={() => setSelectedPrayer(p)}
+            >
+              {PRAYER_LABELS[p]}
+            </button>
+          ))}
+        </div>
+
+        <PrayerScoringEditor
+          prayer={selectedPrayer}
+          rule={getRuleForPrayer(effectiveScoring, selectedPrayer)}
+          latePoints={effectiveScoring.late_points}
+          onRuleChange={(updatedRule) => {
+            setScoringDraft(setRuleForPrayer(effectiveScoring, selectedPrayer, updatedRule));
+            setScoringError(null);
+          }}
+          onLatePointsChange={(latePoints) => {
+            setScoringDraft({ ...effectiveScoring, late_points: latePoints });
+            setScoringError(null);
+          }}
+          onExponentErrorChange={setExponentInputError}
+        />
+
+        {scoringError && (
+          <p className="field-hint text-error" role="alert" style={{ margin: 0 }}>
+            {scoringError}
+          </p>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-primary btn-full"
+          onClick={() => void handleSaveScoring()}
+          disabled={isLoading}
+        >
+          Save Scoring Rules
+        </button>
+      </section>
+
+      {/* 3. Group Name & Leaderboard Timezone */}
+      <section className="card settings-card-stack">
+        <h2 className="ss-section-title">Group Details</h2>
+        <p className="field-hint" style={{ margin: 0 }}>
+          The group timezone determines monthly leaderboard cutoffs. Each member&apos;s own prayer
+          times come from their personal App Settings.
+        </p>
+
+        <label className="field">
+          <span className="field-label">Group Name</span>
+          <input
+            type="text"
+            className="input"
+            value={groupName}
+            onChange={(e) => {
+              setGroupName(e.target.value);
+              setGroupDetailsError(null);
+            }}
+            placeholder="Family Salawat"
+          />
+        </label>
+
+        <TimezonePickerField
+          label="Leaderboard Timezone (IANA)"
+          timezone={groupTz}
+          onTimezoneChange={(v) => {
+            setGroupTz(v);
+            setGroupDetailsError(null);
+          }}
+        />
+
+        {groupDetailsError && (
+          <p className="field-hint text-error" role="alert" style={{ margin: 0 }}>
+            {groupDetailsError}
+          </p>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-secondary btn-full"
+          onClick={() => void handleSaveGroupDetails()}
+          disabled={isLoading}
+        >
+          Save Group Details
+        </button>
+      </section>
+    </>
+  );
+
+  return (
+    <div className="ss-screen">
+      {/* Sub-view Back Bar + Header */}
+      <div className="gs-back-row">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={onBack}
+          style={{ paddingLeft: 4 }}
+        >
+          <ArrowLeft size={17} />
+          Back to Leaderboard
+        </button>
+      </div>
+
+      <header className="ss-header">
+        <div style={{ minWidth: 0 }}>
+          <h1 className="ss-title">Group Settings</h1>
+          <p className="ss-subtitle truncate">{activeGroup.name}</p>
+        </div>
+        <span className={`badge ${isAdmin ? 'badge-primary' : 'badge-secondary'}`}>
+          {isAdmin ? 'Admin' : 'Member'}
+        </span>
+      </header>
+
+      {/* Admin: Group + Admin sections (Segmented <900px, Split-pane >=900px) */}
+      {isAdmin ? (
+        <>
+          <div className="settings-compact-nav">
+            <SegmentedControl
+              options={ADMIN_SECTIONS.map((s) => ({ value: s.id, label: s.label }))}
+              value={activeSection}
+              onChange={setSelectedSection}
+              ariaLabel="Group settings sections"
+            />
+          </div>
+
+          <div className="settings-split">
+            <nav className="card settings-split-nav" aria-label="Group settings sections">
+              {ADMIN_SECTIONS.map(({ id, label, subtitle, Icon }) => {
+                const active = activeSection === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className="settings-nav-item"
+                    aria-current={active ? 'true' : undefined}
+                    onClick={() => setSelectedSection(id)}
+                  >
+                    <span className="settings-nav-icon" aria-hidden="true">
+                      <Icon size={18} />
+                    </span>
+                    <span style={{ minWidth: 0, flex: 1 }}>
+                      <span style={{ display: 'block', fontWeight: 700, fontSize: 14.5 }}>
+                        {label}
+                      </span>
+                      <span
+                        className="truncate"
+                        style={{
+                          display: 'block',
+                          fontSize: 12,
+                          opacity: active ? 0.85 : 1,
+                          color: active ? 'inherit' : 'var(--color-on-surface-variant)',
+                        }}
+                      >
+                        {subtitle}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="settings-split-pane">
+              {activeSection === 'group' ? groupSectionContent : adminSectionContent}
+            </div>
+          </div>
+        </>
+      ) : (
+        /* Non-admin: render Group content directly without a 1-tab bar */
+        <div className="settings-split-pane">{groupSectionContent}</div>
+      )}
+
+      {/* Confirm Leave Group Modal */}
+      {(() => {
+        const leaveCopy = buildLeaveConfirmationCopy(activeGroup, currentUser?.id);
+        return (
+          <SheetModal
+            open={leaveConfirmOpen}
+            onClose={() => {
+              if (!isLoading) setLeaveConfirmOpen(false);
+            }}
+            title={leaveCopy.title}
+            footer={
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setLeaveConfirmOpen(false)}
+                  disabled={isLoading}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-pill"
+                  disabled={isLoading}
+                  onClick={async () => {
+                    const ok = await leaveGroup();
+                    if (ok) setLeaveConfirmOpen(false);
+                  }}
+                >
+                  {isLoading ? <span className="spinner spinner-sm" /> : <LogOut size={16} />}
+                  {leaveCopy.confirmLabel}
+                </button>
+              </>
+            }
+          >
+            <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5 }}>{leaveCopy.body}</p>
+          </SheetModal>
+        );
+      })()}
+
+      {/* Confirm Kick Member Modal */}
+      <SheetModal
+        open={kickTarget !== null}
+        onClose={() => {
+          if (!isLoading) setKickTarget(null);
+        }}
+        title={kickTarget ? `Kick ${kickTarget.display_name}?` : 'Kick Member'}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setKickTarget(null)}
+              disabled={isLoading}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-pill"
+              disabled={isLoading || !kickTarget}
+              onClick={async () => {
+                if (!kickTarget) return;
+                const ok = await kickMember(kickTarget.user_id, kickTarget.display_name);
+                if (ok) setKickTarget(null);
+              }}
+            >
+              {isLoading ? <span className="spinner spinner-sm" /> : <UserMinus size={16} />}
+              Kick Member
+            </button>
+          </>
+        }
+      >
+        {kickTarget && (
+          <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5 }}>
+            <strong>{kickTarget.display_name}</strong> will be removed from &ldquo;{activeGroup.name}
+            &rdquo; and its leaderboard. They will need a new invite link to rejoin.
+          </p>
+        )}
+      </SheetModal>
+    </div>
+  );
+};
+
+/* ================= SCORING SUBCOMPONENTS ================= */
+
+interface PrayerScoringEditorProps {
+  prayer: PrayerName;
+  rule: PrayerScoringRule;
+  latePoints: number;
+  onRuleChange: (rule: PrayerScoringRule) => void;
+  onLatePointsChange: (latePoints: number) => void;
+  onExponentErrorChange: (error: string | null) => void;
+}
+
+const PrayerScoringEditor: React.FC<PrayerScoringEditorProps> = ({
+  prayer,
+  rule,
+  latePoints,
+  onRuleChange,
+  onLatePointsChange,
+  onExponentErrorChange,
+}) => {
+  const curveKind = getCurveKind(rule.curve);
+
+  const [maxText, setMaxText] = useState(String(rule.max_points));
+  const [minText, setMinText] = useState(String(rule.min_points));
+  const [graceText, setGraceText] = useState(String(rule.grace_minutes));
+  const [lateText, setLateText] = useState(String(latePoints));
+  const [exponentText, setExponentText] = useState(
+    rule.curve.type === 'power' ? String(rule.curve.exponent) : '1.5'
+  );
+  const [localExpError, setLocalExpError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMaxText(String(rule.max_points));
+    setMinText(String(rule.min_points));
+    setGraceText(String(rule.grace_minutes));
+    if (rule.curve.type === 'power') {
+      setExponentText(String(rule.curve.exponent));
+    }
+    setLocalExpError(null);
+    onExponentErrorChange(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prayer]);
+
+  useEffect(() => {
+    if (maxText !== '' && Number.parseInt(maxText, 10) !== rule.max_points) {
+      setMaxText(String(rule.max_points));
+    }
+  }, [rule.max_points, maxText]);
+
+  useEffect(() => {
+    if (minText !== '' && Number.parseInt(minText, 10) !== rule.min_points) {
+      setMinText(String(rule.min_points));
+    }
+  }, [rule.min_points, minText]);
+
+  useEffect(() => {
+    if (graceText !== '' && Number.parseInt(graceText, 10) !== rule.grace_minutes) {
+      setGraceText(String(rule.grace_minutes));
+    }
+  }, [rule.grace_minutes, graceText]);
+
+  useEffect(() => {
+    if (rule.curve.type === 'power') {
+      const parsed = Number.parseFloat(exponentText.replace(',', '.'));
+      if (parsed !== rule.curve.exponent) {
+        setExponentText(String(rule.curve.exponent));
+      }
+      setLocalExpError(null);
+      onExponentErrorChange(null);
+    } else {
+      setLocalExpError(null);
+      onExponentErrorChange(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rule.curve]);
+
+  useEffect(() => {
+    if (lateText !== '' && Number.parseInt(lateText, 10) !== latePoints) {
+      setLateText(String(latePoints));
+    }
+  }, [latePoints, lateText]);
+
+  const handleIntChange = (
+    raw: string,
+    setText: (s: string) => void,
+    onCommit: (n: number) => void
+  ) => {
+    const cleaned = raw.replace(/[^\d]/g, '');
+    setText(cleaned);
+    if (cleaned !== '') {
+      const parsed = Number.parseInt(cleaned, 10);
+      if (!Number.isNaN(parsed) && parsed >= 0) {
+        onCommit(parsed);
+      }
+    }
+  };
+
+  const handleSelectCurve = (kind: CurveKind) => {
+    let nextCurve: DecayCurve;
+    switch (kind) {
+      case 'linear':
+        nextCurve = { type: 'linear' };
+        break;
+      case 'early_drop':
+        nextCurve = { type: 'power', exponent: 0.5 };
+        break;
+      case 'late_drop':
+        nextCurve = { type: 'power', exponent: 2.0 };
+        break;
+      case 'custom_power': {
+        const parsed = Number.parseFloat(exponentText.replace(',', '.'));
+        const safeExp = Number.isFinite(parsed) && parsed > 0 && parsed <= 20 ? parsed : 1.5;
+        setExponentText(String(safeExp));
+        nextCurve = { type: 'power', exponent: safeExp };
+        break;
+      }
+      case 'stepped':
+        nextCurve =
+          rule.curve.type === 'stepped'
+            ? rule.curve
+            : { type: 'stepped', steps: defaultStepsForRule(rule) };
+        break;
+      case 'flat':
+        nextCurve = { type: 'flat' };
+        break;
+    }
+    onRuleChange({ ...rule, curve: nextCurve });
+  };
+
+  return (
+    <div className="settings-card-stack">
+      <div className="scoring-num-grid">
+        <label className="field">
+          <span className="field-label">Max Pts</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            className="input ss-tabular"
+            value={maxText}
+            onChange={(e) =>
+              handleIntChange(e.target.value, setMaxText, (v) =>
+                onRuleChange({ ...rule, max_points: v })
+              )
+            }
+            onBlur={() => setMaxText(String(rule.max_points))}
+          />
+        </label>
+
+        <label className="field">
+          <span className="field-label">Min Pts</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            className="input ss-tabular"
+            value={minText}
+            onChange={(e) =>
+              handleIntChange(e.target.value, setMinText, (v) =>
+                onRuleChange({ ...rule, min_points: v })
+              )
+            }
+            onBlur={() => setMinText(String(rule.min_points))}
+          />
+        </label>
+
+        <label className="field">
+          <span className="field-label">Grace (m)</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            className="input ss-tabular"
+            value={graceText}
+            onChange={(e) =>
+              handleIntChange(e.target.value, setGraceText, (v) =>
+                onRuleChange({ ...rule, grace_minutes: v })
+              )
+            }
+            onBlur={() => setGraceText(String(rule.grace_minutes))}
+          />
+        </label>
+      </div>
+
+      <label className="field">
+        <span className="field-label">
+          Late Points (after window ends, applies to all prayers)
+        </span>
+        <input
+          type="text"
+          inputMode="numeric"
+          className="input ss-tabular"
+          value={lateText}
+          onChange={(e) => handleIntChange(e.target.value, setLateText, onLatePointsChange)}
+          onBlur={() => setLateText(String(latePoints))}
+        />
+      </label>
+
+      <div className="field">
+        <span className="field-label">Decay Curve for {PRAYER_LABELS[prayer]}</span>
+        <div className="chip-row">
+          {CURVE_KINDS.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              className={`chip ${curveKind === kind ? 'chip-selected' : ''}`}
+              aria-pressed={curveKind === kind}
+              onClick={() => handleSelectCurve(kind)}
+            >
+              {CURVE_KIND_LABELS[kind]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {curveKind === 'custom_power' && (
+        <label className="field">
+          <span className="field-label">
+            Power Exponent (&lt;1 drops fast early, &gt;1 stays high longer)
+          </span>
+          <input
+            type="text"
+            inputMode="decimal"
+            className="input ss-tabular"
+            value={exponentText}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setExponentText(raw);
+              const parsed = Number.parseFloat(raw.replace(',', '.'));
+              if (Number.isFinite(parsed) && parsed > 0 && parsed <= 20) {
+                setLocalExpError(null);
+                onExponentErrorChange(null);
+                onRuleChange({ ...rule, curve: { type: 'power', exponent: parsed } });
+              } else {
+                const msg = `${PRAYER_LABELS[prayer]}: Power exponent must be greater than 0 and at most 20.`;
+                setLocalExpError(msg);
+                onExponentErrorChange(msg);
+              }
+            }}
+            placeholder="1.5"
+          />
+          <span className={`field-hint ${localExpError ? 'text-error' : ''}`}>
+            {localExpError ?? 'Allowed range: greater than 0 up to 20.'}
+          </span>
+        </label>
+      )}
+
+      {rule.curve.type === 'stepped' && (() => {
+        const steps = rule.curve.steps;
+        return (
+          <div className="field" style={{ gap: 8 }}>
+            <span className="field-label">Stepped Tiers (within X minutes → points)</span>
+            {steps.map((step, idx) => (
+              <div key={idx} className="step-row">
+                <label className="field">
+                  <span className="field-hint">Within (m)</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="input ss-tabular"
+                    value={String(step.within_minutes)}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^\d]/g, '');
+                      const mins = cleaned === '' ? 0 : Number.parseInt(cleaned, 10);
+                      const next = steps.map((s, i) =>
+                        i === idx ? { ...s, within_minutes: Math.max(0, mins) } : s
+                      );
+                      onRuleChange({ ...rule, curve: { type: 'stepped', steps: next } });
+                    }}
+                  />
+                </label>
+
+                <label className="field">
+                  <span className="field-hint">Points</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="input ss-tabular"
+                    value={String(step.points)}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^\d]/g, '');
+                      const pts = cleaned === '' ? 0 : Number.parseInt(cleaned, 10);
+                      const next = steps.map((s, i) =>
+                        i === idx ? { ...s, points: Math.max(0, pts) } : s
+                      );
+                      onRuleChange({ ...rule, curve: { type: 'stepped', steps: next } });
+                    }}
+                  />
+                </label>
+
+                {steps.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-danger-ghost"
+                    aria-label={`Remove tier ${idx + 1}`}
+                    onClick={() => {
+                      const next = steps.filter((_, i) => i !== idx);
+                      onRuleChange({ ...rule, curve: { type: 'stepped', steps: next } });
+                    }}
+                  >
+                    <Trash2 size={16} />
+                    <span className="step-remove-label">Remove</span>
+                  </button>
+                )}
+              </div>
+            ))}
+
+            <div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  const maxWithin = steps.reduce((acc, s) => Math.max(acc, s.within_minutes), 0);
+                  const next = [
+                    ...steps,
+                    { within_minutes: maxWithin + 30, points: rule.min_points },
+                  ];
+                  onRuleChange({ ...rule, curve: { type: 'stepped', steps: next } });
+                }}
+              >
+                <Plus size={16} />
+                Add Step
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Visual SVG Decay Curve Chart + 90m Preview */}
+      <div className="scoring-chart-box">
+        <DecayCurveChart rule={rule} />
+        <span className="scoring-preview-text ss-tabular">
+          {formatScoringPreviewLine(rule, 90)}
+        </span>
+      </div>
+    </div>
+  );
+};
+
+interface ReadOnlyScoringSummaryProps {
+  prayer: PrayerName;
+  rule: PrayerScoringRule;
+  latePoints: number;
+}
+
+const ReadOnlyScoringSummary: React.FC<ReadOnlyScoringSummaryProps> = ({
+  prayer,
+  rule,
+  latePoints,
+}) => (
+  <div className="settings-card-stack">
+    <div className="scoring-summary-grid">
+      <div className="scoring-summary-cell">
+        <span className="lb-stat-label">Max</span>
+        <span className="ss-tabular" style={{ fontWeight: 700, fontSize: 15 }}>
+          {rule.max_points} pts
+        </span>
+      </div>
+      <div className="scoring-summary-cell">
+        <span className="lb-stat-label">Min</span>
+        <span className="ss-tabular" style={{ fontWeight: 700, fontSize: 15 }}>
+          {rule.min_points} pts
+        </span>
+      </div>
+      <div className="scoring-summary-cell">
+        <span className="lb-stat-label">Grace</span>
+        <span className="ss-tabular" style={{ fontWeight: 700, fontSize: 15 }}>
+          {rule.grace_minutes}m
+        </span>
+      </div>
+      <div className="scoring-summary-cell">
+        <span className="lb-stat-label">Late</span>
+        <span className="ss-tabular" style={{ fontWeight: 700, fontSize: 15 }}>
+          {latePoints} pts
+        </span>
+      </div>
+    </div>
+
+    <div className="field-hint">
+      {PRAYER_LABELS[prayer]} curve: <strong>{formatCurveLabel(rule.curve)}</strong>
+    </div>
+
+    <div className="scoring-chart-box">
+      <DecayCurveChart rule={rule} />
+      <span className="scoring-preview-text ss-tabular">{formatScoringPreviewLine(rule, 90)}</span>
+    </div>
+  </div>
+);
+
+interface DecayCurveChartProps {
+  rule: PrayerScoringRule;
+  sampleWindow?: number;
+}
+
+const DecayCurveChart: React.FC<DecayCurveChartProps> = ({ rule, sampleWindow = 90 }) => {
+  const gradId = useId();
+  const width = 320;
+  const height = 122;
+  const padLeft = 36;
+  const padRight = 14;
+  const padTop = 12;
+  const padBottom = 24;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const { linePath, areaPath, yMax, checkpoints, graceWidth } = useMemo(() => {
+    const samples: Array<{ m: number; pts: number }> = [];
+    for (let m = 0; m <= sampleWindow; m += 1) {
+      samples.push({ m, pts: previewPoints(rule, sampleWindow, m) });
+    }
+
+    const peakSample = samples.reduce((acc, s) => Math.max(acc, s.pts), rule.max_points);
+    const computedYMax = Math.max(10, peakSample);
+
+    const xFor = (m: number) => padLeft + (m / sampleWindow) * plotW;
+    const yFor = (pts: number) => padTop + plotH - (Math.max(0, pts) / computedYMax) * plotH;
+
+    const pathSegments = samples.map((s, idx) => {
+      const x = xFor(s.m).toFixed(1);
+      const y = yFor(s.pts).toFixed(1);
+      return `${idx === 0 ? 'M' : 'L'}${x},${y}`;
+    });
+    const dLine = pathSegments.join(' ');
+    const baseY = (padTop + plotH).toFixed(1);
+    const dArea = `${dLine} L${xFor(sampleWindow).toFixed(1)},${baseY} L${xFor(0).toFixed(1)},${baseY} Z`;
+
+    const cps = buildPreviewCheckpoints(rule, sampleWindow).map((cp) => ({
+      ...cp,
+      cx: xFor(cp.minutes),
+      cy: yFor(cp.points),
+    }));
+
+    const showGrace =
+      (rule.curve.type === 'linear' || rule.curve.type === 'power') && rule.grace_minutes > 0;
+    const gWidth = showGrace
+      ? (Math.min(sampleWindow, rule.grace_minutes) / sampleWindow) * plotW
+      : 0;
+
+    return {
+      linePath: dLine,
+      areaPath: dArea,
+      yMax: computedYMax,
+      checkpoints: cps,
+      graceWidth: gWidth,
+    };
+  }, [plotH, plotW, rule, sampleWindow]);
+
+  const yBottom = padTop + plotH;
+  const yMid = padTop + plotH / 2;
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      width="100%"
+      role="img"
+      aria-label={`Score decay curve over a ${sampleWindow} minute window`}
+      style={{ display: 'block', height: 'auto', overflow: 'visible' }}
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--color-primary)" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="var(--color-primary)" stopOpacity="0.02" />
+        </linearGradient>
+      </defs>
+
+      {[
+        { y: padTop, label: String(yMax) },
+        { y: yMid, label: String(Math.round(yMax / 2)) },
+        { y: yBottom, label: '0' },
+      ].map((grid) => (
+        <g key={grid.y}>
+          <line
+            x1={padLeft}
+            y1={grid.y}
+            x2={width - padRight}
+            y2={grid.y}
+            stroke="var(--color-outline-variant)"
+            strokeWidth="1"
+            strokeDasharray={grid.y === yBottom ? undefined : '3 3'}
+          />
+          <text
+            x={padLeft - 6}
+            y={grid.y + 3.5}
+            textAnchor="end"
+            fontSize="10"
+            fill="var(--color-on-surface-variant)"
+            fontFamily="var(--font-mono)"
+          >
+            {grid.label}
+          </text>
+        </g>
+      ))}
+
+      {graceWidth > 0 && (
+        <rect
+          x={padLeft}
+          y={padTop}
+          width={graceWidth}
+          height={plotH}
+          fill="var(--color-primary)"
+          fillOpacity="0.10"
+          rx="2"
+        />
+      )}
+
+      <path d={areaPath} fill={`url(#${gradId})`} />
+      <path
+        d={linePath}
+        fill="none"
+        stroke="var(--color-primary)"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {checkpoints.map((cp) => (
+        <circle
+          key={cp.minutes}
+          cx={cp.cx}
+          cy={cp.cy}
+          r="3.5"
+          fill="var(--color-surface)"
+          stroke="var(--color-primary)"
+          strokeWidth="2"
+        >
+          <title>{`${cp.label}: ${cp.points} pts`}</title>
+        </circle>
+      ))}
+
+      {[
+        { m: 0, label: '0m', anchor: 'start' as const },
+        { m: 30, label: '30m', anchor: 'middle' as const },
+        { m: 60, label: '60m', anchor: 'middle' as const },
+        { m: sampleWindow, label: '90m End', anchor: 'end' as const },
+      ].map((tick) => (
+        <text
+          key={tick.m}
+          x={padLeft + (tick.m / sampleWindow) * plotW}
+          y={height - 5}
+          textAnchor={tick.anchor}
+          fontSize="10"
+          fill="var(--color-on-surface-variant)"
+          fontFamily="var(--font-mono)"
+        >
+          {tick.label}
+        </text>
+      ))}
+    </svg>
+  );
+};

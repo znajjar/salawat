@@ -11,7 +11,7 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::auth::{create_session, verify_google_id_token, AuthUser};
+use crate::auth::{create_session, user_location_from_columns, verify_google_id_token, AuthUser};
 use crate::error::AppError;
 use crate::models::{AuthResponse, UserDto};
 use crate::routes::AppState;
@@ -234,17 +234,53 @@ fn upsert_user(
 ) -> Result<UserDto, AppError> {
     let now = Utc::now().to_rfc3339();
     state.db.with_conn(|conn| {
-        let existing: Option<(String, Option<String>, String, Option<String>)> = conn
+        let existing: Option<(
+            String,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<f64>,
+            Option<f64>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )> = conn
             .query_row(
-                "SELECT id, email, display_name, avatar_url FROM users WHERE google_sub = ?1",
+                "SELECT id, email, display_name, avatar_url,
+                        latitude, longitude, timezone, calculation_method, madhab
+                 FROM users WHERE google_sub = ?1",
                 rusqlite::params![google_sub],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                    ))
+                },
             )
             .optional()?;
 
-        if let Some((id, existing_email, _existing_name, existing_avatar)) = existing {
+        if let Some((
+            id,
+            existing_email,
+            _existing_name,
+            existing_avatar,
+            lat,
+            lon,
+            tz,
+            method,
+            madhab,
+        )) = existing
+        {
             let next_email = email.or(existing_email);
             let next_avatar = existing_avatar.or(avatar_url);
+            let location = user_location_from_columns(lat, lon, tz, method, madhab);
             conn.execute(
                 "UPDATE users SET email = ?1, display_name = ?2, avatar_url = ?3 WHERE id = ?4",
                 rusqlite::params![next_email, display_name, next_avatar, id],
@@ -254,6 +290,7 @@ fn upsert_user(
                 email: next_email,
                 display_name,
                 avatar_url: next_avatar,
+                location,
             })
         } else {
             let id = Uuid::new_v4().to_string();
@@ -267,6 +304,7 @@ fn upsert_user(
                 email,
                 display_name,
                 avatar_url,
+                location: None,
             })
         }
     })

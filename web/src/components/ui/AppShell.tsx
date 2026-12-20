@@ -1,7 +1,6 @@
 import React, { useEffect } from 'react';
 import {
   CheckCircle2,
-  ChevronRight,
   Moon,
   RefreshCw,
   Settings,
@@ -31,11 +30,9 @@ export interface AppShellProps {
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const {
-    activeGroup,
     currentUser,
     activeTab,
     selectTab,
-    leaveActiveGroupView,
     openAvatarStudio,
     resolvedTheme,
     setThemeMode,
@@ -101,25 +98,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             </span>
           </div>
         </div>
-
-        {activeGroup && (
-          <button
-            type="button"
-            className="sidebar-group-card"
-            onClick={leaveActiveGroupView}
-            title="Switch Group"
-          >
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 11, color: 'var(--color-on-surface-variant)' }}>
-                Active Group
-              </div>
-              <div className="truncate" style={{ fontWeight: 700, fontSize: 14 }}>
-                {activeGroup.name}
-              </div>
-            </div>
-            <ChevronRight size={16} style={{ color: 'var(--color-on-surface-variant)', flexShrink: 0 }} />
-          </button>
-        )}
 
         <nav className="sidebar-nav">
           {NAV_ITEMS.map(({ tab, label, shortcut, Icon }) => {

@@ -9,7 +9,8 @@ const KEYS = {
   DEVICE_REMINDERS_ENABLED: 'salawat_device_reminders_enabled',
   REMINDER_MINUTES: 'salawat_reminder_minutes_before_end',
   FOREGROUND_NOTIFIED_KEYS: 'salawat_foreground_notified_keys',
-  CACHE_PREFIX: 'salawat_cache_v1:',
+  CACHE_PREFIX: 'salawat_cache_v2:',
+  LEGACY_CACHE_PREFIX: 'salawat_cache_v1:',
 } as const;
 
 function safeGet(key: string): string | null {
@@ -152,7 +153,7 @@ export function clearOfflineCache(): void {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(KEYS.CACHE_PREFIX)) {
+      if (k && (k.startsWith(KEYS.CACHE_PREFIX) || k.startsWith(KEYS.LEGACY_CACHE_PREFIX))) {
         keysToRemove.push(k);
       }
     }

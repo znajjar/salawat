@@ -573,8 +573,8 @@ fun DayLandscapeBanner(
     now: Instant,
     zoneId: ZoneId,
     prayers: List<PrayerScheduleItem>?,
-    totalPointsToday: Int,
     completedCount: Int,
+    progressSummary: String,
     statusPillText: String?,
     modifier: Modifier = Modifier
 ) {
@@ -625,7 +625,7 @@ fun DayLandscapeBanner(
                 ) {
                     Column {
                         Text(
-                            text = "DAILY SCORE",
+                            text = "TODAY'S PRAYERS",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.8.sp,
@@ -634,7 +634,7 @@ fun DayLandscapeBanner(
                             color = Color.White.copy(alpha = 0.86f)
                         )
                         Text(
-                            text = "$totalPointsToday pts",
+                            text = "$completedCount / 5",
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 shadow = textShadow
@@ -648,7 +648,7 @@ fun DayLandscapeBanner(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "$completedCount / 5 logged",
+                            text = progressSummary,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 shadow = textShadow

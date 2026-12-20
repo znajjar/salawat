@@ -69,11 +69,42 @@ data class ServerConfig(
     val publicBaseUrl: String
 )
 
+data class UserLocation(
+    val latitude: Double,
+    val longitude: Double,
+    val timezone: String,
+    val calculationMethod: CalculationMethodOption,
+    val madhab: MadhabOption
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("latitude", latitude)
+        .put("longitude", longitude)
+        .put("timezone", timezone)
+        .put("calculation_method", calculationMethod.apiKey)
+        .put("madhab", madhab.apiKey)
+
+    companion object {
+        fun fromJson(obj: JSONObject): UserLocation = UserLocation(
+            latitude = obj.getDouble("latitude"),
+            longitude = obj.getDouble("longitude"),
+            timezone = obj.getString("timezone"),
+            calculationMethod = CalculationMethodOption.fromApi(obj.getString("calculation_method")),
+            madhab = MadhabOption.fromApi(obj.getString("madhab"))
+        )
+    }
+}
+
+data class UserLocationResponse(
+    val configured: Boolean,
+    val location: UserLocation?
+)
+
 data class User(
     val id: String,
     val email: String?,
     val displayName: String,
-    val avatarUrl: String?
+    val avatarUrl: String?,
+    val location: UserLocation? = null
 )
 
 data class AuthResponse(
@@ -86,18 +117,7 @@ data class GroupSummary(
     val name: String,
     val role: String,
     val memberCount: Int,
-    val timezone: String,
-    val calculationMethod: CalculationMethodOption,
-    val madhab: MadhabOption
-)
-
-data class MemberLocation(
-    val usesGroupDefault: Boolean,
-    val latitude: Double,
-    val longitude: Double,
-    val timezone: String,
-    val calculationMethod: CalculationMethodOption,
-    val madhab: MadhabOption
+    val timezone: String
 )
 
 data class GroupMember(
@@ -107,8 +127,7 @@ data class GroupMember(
     val avatarUrl: String?,
     val role: String,
     val joinedAt: String,
-    val timezone: String,
-    val hasCustomLocation: Boolean
+    val timezone: String?
 )
 
 data class ScoreStep(
@@ -235,14 +254,9 @@ data class GroupScoringConfig(
 data class GroupDetail(
     val id: String,
     val name: String,
-    val latitude: Double,
-    val longitude: Double,
     val timezone: String,
-    val calculationMethod: CalculationMethodOption,
-    val madhab: MadhabOption,
     val scoringConfig: GroupScoringConfig,
     val myRole: String,
-    val myLocation: MemberLocation,
     val members: List<GroupMember>
 ) {
     val isAdmin: Boolean get() = myRole == "admin"
@@ -264,7 +278,6 @@ data class InviteResponse(
 
 data class PrayerLog(
     val id: String,
-    val groupId: String,
     val userId: String,
     val prayerDate: String,
     val prayer: PrayerName,
@@ -272,30 +285,53 @@ data class PrayerLog(
     val loggedAt: String,
     val windowStart: String,
     val windowEnd: String,
-    val points: Int,
     val isLate: Boolean
-)
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("user_id", userId)
+        .put("prayer_date", prayerDate)
+        .put("prayer", prayer.apiKey)
+        .put("prayed_at", prayedAt)
+        .put("logged_at", loggedAt)
+        .put("window_start", windowStart)
+        .put("window_end", windowEnd)
+        .put("is_late", isLate)
+
+    companion object {
+        fun fromJson(obj: JSONObject): PrayerLog = PrayerLog(
+            id = obj.getString("id"),
+            userId = obj.getString("user_id"),
+            prayerDate = obj.getString("prayer_date"),
+            prayer = PrayerName.fromApi(obj.getString("prayer")),
+            prayedAt = obj.getString("prayed_at"),
+            loggedAt = obj.getString("logged_at"),
+            windowStart = obj.getString("window_start"),
+            windowEnd = obj.getString("window_end"),
+            isLate = obj.getBoolean("is_late")
+        )
+    }
+}
 
 data class PrayerScheduleItem(
     val prayer: PrayerName,
     val windowStart: String,
     val windowEnd: String,
-    val rule: PrayerScoringRule,
     val log: PrayerLog?
 )
 
 data class DailySchedule(
-    val groupId: String,
+    val locationConfigured: Boolean,
     val date: String,
-    val timezone: String,
-    val latePoints: Int,
+    val timezone: String?,
+    val location: UserLocation?,
     val prayers: List<PrayerScheduleItem>
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("group_id", groupId)
+        .put("location_configured", locationConfigured)
         .put("date", date)
-        .put("timezone", timezone)
-        .put("late_points", latePoints)
+        .put("timezone", timezone ?: JSONObject.NULL)
+        .put("location", location?.toJson() ?: JSONObject.NULL)
         .put(
             "prayers",
             JSONArray().apply {
@@ -304,26 +340,7 @@ data class DailySchedule(
                         .put("prayer", item.prayer.apiKey)
                         .put("window_start", item.windowStart)
                         .put("window_end", item.windowEnd)
-                        .put("rule", item.rule.toJson())
-                    if (item.log != null) {
-                        itemObj.put(
-                            "log",
-                            JSONObject()
-                                .put("id", item.log.id)
-                                .put("group_id", item.log.groupId)
-                                .put("user_id", item.log.userId)
-                                .put("prayer_date", item.log.prayerDate)
-                                .put("prayer", item.log.prayer.apiKey)
-                                .put("prayed_at", item.log.prayedAt)
-                                .put("logged_at", item.log.loggedAt)
-                                .put("window_start", item.log.windowStart)
-                                .put("window_end", item.log.windowEnd)
-                                .put("points", item.log.points)
-                                .put("is_late", item.log.isLate)
-                        )
-                    } else {
-                        itemObj.put("log", JSONObject.NULL)
-                    }
+                        .put("log", item.log?.toJson() ?: JSONObject.NULL)
                     put(itemObj)
                 }
             }
@@ -331,42 +348,42 @@ data class DailySchedule(
 
     companion object {
         fun fromJson(json: JSONObject): DailySchedule {
-            val arr = json.getJSONArray("prayers")
+            val arr = json.optJSONArray("prayers") ?: JSONArray()
             val prayers = buildList {
                 for (i in 0 until arr.length()) {
                     val p = arr.getJSONObject(i)
                     val logObj = if (!p.isNull("log")) p.optJSONObject("log") else null
-                    val log = logObj?.let {
-                        PrayerLog(
-                            id = it.getString("id"),
-                            groupId = it.getString("group_id"),
-                            userId = it.getString("user_id"),
-                            prayerDate = it.getString("prayer_date"),
-                            prayer = PrayerName.fromApi(it.getString("prayer")),
-                            prayedAt = it.getString("prayed_at"),
-                            loggedAt = it.getString("logged_at"),
-                            windowStart = it.getString("window_start"),
-                            windowEnd = it.getString("window_end"),
-                            points = it.getInt("points"),
-                            isLate = it.getBoolean("is_late")
-                        )
-                    }
                     add(
                         PrayerScheduleItem(
                             prayer = PrayerName.fromApi(p.getString("prayer")),
                             windowStart = p.getString("window_start"),
                             windowEnd = p.getString("window_end"),
-                            rule = PrayerScoringRule.fromJson(p.getJSONObject("rule")),
-                            log = log
+                            log = logObj?.let { PrayerLog.fromJson(it) }
                         )
                     )
                 }
             }
+            val locationConfigured = if (json.has("location_configured")) {
+                json.optBoolean("location_configured", false)
+            } else {
+                // Tolerate legacy v1 cached DailySchedule JSON on upgrade
+                prayers.isNotEmpty()
+            }
+            val timezone = if (!json.has("timezone") || json.isNull("timezone")) {
+                null
+            } else {
+                json.optString("timezone").takeIf { it.isNotBlank() }
+            }
+            val location = if (!json.has("location") || json.isNull("location")) {
+                null
+            } else {
+                json.optJSONObject("location")?.let { UserLocation.fromJson(it) }
+            }
             return DailySchedule(
-                groupId = json.getString("group_id"),
+                locationConfigured = locationConfigured,
                 date = json.getString("date"),
-                timezone = json.getString("timezone"),
-                latePoints = json.getInt("late_points"),
+                timezone = timezone,
+                location = location,
                 prayers = prayers
             )
         }
@@ -374,15 +391,13 @@ data class DailySchedule(
 }
 
 data class UpcomingSchedule(
-    val groupId: String,
-    val groupName: String,
-    val timezone: String,
+    val locationConfigured: Boolean,
+    val timezone: String?,
     val days: List<DailySchedule>
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("group_id", groupId)
-        .put("group_name", groupName)
-        .put("timezone", timezone)
+        .put("location_configured", locationConfigured)
+        .put("timezone", timezone ?: JSONObject.NULL)
         .put(
             "days",
             JSONArray().apply {
@@ -392,16 +407,26 @@ data class UpcomingSchedule(
 
     companion object {
         fun fromJson(json: JSONObject): UpcomingSchedule {
-            val arr = json.getJSONArray("days")
+            val arr = json.optJSONArray("days") ?: JSONArray()
             val days = buildList {
                 for (i in 0 until arr.length()) {
                     add(DailySchedule.fromJson(arr.getJSONObject(i)))
                 }
             }
+            val locationConfigured = if (json.has("location_configured")) {
+                json.optBoolean("location_configured", false)
+            } else {
+                // Tolerate legacy v1 cached UpcomingSchedule JSON on upgrade
+                days.isNotEmpty()
+            }
+            val timezone = if (!json.has("timezone") || json.isNull("timezone")) {
+                null
+            } else {
+                json.optString("timezone").takeIf { it.isNotBlank() }
+            }
             return UpcomingSchedule(
-                groupId = json.getString("group_id"),
-                groupName = json.getString("group_name"),
-                timezone = json.getString("timezone"),
+                locationConfigured = locationConfigured,
+                timezone = timezone,
                 days = days
             )
         }
