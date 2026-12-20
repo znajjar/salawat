@@ -54,6 +54,7 @@ import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.previewPoints
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.AppSettingsCard
+import com.salawat.app.ui.components.AppUpdateSettingsCard
 import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.ReminderSettingsCard
 import com.salawat.app.ui.components.UserAvatar
@@ -113,6 +114,8 @@ fun GroupSettingsScreen(
     onSwitchGroup: () -> Unit,
     onLeaveGroup: () -> Unit,
     onKickMember: (userId: String, displayName: String) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val group = state.activeGroup ?: return
@@ -544,6 +547,12 @@ fun GroupSettingsScreen(
                     )
 
                     WidgetSettingsCard()
+
+                    AppUpdateSettingsCard(
+                        updateState = state.updateState,
+                        onCheckForUpdates = onCheckForUpdates,
+                        onOpenUpdateDialog = onOpenUpdateDialog
+                    )
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(

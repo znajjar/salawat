@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.salawat.app.BuildConfig
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.ApiException
 import com.salawat.app.data.CalculationMethodOption
@@ -27,14 +28,20 @@ import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.PrayerReminderNotifications
 import com.salawat.app.notifications.PrayerReminderScheduler
 import com.salawat.app.notifications.clampReminderMinutes
+import com.salawat.app.ui.components.AppUpdateUiState
+import com.salawat.app.update.AppUpdateLogic
+import com.salawat.app.update.AppUpdater
 import com.salawat.app.util.InviteLinkParser
 import com.salawat.app.util.buildPrayedAtIso
 import com.salawat.app.widget.PrayerRowWidgetUpdater
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -66,6 +73,7 @@ data class SalawatUiState(
     val remindersEnabled: Boolean = false,
     val reminderMinutesBeforeEnd: Int = 15,
     val savingReminders: Boolean = false,
+    val updateState: AppUpdateUiState = AppUpdateUiState(),
     val errorMessage: String? = null,
     val statusMessage: String? = null
 )
@@ -73,6 +81,7 @@ data class SalawatUiState(
 class SalawatViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SessionStore(application)
     private val api = ApiClient()
+    private var updateDownloadJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         SalawatUiState(
@@ -87,6 +96,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         bootstrap()
+        maybeAutoCheckForUpdate()
     }
 
     fun clearMessages() {
@@ -1052,6 +1062,272 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         errorMessage = e.message ?: "Failed to save group settings"
                     )
                 }
+            }
+        }
+    }
+
+    private fun maybeAutoCheckForUpdate() {
+        val now = System.currentTimeMillis()
+        if (!AppUpdateLogic.shouldAutoCheck(store.lastUpdateCheckAtMillis, now)) {
+            return
+        }
+        checkForAppUpdate(manual = false)
+    }
+
+    fun checkForAppUpdate(manual: Boolean) {
+        if (_uiState.value.updateState.isChecking) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        isChecking = true,
+                        errorMessage = null,
+                        checkedUpToDate = false
+                    )
+                )
+            }
+            try {
+                val release = AppUpdater.fetchLatestRelease()
+                store.lastUpdateCheckAtMillis = System.currentTimeMillis()
+                val currentVersion = BuildConfig.VERSION_NAME
+
+                if (release != null && AppUpdateLogic.isNewerVersion(currentVersion, release.versionName)) {
+                    val skipped = AppUpdateLogic.isVersionSkipped(store.skippedUpdateVersion, release.versionName)
+                    if (!manual && skipped) {
+                        _uiState.update {
+                            it.copy(
+                                updateState = it.updateState.copy(
+                                    isChecking = false,
+                                    availableRelease = release,
+                                    bannerDismissed = true,
+                                    showUpdateDialog = false
+                                )
+                            )
+                        }
+                    } else {
+                        if (manual && skipped) {
+                            store.skippedUpdateVersion = null
+                        }
+                        _uiState.update {
+                            it.copy(
+                                updateState = it.updateState.copy(
+                                    isChecking = false,
+                                    availableRelease = release,
+                                    bannerDismissed = false,
+                                    showUpdateDialog = manual,
+                                    checkedUpToDate = false,
+                                    errorMessage = null
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    AppUpdater.cleanupCachedUpdates(getApplication())
+                    _uiState.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                isChecking = false,
+                                availableRelease = null,
+                                showUpdateDialog = false,
+                                downloadedApkPath = null,
+                                needsInstallPermission = false,
+                                checkedUpToDate = true,
+                                errorMessage = null
+                            ),
+                            statusMessage = if (manual) "Salawat v$currentVersion is up to date" else it.statusMessage
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isChecking = false,
+                            errorMessage = if (manual) (e.message ?: "Failed to check for updates") else null
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (_uiState.value.updateState.availableRelease == null) return
+        _uiState.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    showUpdateDialog = true,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (_uiState.value.updateState.isDownloading) return
+        _uiState.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    showUpdateDialog = false,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _uiState.update {
+            it.copy(updateState = it.updateState.copy(bannerDismissed = true))
+        }
+    }
+
+    fun skipAvailableUpdate() {
+        val release = _uiState.value.updateState.availableRelease ?: return
+        store.skippedUpdateVersion = release.versionName
+        _uiState.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    showUpdateDialog = false,
+                    bannerDismissed = true
+                ),
+                statusMessage = "Skipped v${release.versionName}"
+            )
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context) {
+        val state = _uiState.value.updateState
+        val release = state.availableRelease ?: return
+        if (state.isDownloading) return
+
+        val existingPath = state.downloadedApkPath
+        if (!existingPath.isNullOrBlank()) {
+            val existingFile = File(existingPath)
+            if (existingFile.isFile && existingFile.length() > 0L) {
+                triggerInstallOrPermission(context, existingFile)
+                return
+            }
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        isDownloading = true,
+                        downloadedBytes = 0L,
+                        totalBytes = release.apkSizeBytes,
+                        errorMessage = null,
+                        needsInstallPermission = false
+                    )
+                )
+            }
+            try {
+                val apkFile = AppUpdater.downloadApk(
+                    context = getApplication(),
+                    release = release,
+                    onProgress = { downloaded, total ->
+                        _uiState.update { cur ->
+                            cur.copy(
+                                updateState = cur.updateState.copy(
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total
+                                )
+                            )
+                        }
+                    }
+                )
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            downloadedApkPath = apkFile.absolutePath,
+                            errorMessage = null
+                        )
+                    )
+                }
+                triggerInstallOrPermission(context, apkFile)
+            } catch (_: CancellationException) {
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            downloadedBytes = 0L,
+                            errorMessage = null
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            errorMessage = e.message ?: "Failed to download update"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+    }
+
+    fun openInstallPermissionSettings(context: Context) {
+        try {
+            context.startActivity(AppUpdater.createInstallPermissionIntent(context))
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        errorMessage = e.message ?: "Unable to open install permission settings"
+                    )
+                )
+            }
+        }
+    }
+
+    fun onResumeAfterInstallPermission(context: Context) {
+        val update = _uiState.value.updateState
+        if (!update.needsInstallPermission) return
+        val path = update.downloadedApkPath ?: return
+        if (!AppUpdater.canRequestPackageInstalls(context)) return
+        val file = File(path)
+        if (!file.isFile) return
+        triggerInstallOrPermission(context, file)
+    }
+
+    private fun triggerInstallOrPermission(context: Context, apkFile: File) {
+        if (!AppUpdater.canRequestPackageInstalls(context)) {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        needsInstallPermission = true,
+                        errorMessage = null
+                    )
+                )
+            }
+            return
+        }
+        try {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        needsInstallPermission = false,
+                        errorMessage = null
+                    )
+                )
+            }
+            AppUpdater.launchApkInstaller(context, apkFile)
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        errorMessage = e.message ?: "Unable to open Android package installer"
+                    )
+                )
             }
         }
     }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
+import com.salawat.app.update.AppUpdater
 import com.salawat.app.widget.PrayerRowWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,9 @@ class BootReminderReceiver : BroadcastReceiver() {
         }
 
         val appContext = context.applicationContext
+        if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            AppUpdater.cleanupCachedUpdates(appContext)
+        }
         val store = SessionStore(appContext)
         val hasWidgets = PrayerRowWidgetUpdater.activeWidgetIds(appContext).isNotEmpty()
         if (hasWidgets) {

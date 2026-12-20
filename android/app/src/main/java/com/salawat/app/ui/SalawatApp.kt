@@ -1,7 +1,9 @@
 package com.salawat.app.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -15,12 +17,18 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.salawat.app.ui.components.AppUpdateBanner
+import com.salawat.app.ui.components.AppUpdateDialog
 import com.salawat.app.ui.screens.AvatarCreatorScreen
 import com.salawat.app.ui.screens.GroupHubScreen
 import com.salawat.app.ui.screens.GroupSettingsScreen
@@ -33,6 +41,19 @@ fun SalawatApp(viewModel: SalawatViewModel) {
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onResumeAfterInstallPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(state.errorMessage, state.statusMessage) {
         val msg = state.errorMessage ?: state.statusMessage
@@ -64,12 +85,26 @@ fun SalawatApp(viewModel: SalawatViewModel) {
             }
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when {
+            val availableRelease = state.updateState.availableRelease
+            if (availableRelease != null && !state.updateState.bannerDismissed) {
+                AppUpdateBanner(
+                    release = availableRelease,
+                    onOpenDialog = viewModel::openUpdateDialog,
+                    onDismiss = viewModel::dismissUpdateBanner
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when {
                 state.currentUser == null -> {
                     SignInScreen(
                         state = state,
@@ -129,11 +164,25 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onSwitchGroup = viewModel::leaveActiveGroupView,
                             onLeaveGroup = viewModel::leaveGroup,
                             onKickMember = viewModel::kickMember,
+                            onCheckForUpdates = { viewModel.checkForAppUpdate(manual = true) },
+                            onOpenUpdateDialog = viewModel::openUpdateDialog,
                             onSignOut = viewModel::signOut
                         )
                     }
                 }
             }
+            }
         }
+    }
+
+    if (state.updateState.showUpdateDialog && state.updateState.availableRelease != null) {
+        AppUpdateDialog(
+            updateState = state.updateState,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onSkipVersion = viewModel::skipAvailableUpdate,
+            onDownloadAndInstall = { viewModel.downloadAndInstallUpdate(context) },
+            onCancelDownload = viewModel::cancelUpdateDownload,
+            onOpenInstallPermissionSettings = { viewModel.openInstallPermissionSettings(context) }
+        )
     }
 }

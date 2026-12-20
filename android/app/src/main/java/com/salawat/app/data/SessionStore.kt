@@ -56,6 +56,18 @@ class SessionStore(context: Context) {
             prefs.edit().putStringSet(KEY_SCHEDULED_ALARM_CODES, value.toSet()).apply()
         }
 
+    var lastUpdateCheckAtMillis: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_AT, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_AT, value).apply()
+        }
+
+    var skippedUpdateVersion: String?
+        get() = prefs.getString(KEY_SKIPPED_UPDATE_VERSION, null)
+        set(value) {
+            prefs.edit().putString(KEY_SKIPPED_UPDATE_VERSION, value).apply()
+        }
+
     fun clearAuth() {
         prefs.edit()
             .remove(KEY_AUTH_TOKEN)
@@ -74,5 +86,7 @@ class SessionStore(context: Context) {
         private const val KEY_REMINDER_MINUTES = "reminder_minutes_before_end"
         private const val KEY_CACHED_UPCOMING_SCHEDULE = "cached_upcoming_schedule_json"
         private const val KEY_SCHEDULED_ALARM_CODES = "scheduled_alarm_codes"
+        private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at_ms"
+        private const val KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version"
     }
 }
