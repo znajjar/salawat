@@ -3,11 +3,15 @@ import {
   DEFAULT_REMINDER_MINUTES,
   MAX_REMINDER_MINUTES,
   MIN_REMINDER_MINUTES,
+  NOTIFICATION_ACTION_EARLIER_TIME,
+  NOTIFICATION_ACTION_PRAYED_NOW,
   arrayBufferToBase64Url,
+  buildReminderActionUrl,
   clampReminderMinutes,
   computeReminderTriggerMs,
   findDueForegroundReminders,
   getNotificationCapabilities,
+  parseReminderNotificationQuery,
   urlBase64ToUint8Array,
   validateReminderMinutes,
 } from '../reminders';
@@ -195,5 +199,48 @@ describe('getNotificationCapabilities', () => {
     expect(caps.needsIOSHomeScreenInstall).toBe(false);
     expect(caps.pushSupported).toBe(true);
     expect(caps.permission).toBe('default');
+  });
+});
+
+describe('notification action URLs and query parsing', () => {
+  it('builds and parses Prayed Now and Earlier Time action URLs', () => {
+    const earlierUrl = buildReminderActionUrl({
+      groupId: 'group-9',
+      prayerDate: '2026-12-19',
+      prayer: 'isha',
+      action: NOTIFICATION_ACTION_EARLIER_TIME,
+    });
+    const parsedEarlier = parseReminderNotificationQuery(
+      new URL(earlierUrl, 'https://salawat.example').searchParams
+    );
+    expect(parsedEarlier).toEqual({
+      groupId: 'group-9',
+      prayerDate: '2026-12-19',
+      prayer: 'isha',
+      action: NOTIFICATION_ACTION_EARLIER_TIME,
+    });
+
+    const prayedUrl = buildReminderActionUrl({
+      groupId: 'group-9',
+      prayerDate: '2026-12-19',
+      prayer: 'asr',
+      action: NOTIFICATION_ACTION_PRAYED_NOW,
+    });
+    const parsedPrayed = parseReminderNotificationQuery(
+      new URL(prayedUrl, 'https://salawat.example').searchParams
+    );
+    expect(parsedPrayed.action).toBe(NOTIFICATION_ACTION_PRAYED_NOW);
+    expect(parsedPrayed.prayer).toBe('asr');
+
+    // Rejects invalid dates, prayers, and unknown action names safely
+    const invalid = parseReminderNotificationQuery(
+      new URLSearchParams('group=g1&date=not-a-date&prayer=unknown&action=bad')
+    );
+    expect(invalid).toEqual({
+      groupId: 'g1',
+      prayerDate: null,
+      prayer: null,
+      action: null,
+    });
   });
 });

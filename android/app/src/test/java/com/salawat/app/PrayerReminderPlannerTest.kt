@@ -12,9 +12,13 @@ import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.clampReminderMinutes
 import com.salawat.app.notifications.computeRemainingMinutes
 import com.salawat.app.notifications.computeReminderTriggerMillis
+import com.salawat.app.notifications.earlierTimeActionRequestCode
+import com.salawat.app.notifications.formatLoggedNotificationBody
+import com.salawat.app.notifications.formatLoggedNotificationTitle
 import com.salawat.app.notifications.formatReminderBody
 import com.salawat.app.notifications.formatReminderTitle
 import com.salawat.app.notifications.planUpcomingReminders
+import com.salawat.app.notifications.prayedNowActionRequestCode
 import com.salawat.app.notifications.stableReminderRequestCode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -175,5 +179,17 @@ class PrayerReminderPlannerTest {
         assertEquals(codeA, codeB)
         assertNotEquals(codeA, codeC)
         assertTrue(codeA > 0)
+
+        // Action PendingIntent request codes must be distinct from content tap and each other
+        val prayedNowCode = prayedNowActionRequestCode(codeA)
+        val earlierTimeCode = earlierTimeActionRequestCode(codeA)
+        assertNotEquals(codeA, prayedNowCode)
+        assertNotEquals(codeA, earlierTimeCode)
+        assertNotEquals(prayedNowCode, earlierTimeCode)
+
+        assertEquals("Asr logged · +88 pts", formatLoggedNotificationTitle(PrayerName.ASR, 88, false))
+        assertEquals("Asr logged (late) · +0 pts", formatLoggedNotificationTitle(PrayerName.ASR, 0, true))
+        val loggedBody = formatLoggedNotificationBody("2026-12-19T12:28:00Z", "Asia/Amman")
+        assertTrue(loggedBody.contains("15:28"))
     }
 }

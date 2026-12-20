@@ -1,5 +1,6 @@
 import {
   PRAYER_LABELS,
+  PRAYER_NAMES,
   type DailyScheduleResponse,
   type PrayerName,
   type PushSubscriptionPayload,
@@ -11,6 +12,56 @@ export const DEFAULT_REMINDER_MINUTES = 15;
 export const MIN_REMINDER_MINUTES = 1;
 export const MAX_REMINDER_MINUTES = 120;
 export const REMINDER_PRESET_MINUTES = [5, 10, 15, 30, 45, 60] as const;
+export const NOTIFICATION_ACTION_PRAYED_NOW = 'prayed_now';
+export const NOTIFICATION_ACTION_EARLIER_TIME = 'earlier_time';
+
+export type NotificationActionType =
+  | typeof NOTIFICATION_ACTION_PRAYED_NOW
+  | typeof NOTIFICATION_ACTION_EARLIER_TIME;
+
+export interface ParsedReminderNotificationAction {
+  groupId: string | null;
+  prayerDate: string | null;
+  prayer: PrayerName | null;
+  action: NotificationActionType | null;
+}
+
+export function buildReminderActionUrl(params: {
+  groupId: string;
+  prayerDate?: string | null;
+  prayer?: PrayerName | null;
+  action?: NotificationActionType | null;
+}): string {
+  const search = new URLSearchParams();
+  search.set('tab', 'today');
+  search.set('group', params.groupId);
+  if (params.prayerDate) search.set('date', params.prayerDate);
+  if (params.prayer) search.set('prayer', params.prayer);
+  if (params.action) search.set('action', params.action);
+  return `/?${search.toString()}`;
+}
+
+export function parsePrayerNameParam(raw: string | null | undefined): PrayerName | null {
+  const clean = raw?.trim().toLowerCase();
+  if (!clean) return null;
+  return (PRAYER_NAMES as readonly string[]).includes(clean) ? (clean as PrayerName) : null;
+}
+
+export function parseReminderNotificationQuery(
+  search: URLSearchParams
+): ParsedReminderNotificationAction {
+  const groupId = search.get('group')?.trim() || null;
+  const rawDate = search.get('date')?.trim() || null;
+  const prayerDate = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
+  const prayer = parsePrayerNameParam(search.get('prayer'));
+  const rawAction = search.get('action')?.trim().toLowerCase();
+  const action: NotificationActionType | null =
+    rawAction === NOTIFICATION_ACTION_PRAYED_NOW || rawAction === NOTIFICATION_ACTION_EARLIER_TIME
+      ? rawAction
+      : null;
+
+  return { groupId, prayerDate, prayer, action };
+}
 
 const MIN_REMAINING_MS_TO_NOTIFY = 10_000;
 
@@ -296,7 +347,12 @@ export async function showLocalBrowserNotification(
   title: string,
   body: string,
   tag: string,
-  url = '/?tab=today'
+  url = '/?tab=today',
+  prayerContext?: {
+    groupId: string;
+    prayerDate: string;
+    prayer: PrayerName;
+  }
 ): Promise<boolean> {
   if (typeof window === 'undefined' || typeof Notification === 'undefined') {
     return false;
@@ -308,13 +364,29 @@ export async function showLocalBrowserNotification(
   const reg = await getActiveServiceWorkerRegistration();
   if (reg && typeof reg.showNotification === 'function') {
     try {
-      await reg.showNotification(title, {
+      const options: NotificationOptions & {
+        actions?: Array<{ action: string; title: string }>;
+      } = {
         body,
         icon: '/icons/icon-192.png',
         badge: '/icons/icon-192.png',
         tag,
-        data: { url },
-      });
+        data: {
+          url,
+          groupId: prayerContext?.groupId ?? null,
+          prayerDate: prayerContext?.prayerDate ?? null,
+          prayer: prayerContext?.prayer ?? null,
+        },
+        ...(prayerContext
+          ? {
+              actions: [
+                { action: NOTIFICATION_ACTION_PRAYED_NOW, title: 'Prayed Now' },
+                { action: NOTIFICATION_ACTION_EARLIER_TIME, title: 'Earlier Time' },
+              ],
+            }
+          : {}),
+      };
+      await reg.showNotification(title, options);
       return true;
     } catch {
       // Fall back to direct Notification constructor below

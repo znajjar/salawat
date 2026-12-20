@@ -1,6 +1,9 @@
 package com.salawat.app
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,6 +15,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import com.salawat.app.notifications.PrayerReminderNotifications
 import com.salawat.app.ui.SalawatApp
 import com.salawat.app.ui.SalawatViewModel
@@ -19,6 +23,17 @@ import com.salawat.app.ui.theme.SalawatTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: SalawatViewModel by viewModels()
+
+    private val prayerLoggedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != PrayerReminderNotifications.ACTION_PRAYER_LOGGED_FROM_NOTIFICATION) {
+                return
+            }
+            val groupId = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_GROUP_ID)
+            val prayerDate = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_PRAYER_DATE)
+            viewModel.refreshScheduleIfGroupMatches(groupId, prayerDate)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +63,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            prayerLoggedReceiver,
+            IntentFilter(PrayerReminderNotifications.ACTION_PRAYER_LOGGED_FROM_NOTIFICATION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    override fun onStop() {
+        super.onStop()
+        try {
+            unregisterReceiver(prayerLoggedReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Receiver was already unregistered
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -57,10 +91,27 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         viewModel.handleInviteUri(intent.data)
+
+        val dismissNotificationId = intent.getIntExtra(
+            PrayerReminderNotifications.EXTRA_DISMISS_NOTIFICATION_ID,
+            0
+        )
+        if (dismissNotificationId > 0) {
+            PrayerReminderNotifications.dismiss(this, dismissNotificationId)
+        }
+
         val openToday = intent.getBooleanExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, false)
         val openGroupId = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_GROUP_ID)
-        if (openToday || !openGroupId.isNullOrBlank()) {
-            viewModel.handleNotificationIntent(openGroupId, openToday)
+        val prayerDate = intent.getStringExtra(PrayerReminderNotifications.EXTRA_OPEN_PRAYER_DATE)
+        val pickTimePrayer = intent.getStringExtra(PrayerReminderNotifications.EXTRA_PICK_TIME_PRAYER)
+
+        if (openToday || !openGroupId.isNullOrBlank() || !pickTimePrayer.isNullOrBlank()) {
+            viewModel.handleNotificationIntent(
+                groupId = openGroupId,
+                openToday = openToday,
+                prayerDate = prayerDate,
+                pickTimePrayerKey = pickTimePrayer
+            )
         }
     }
 

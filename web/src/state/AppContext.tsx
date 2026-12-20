@@ -25,11 +25,15 @@ import {
 } from '../lib/prayerTime';
 import { getApiBaseUrl } from '../lib/runtimeConfig';
 import {
+  NOTIFICATION_ACTION_EARLIER_TIME,
+  NOTIFICATION_ACTION_PRAYED_NOW,
   clampReminderMinutes,
   findDueForegroundReminders,
   getBrowserNotificationPermission,
   getCurrentPushSubscription,
   getNotificationCapabilities,
+  parsePrayerNameParam,
+  parseReminderNotificationQuery,
   requestBrowserNotificationPermission,
   serializePushSubscription,
   showLocalBrowserNotification,
@@ -37,7 +41,9 @@ import {
   unsubscribeBrowserPush,
   validateReminderMinutes,
   type BrowserNotificationPermission,
+  type NotificationActionType,
 } from '../lib/reminders';
+import { clearSwAuthContext, saveSwAuthContext } from '../lib/swAuthBridge';
 import {
   cacheGet,
   cacheSet,
@@ -90,6 +96,12 @@ export interface ToastMessage {
   kind: 'info' | 'error';
 }
 
+export interface PendingTimePickerRequest {
+  groupId: string;
+  prayerDate: string | null;
+  prayer: PrayerName;
+}
+
 export interface AppContextValue {
   api: ApiClient;
   apiBaseUrl: string;
@@ -119,6 +131,7 @@ export interface AppContextValue {
   installGuideOpen: boolean;
   routeJoinCode: string | null;
   isAuthCallbackRoute: boolean;
+  pendingTimePickerRequest: PendingTimePickerRequest | null;
   remindersEnabled: boolean;
   reminderMinutesBeforeEnd: number;
   devicePushSubscribed: boolean;
@@ -172,6 +185,7 @@ export interface AppContextValue {
   toggleReminders: (enabled: boolean) => Promise<boolean>;
   updateReminderMinutes: (minutes: number) => Promise<boolean>;
   sendTestReminder: () => Promise<boolean>;
+  consumePendingTimePickerRequest: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -180,10 +194,21 @@ function parseInitialRoute(): {
   joinCode: string | null;
   tab: MainTab;
   groupId: string | null;
+  prayerDate: string | null;
+  prayer: PrayerName | null;
+  notificationAction: NotificationActionType | null;
   isAuthCallback: boolean;
 } {
   if (typeof window === 'undefined') {
-    return { joinCode: null, tab: 'today', groupId: null, isAuthCallback: false };
+    return {
+      joinCode: null,
+      tab: 'today',
+      groupId: null,
+      prayerDate: null,
+      prayer: null,
+      notificationAction: null,
+      isAuthCallback: false,
+    };
   }
   const pathname = window.location.pathname;
   const search = new URLSearchParams(window.location.search);
@@ -208,9 +233,17 @@ function parseInitialRoute(): {
   const rawTab = search.get('tab')?.toLowerCase();
   const tab: MainTab =
     rawTab === 'leaderboard' || rawTab === 'settings' || rawTab === 'today' ? rawTab : 'today';
-  const groupId = search.get('group')?.trim() || null;
+  const parsedNotif = parseReminderNotificationQuery(search);
 
-  return { joinCode, tab, groupId, isAuthCallback };
+  return {
+    joinCode,
+    tab,
+    groupId: parsedNotif.groupId,
+    prayerDate: parsedNotif.prayerDate,
+    prayer: parsedNotif.prayer,
+    notificationAction: parsedNotif.action,
+    isAuthCallback,
+  };
 }
 
 function getSystemPrefersDark(): boolean {
@@ -264,6 +297,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isAuthCallbackRoute, setIsAuthCallbackRoute] = useState<boolean>(
     initialRoute.isAuthCallback
   );
+  const [pendingTimePickerRequest, setPendingTimePickerRequest] =
+    useState<PendingTimePickerRequest | null>(null);
   const [remindersEnabled, setRemindersEnabled] = useState<boolean>(() =>
     getDeviceRemindersEnabled()
   );
@@ -302,6 +337,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const handleUnauthorized = useCallback(() => {
     clearAuthStorage();
+    void clearSwAuthContext();
     setCurrentUser(null);
     setGroups([]);
     setActiveGroup(null);
@@ -309,6 +345,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLeaderboard(null);
     setLatestInvite(null);
     setShowAvatarStudio(false);
+    setPendingTimePickerRequest(null);
     setRemindersEnabled(false);
     setDevicePushSubscribed(false);
   }, []);
@@ -450,7 +487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const openGroup = useCallback(
-    async (groupId: string) => {
+    async (groupId: string, initialDateOverride?: string | null) => {
       setIsLoading(true);
       const cacheKey = `group:${groupId}`;
       try {
@@ -476,15 +513,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveGroupId(group.id);
         const tz = group.my_location.timezone || group.timezone;
         const today = getTodayInTimezone(tz);
+        const targetDate = initialDateOverride || today;
         const month = getCurrentMonthInTimezone(group.timezone || tz);
 
         setActiveGroup(group);
-        setSelectedDate(today);
+        setSelectedDate(targetDate);
         setSelectedMonth(month);
         setLatestInvite(null);
         setIsLoading(false);
 
-        void loadSchedule(group.id, today, true);
+        void loadSchedule(group.id, targetDate, true);
         void loadLeaderboard(group.id, month, true);
       } catch (err) {
         setIsLoading(false);
@@ -548,6 +586,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const completeSessionFromToken = useCallback(
     async (token: string, user: UserDto) => {
       setAuthToken(token);
+      void saveSwAuthContext(apiBaseUrl, token);
       cacheSet('me', user);
       const userGroups = await api.listGroups();
       cacheSet('groups', userGroups);
@@ -564,7 +603,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await openGroup(userGroups[0].id);
       }
     },
-    [api, joinInviteInput, openGroup, showToast]
+    [api, apiBaseUrl, joinInviteInput, openGroup, showToast]
   );
 
   const refreshConfig = useCallback(async () => {
@@ -588,9 +627,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const token = getAuthToken();
       if (!token) {
+        void clearSwAuthContext();
         if (!cancelled) setIsBootstrapping(false);
         return;
       }
+      void saveSwAuthContext(apiBaseUrl, token);
 
       try {
         let user: UserDto;
@@ -644,7 +685,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         setIsBootstrapping(false);
         if (targetGroupId) {
-          await openGroup(targetGroupId);
+          const isNotifGroup = routeGroupId === targetGroupId;
+          const dateOverride = isNotifGroup ? initialRoute.prayerDate : null;
+          await openGroup(targetGroupId, dateOverride);
+
+          if (
+            isNotifGroup &&
+            initialRoute.prayer &&
+            initialRoute.notificationAction === NOTIFICATION_ACTION_EARLIER_TIME
+          ) {
+            setActiveTab('today');
+            setPendingTimePickerRequest({
+              groupId: targetGroupId,
+              prayerDate: initialRoute.prayerDate,
+              prayer: initialRoute.prayer,
+            });
+          } else if (
+            isNotifGroup &&
+            initialRoute.prayer &&
+            initialRoute.prayerDate &&
+            initialRoute.notificationAction === NOTIFICATION_ACTION_PRAYED_NOW
+          ) {
+            setActiveTab('today');
+            try {
+              const log = await api.logPrayer(targetGroupId, {
+                prayer_date: initialRoute.prayerDate,
+                prayer: initialRoute.prayer,
+                prayed_at: null,
+              });
+              void loadSchedule(targetGroupId, initialRoute.prayerDate, true);
+              const label = PRAYER_LABELS[initialRoute.prayer];
+              showToast(
+                log.is_late
+                  ? `${label} logged (late): +${log.points} pts`
+                  : `${label} logged: +${log.points} pts`
+              );
+            } catch (logErr) {
+              showToast(
+                logErr instanceof Error ? logErr.message : 'Failed to log prayer',
+                'error'
+              );
+            }
+          }
+
+          if (
+            typeof window !== 'undefined' &&
+            (initialRoute.notificationAction || initialRoute.prayer || initialRoute.prayerDate)
+          ) {
+            window.history.replaceState({}, '', '/');
+          }
         }
       } catch (err) {
         if (cancelled) return;
@@ -1301,25 +1390,87 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [api, currentUser]);
 
-  // Listen for Service Worker notification click messages to jump to Today tab / target group
+  // Listen for Service Worker notification click & background log messages
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; groupId?: string | null } | null;
-      if (!data || data.type !== 'SALAWAT_NOTIFICATION_CLICK') return;
+      const data = event.data as {
+        type?: string;
+        groupId?: string | null;
+        prayerDate?: string | null;
+        prayer?: string | null;
+        action?: string | null;
+      } | null;
+      if (!data) return;
+
+      if (data.type === 'SALAWAT_PRAYER_LOGGED') {
+        if (activeGroup && (!data.groupId || data.groupId === activeGroup.id)) {
+          void loadSchedule(activeGroup.id, selectedDate, true);
+          void loadLeaderboard(activeGroup.id, selectedMonth, true);
+        }
+        return;
+      }
+
+      if (data.type !== 'SALAWAT_NOTIFICATION_CLICK') return;
       setActiveTab('today');
-      if (data.groupId && data.groupId !== activeGroup?.id) {
-        void openGroup(data.groupId);
+      setShowAvatarStudio(false);
+
+      const targetGroupId = data.groupId?.trim() || activeGroup?.id || null;
+      const targetDate =
+        data.prayerDate && /^\d{4}-\d{2}-\d{2}$/.test(data.prayerDate)
+          ? data.prayerDate
+          : null;
+      const targetPrayer = parsePrayerNameParam(data.prayer);
+      const action = data.action?.trim().toLowerCase() || null;
+
+      if (targetGroupId && targetGroupId !== activeGroup?.id) {
+        void openGroup(targetGroupId, targetDate);
       } else if (activeGroup) {
         const tz = activeGroup.my_location.timezone || activeGroup.timezone;
-        const today = getTodayInTimezone(tz);
-        setSelectedDate(today);
-        void loadSchedule(activeGroup.id, today, true);
+        const resolvedDate = targetDate || getTodayInTimezone(tz);
+        setSelectedDate(resolvedDate);
+        void loadSchedule(activeGroup.id, resolvedDate, true);
+      }
+
+      if (targetGroupId && targetPrayer && action === NOTIFICATION_ACTION_EARLIER_TIME) {
+        setPendingTimePickerRequest({
+          groupId: targetGroupId,
+          prayerDate: targetDate,
+          prayer: targetPrayer,
+        });
+      } else if (
+        targetGroupId &&
+        targetPrayer &&
+        targetDate &&
+        action === NOTIFICATION_ACTION_PRAYED_NOW
+      ) {
+        void (async () => {
+          try {
+            const log = await api.logPrayer(targetGroupId, {
+              prayer_date: targetDate,
+              prayer: targetPrayer,
+              prayed_at: null,
+            });
+            void loadSchedule(targetGroupId, targetDate, true);
+            const label = PRAYER_LABELS[targetPrayer];
+            showToast(
+              log.is_late
+                ? `${label} logged (late): +${log.points} pts`
+                : `${label} logged: +${log.points} pts`
+            );
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Failed to log prayer', 'error');
+          }
+        })();
       }
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [activeGroup, loadSchedule, openGroup]);
+  }, [activeGroup, api, loadLeaderboard, loadSchedule, openGroup, selectedDate, selectedMonth, showToast]);
+
+  const consumePendingTimePickerRequest = useCallback(() => {
+    setPendingTimePickerRequest(null);
+  }, []);
 
   // Foreground fallback reminder loop when browser notifications are enabled without Web Push
   useEffect(() => {
@@ -1344,7 +1495,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       for (const item of due) {
         markForegroundNotifiedKey(item.key);
-        void showLocalBrowserNotification(item.title, item.body, item.tag, item.url);
+        void showLocalBrowserNotification(item.title, item.body, item.tag, item.url, {
+          groupId: item.groupId,
+          prayerDate: item.prayerDate,
+          prayer: item.prayer,
+        });
       }
     };
 
@@ -1576,6 +1731,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       installGuideOpen,
       routeJoinCode,
       isAuthCallbackRoute,
+      pendingTimePickerRequest,
       remindersEnabled,
       reminderMinutesBeforeEnd,
       devicePushSubscribed,
@@ -1632,6 +1788,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toggleReminders,
       updateReminderMinutes,
       sendTestReminder,
+      consumePendingTimePickerRequest,
     }),
     [
       activeGroup,
@@ -1643,6 +1800,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changeMonth,
       clearAuthCallbackRoute,
       completeSessionFromToken,
+      consumePendingTimePickerRequest,
       createGroup,
       currentUser,
       deletePrayerLog,
@@ -1669,6 +1827,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notificationPermission,
       openGroup,
       pendingInviteCode,
+      pendingTimePickerRequest,
       platform,
       refreshActiveGroup,
       refreshConfig,

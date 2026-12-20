@@ -50,10 +50,29 @@ export const TodayPrayersScreen: React.FC = () => {
     leaveActiveGroupView,
     openAvatarStudio,
     selectTab,
+    pendingTimePickerRequest,
+    consumePendingTimePickerRequest,
   } = useApp();
 
   const [pickerTarget, setPickerTarget] = useState<PrayerScheduleItemDto | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Automatically open the Earlier Time picker when launched from a notification action.
+  useEffect(() => {
+    if (!pendingTimePickerRequest || !schedule) return;
+    if (schedule.group_id !== pendingTimePickerRequest.groupId) return;
+    if (
+      pendingTimePickerRequest.prayerDate &&
+      schedule.date !== pendingTimePickerRequest.prayerDate
+    ) {
+      return;
+    }
+    const match = schedule.prayers.find((p) => p.prayer === pendingTimePickerRequest.prayer);
+    if (match) {
+      setPickerTarget(match);
+    }
+    consumePendingTimePickerRequest();
+  }, [consumePendingTimePickerRequest, pendingTimePickerRequest, schedule]);
 
   // Live 30s ticker for active prayer window & countdown
   useEffect(() => {

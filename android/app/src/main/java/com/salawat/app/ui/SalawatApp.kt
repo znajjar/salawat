@@ -142,7 +142,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onLogAtTime = viewModel::logPrayerAtLocalTime,
                             onDeleteLog = viewModel::deletePrayerLog,
                             onSwitchGroup = viewModel::leaveActiveGroupView,
-                            onCustomizeAvatar = viewModel::openAvatarCreator
+                            onCustomizeAvatar = viewModel::openAvatarCreator,
+                            onConsumePendingTimePicker = viewModel::consumePendingTimePickerRequest
                         )
                         MainTab.LEADERBOARD -> LeaderboardScreen(
                             state = state,

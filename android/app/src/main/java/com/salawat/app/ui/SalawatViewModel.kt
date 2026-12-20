@@ -54,6 +54,12 @@ enum class MainTab(val label: String) {
     GROUP("Settings")
 }
 
+data class PendingTimePickerRequest(
+    val groupId: String,
+    val prayerDate: String?,
+    val prayer: PrayerName
+)
+
 data class SalawatUiState(
     val serverUrl: String = "",
     val serverConfig: ServerConfig? = null,
@@ -67,6 +73,7 @@ data class SalawatUiState(
     val leaderboard: LeaderboardResponse? = null,
     val latestInvite: InviteResponse? = null,
     val pendingInviteCode: String? = null,
+    val pendingTimePickerRequest: PendingTimePickerRequest? = null,
     val activeTab: MainTab = MainTab.TODAY,
     val showAvatarCreator: Boolean = false,
     val savingAvatar: Boolean = false,
@@ -83,6 +90,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     private val store = SessionStore(application)
     private val api = ApiClient()
     private var updateDownloadJob: Job? = null
+    private var pendingNotificationGroupId: String? = null
+    private var pendingNotificationDate: LocalDate? = null
 
     private val _uiState = MutableStateFlow(
         SalawatUiState(
@@ -294,19 +303,71 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun handleNotificationIntent(groupId: String?, openToday: Boolean) {
-        if (openToday) {
-            _uiState.update { it.copy(activeTab = MainTab.TODAY) }
-        }
-        if (!groupId.isNullOrBlank() && _uiState.value.currentUser != null) {
-            if (_uiState.value.activeGroup?.id != groupId) {
-                openGroup(groupId)
-            } else {
-                val tz = safeZoneId(_uiState.value.activeGroup!!.myLocation.timezone)
-                val today = LocalDate.now(tz)
-                _uiState.update { it.copy(selectedDate = today) }
-                loadSchedule(groupId, today)
+    fun consumePendingTimePickerRequest() {
+        _uiState.update { it.copy(pendingTimePickerRequest = null) }
+    }
+
+    fun handleNotificationIntent(
+        groupId: String?,
+        openToday: Boolean,
+        prayerDate: String? = null,
+        pickTimePrayerKey: String? = null
+    ) {
+        val parsedDate = prayerDate?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            try {
+                LocalDate.parse(raw)
+            } catch (_: Exception) {
+                null
             }
+        }
+        val targetPrayer = pickTimePrayerKey?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            PrayerName.fromApi(it)
+        }
+        val targetGroupId = groupId?.trim()?.takeIf { it.isNotEmpty() }
+
+        if (openToday || targetPrayer != null) {
+            _uiState.update { it.copy(activeTab = MainTab.TODAY, showAvatarCreator = false) }
+        }
+
+        if (targetPrayer != null && targetGroupId != null) {
+            _uiState.update {
+                it.copy(
+                    pendingTimePickerRequest = PendingTimePickerRequest(
+                        groupId = targetGroupId,
+                        prayerDate = parsedDate?.format(DateTimeFormatter.ISO_LOCAL_DATE),
+                        prayer = targetPrayer
+                    )
+                )
+            }
+        }
+
+        val currentUser = _uiState.value.currentUser
+        if (currentUser == null) {
+            // Cold start before bootstrap completes: remember destination for bootstrap()
+            if (targetGroupId != null) pendingNotificationGroupId = targetGroupId
+            if (parsedDate != null) pendingNotificationDate = parsedDate
+            return
+        }
+
+        if (targetGroupId != null) {
+            val active = _uiState.value.activeGroup
+            if (active?.id != targetGroupId) {
+                openGroupInternal(targetGroupId, parsedDate)
+            } else {
+                val tz = safeZoneId(active.myLocation.timezone)
+                val targetDate = parsedDate ?: LocalDate.now(tz)
+                _uiState.update { it.copy(selectedDate = targetDate) }
+                loadSchedule(targetGroupId, targetDate)
+            }
+        }
+    }
+
+    fun refreshScheduleIfGroupMatches(groupId: String?, prayerDate: String?) {
+        val active = _uiState.value.activeGroup ?: return
+        if (!groupId.isNullOrBlank() && active.id != groupId) return
+        val selectedDateStr = _uiState.value.selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        if (prayerDate.isNullOrBlank() || prayerDate == selectedDateStr) {
+            loadSchedule(active.id, _uiState.value.selectedDate)
         }
     }
 
@@ -377,11 +438,18 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
 
+                val notifGroupId = pendingNotificationGroupId
+                val notifDate = pendingNotificationDate
+                pendingNotificationGroupId = null
+                pendingNotificationDate = null
+
                 val savedGroupId = store.activeGroupId
-                val targetGroupId = savedGroupId?.takeIf { id -> groups.any { it.id == id } }
+                val targetGroupId = notifGroupId?.takeIf { id -> groups.any { it.id == id } }
+                    ?: savedGroupId?.takeIf { id -> groups.any { it.id == id } }
                     ?: groups.firstOrNull()?.id
                 if (targetGroupId != null) {
-                    openGroup(targetGroupId)
+                    val dateOverride = if (targetGroupId == notifGroupId) notifDate else null
+                    openGroupInternal(targetGroupId, dateOverride)
                 }
             } catch (e: ApiException) {
                 if (e.statusCode == 401) {
@@ -700,7 +768,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun openGroup(groupId: String) {
+    fun openGroup(groupId: String) = openGroupInternal(groupId, null)
+
+    private fun openGroupInternal(groupId: String, initialDateOverride: LocalDate?) {
         val token = store.authToken ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -709,17 +779,18 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.myLocation.timezone)
                 val today = LocalDate.now(tz)
+                val targetDate = initialDateOverride ?: today
                 val month = YearMonth.from(today)
                 _uiState.update {
                     it.copy(
                         activeGroup = group,
-                        selectedDate = today,
+                        selectedDate = targetDate,
                         selectedMonth = month,
                         latestInvite = null,
                         isLoading = false
                     )
                 }
-                loadSchedule(group.id, today)
+                loadSchedule(group.id, targetDate)
                 loadLeaderboard(group.id, month)
                 refreshUpcomingReminders(group.id)
             } catch (e: Exception) {

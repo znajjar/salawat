@@ -52,6 +52,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notifications.PrayerReminderActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".notifications.DailyReminderRefreshReceiver"
             android:exported="false" />
 

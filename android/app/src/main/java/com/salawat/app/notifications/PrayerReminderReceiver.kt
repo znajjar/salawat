@@ -60,6 +60,9 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                     context = appContext,
                     notificationId = notificationId,
                     groupId = groupId,
+                    prayerDate = prayerDate,
+                    prayer = prayer,
+                    timezone = timezone,
                     title = title,
                     body = body
                 )

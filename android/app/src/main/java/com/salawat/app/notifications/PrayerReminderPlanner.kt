@@ -120,6 +120,34 @@ fun formatReminderBody(
     return "${prayer.label} window ends at $endFormatted. Pray and log it before time runs out."
 }
 
+fun prayedNowActionRequestCode(notificationId: Int): Int = notificationId + 1_000_000
+
+fun earlierTimeActionRequestCode(notificationId: Int): Int = notificationId + 2_000_000
+
+fun formatLoggedNotificationTitle(
+    prayer: PrayerName,
+    points: Int,
+    isLate: Boolean
+): String = if (isLate) {
+    "${prayer.label} logged (late) · +$points pts"
+} else {
+    "${prayer.label} logged · +$points pts"
+}
+
+fun formatLoggedNotificationBody(
+    prayedAtIso: String,
+    timezone: String
+): String {
+    val zone = try {
+        ZoneId.of(timezone)
+    } catch (_: Exception) {
+        ZoneId.systemDefault()
+    }
+    val instant = parseIsoMillis(prayedAtIso)?.let { Instant.ofEpochMilli(it) } ?: Instant.now()
+    val hm = instant.atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+    return "Recorded at $hm. Tap to view Today's Prayers."
+}
+
 private fun parseIsoMillis(iso: String): Long? =
     try {
         Instant.parse(iso).toEpochMilli()

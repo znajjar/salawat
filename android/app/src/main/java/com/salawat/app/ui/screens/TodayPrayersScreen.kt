@@ -60,7 +60,8 @@ fun TodayPrayersScreen(
     onLogAtTime: (PrayerName, Int, Int) -> Unit,
     onDeleteLog: (String) -> Unit,
     onSwitchGroup: () -> Unit,
-    onCustomizeAvatar: () -> Unit
+    onCustomizeAvatar: () -> Unit,
+    onConsumePendingTimePicker: () -> Unit = {}
 ) {
     val group = state.activeGroup ?: return
     val schedule = state.schedule
@@ -80,6 +81,19 @@ fun TodayPrayersScreen(
             delay(30_000L)
             now = Instant.now()
         }
+    }
+
+    // Automatically open the Earlier Time picker when launched from a notification action.
+    LaunchedEffect(schedule, state.pendingTimePickerRequest) {
+        val req = state.pendingTimePickerRequest ?: return@LaunchedEffect
+        val loaded = schedule ?: return@LaunchedEffect
+        if (loaded.groupId != req.groupId) return@LaunchedEffect
+        if (req.prayerDate != null && loaded.date != req.prayerDate) return@LaunchedEffect
+        val targetItem = loaded.prayers.firstOrNull { it.prayer == req.prayer }
+        if (targetItem != null) {
+            pickerTarget = targetItem
+        }
+        onConsumePendingTimePicker()
     }
 
     val isToday = state.selectedDate == LocalDate.now(zoneId)
