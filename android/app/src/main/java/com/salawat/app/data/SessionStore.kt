@@ -2,16 +2,108 @@ package com.salawat.app.data
 
 import android.content.Context
 import com.salawat.app.BuildConfig
+import com.salawat.app.auth.AuthConfig
+import com.salawat.app.auth.AuthTokenStore
+import com.salawat.app.auth.AuthTokens
+import com.salawat.app.auth.PendingPkceAuth
+import org.json.JSONObject
 
-class SessionStore(context: Context) {
+class SessionStore(context: Context) : AuthTokenStore {
     private val prefs = context.getSharedPreferences("salawat_prefs", Context.MODE_PRIVATE)
 
     val serverUrl: String = BuildConfig.DEFAULT_SERVER_URL.trimEnd('/')
 
-    var authToken: String?
+    override var authToken: String?
         get() = prefs.getString(KEY_AUTH_TOKEN, null)
         set(value) {
             prefs.edit().putString(KEY_AUTH_TOKEN, value).apply()
+        }
+
+    override var refreshToken: String?
+        get() = prefs.getString(KEY_REFRESH_TOKEN, null)
+        set(value) {
+            prefs.edit().apply {
+                if (value.isNullOrBlank()) remove(KEY_REFRESH_TOKEN) else putString(KEY_REFRESH_TOKEN, value)
+            }.apply()
+        }
+
+    override var tokenExpiresAtMillis: Long?
+        get() {
+            if (!prefs.contains(KEY_TOKEN_EXPIRES_AT)) return null
+            val value = prefs.getLong(KEY_TOKEN_EXPIRES_AT, 0L)
+            return if (value > 0L) value else null
+        }
+        set(value) {
+            prefs.edit().apply {
+                if (value == null || value <= 0L) remove(KEY_TOKEN_EXPIRES_AT) else putLong(KEY_TOKEN_EXPIRES_AT, value)
+            }.apply()
+        }
+
+    override var authProviderMode: String?
+        get() = prefs.getString(KEY_AUTH_PROVIDER_MODE, null)
+        set(value) {
+            prefs.edit().apply {
+                if (value.isNullOrBlank()) remove(KEY_AUTH_PROVIDER_MODE) else putString(KEY_AUTH_PROVIDER_MODE, value)
+            }.apply()
+        }
+
+    var cachedAuthConfigJson: String?
+        get() = prefs.getString(KEY_CACHED_AUTH_CONFIG_JSON, null)
+        set(value) {
+            prefs.edit().apply {
+                if (value.isNullOrBlank()) {
+                    remove(KEY_CACHED_AUTH_CONFIG_JSON)
+                } else {
+                    putString(KEY_CACHED_AUTH_CONFIG_JSON, value)
+                }
+            }.apply()
+        }
+
+    override var cachedAuthConfig: AuthConfig?
+        get() {
+            val raw = cachedAuthConfigJson ?: return null
+            return try {
+                AuthConfig.fromJson(JSONObject(raw))
+            } catch (_: Exception) {
+                null
+            }
+        }
+        set(value) {
+            cachedAuthConfigJson = value?.toJson()?.toString()
+        }
+
+    var pendingPkceAuth: PendingPkceAuth?
+        get() {
+            val state = prefs.getString(KEY_PENDING_PKCE_STATE, null)?.takeIf { it.isNotBlank() } ?: return null
+            val verifier = prefs.getString(KEY_PENDING_PKCE_VERIFIER, null)?.takeIf { it.isNotBlank() } ?: return null
+            val redirectUri = prefs.getString(KEY_PENDING_PKCE_REDIRECT_URI, null)?.takeIf { it.isNotBlank() } ?: return null
+            val createdAt = prefs.getLong(KEY_PENDING_PKCE_CREATED_AT, 0L)
+            if (createdAt <= 0L) return null
+            return PendingPkceAuth(
+                state = state,
+                codeVerifier = verifier,
+                redirectUri = redirectUri,
+                createdAtMillis = createdAt
+            )
+        }
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) {
+                editor
+                    .remove(KEY_PENDING_PKCE_STATE)
+                    .remove(KEY_PENDING_PKCE_VERIFIER)
+                    .remove(KEY_PENDING_PKCE_REDIRECT_URI)
+                    .remove(KEY_PENDING_PKCE_CREATED_AT)
+                    .apply()
+            } else {
+                // Commit synchronously before launching Custom Tabs so process death never loses PKCE state.
+                editor
+                    .putString(KEY_PENDING_PKCE_STATE, value.state)
+                    .putString(KEY_PENDING_PKCE_VERIFIER, value.codeVerifier)
+                    .putString(KEY_PENDING_PKCE_REDIRECT_URI, value.redirectUri)
+                    .putLong(KEY_PENDING_PKCE_CREATED_AT, value.createdAtMillis)
+                    .commit()
+            }
         }
 
     var activeGroupId: String?
@@ -68,9 +160,33 @@ class SessionStore(context: Context) {
             prefs.edit().putString(KEY_SKIPPED_UPDATE_VERSION, value).apply()
         }
 
-    fun clearAuth() {
+    override fun saveTokens(tokens: AuthTokens) {
+        prefs.edit().apply {
+            putString(KEY_AUTH_TOKEN, tokens.accessToken)
+            if (tokens.refreshToken.isNullOrBlank()) {
+                remove(KEY_REFRESH_TOKEN)
+            } else {
+                putString(KEY_REFRESH_TOKEN, tokens.refreshToken)
+            }
+            if (tokens.expiresAtMillis == null || tokens.expiresAtMillis <= 0L) {
+                remove(KEY_TOKEN_EXPIRES_AT)
+            } else {
+                putLong(KEY_TOKEN_EXPIRES_AT, tokens.expiresAtMillis)
+            }
+            putString(KEY_AUTH_PROVIDER_MODE, tokens.providerMode)
+        }.apply()
+    }
+
+    override fun clearAuth() {
         prefs.edit()
             .remove(KEY_AUTH_TOKEN)
+            .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_TOKEN_EXPIRES_AT)
+            .remove(KEY_AUTH_PROVIDER_MODE)
+            .remove(KEY_PENDING_PKCE_STATE)
+            .remove(KEY_PENDING_PKCE_VERIFIER)
+            .remove(KEY_PENDING_PKCE_REDIRECT_URI)
+            .remove(KEY_PENDING_PKCE_CREATED_AT)
             .remove(KEY_ACTIVE_GROUP_ID)
             .remove(KEY_CACHED_UPCOMING_SCHEDULE)
             .remove(KEY_SCHEDULED_ALARM_CODES)
@@ -79,6 +195,14 @@ class SessionStore(context: Context) {
 
     companion object {
         private const val KEY_AUTH_TOKEN = "auth_token"
+        private const val KEY_REFRESH_TOKEN = "refresh_token"
+        private const val KEY_TOKEN_EXPIRES_AT = "token_expires_at"
+        private const val KEY_AUTH_PROVIDER_MODE = "auth_provider_mode"
+        private const val KEY_CACHED_AUTH_CONFIG_JSON = "cached_auth_config_json"
+        private const val KEY_PENDING_PKCE_STATE = "pending_pkce_state"
+        private const val KEY_PENDING_PKCE_VERIFIER = "pending_pkce_verifier"
+        private const val KEY_PENDING_PKCE_REDIRECT_URI = "pending_pkce_redirect_uri"
+        private const val KEY_PENDING_PKCE_CREATED_AT = "pending_pkce_created_at"
         private const val KEY_ACTIVE_GROUP_ID = "active_group_id"
         private const val KEY_PENDING_INVITE = "pending_invite"
         private const val KEY_THEME_MODE = "theme_mode"

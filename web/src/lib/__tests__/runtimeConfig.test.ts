@@ -1,7 +1,35 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getApiBaseUrl } from '../runtimeConfig';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getApiBaseUrl, LAST_API_BASE_URL_STORAGE_KEY } from '../runtimeConfig';
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
 
 describe('getApiBaseUrl', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createMemoryStorage());
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -79,5 +107,62 @@ describe('getApiBaseUrl', () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://hudhud.znajjar.dev/');
 
     expect(getApiBaseUrl()).toBe('https://hudhud.znajjar.dev');
+  });
+
+  it('caches last valid runtime apiBaseUrl in localStorage and uses it when window.__SALAWAT_CONFIG__ is missing', () => {
+    const storage = createMemoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    vi.stubEnv('VITE_API_BASE_URL', '');
+
+    // Normal load with /config.js populates localStorage cache
+    vi.stubGlobal('window', {
+      __SALAWAT_CONFIG__: { apiBaseUrl: 'https://api.example.com///' },
+    });
+    expect(getApiBaseUrl()).toBe('https://api.example.com');
+    expect(storage.getItem(LAST_API_BASE_URL_STORAGE_KEY)).toBe('https://api.example.com');
+
+    // Subsequent reload where /config.js failed to load (window.__SALAWAT_CONFIG__ missing)
+    vi.stubGlobal('window', {});
+    expect(getApiBaseUrl()).toBe('https://api.example.com');
+
+    // Explicit build-time env still takes precedence over cached fallback when /config.js is missing
+    vi.stubEnv('VITE_API_BASE_URL', 'https://build.example.com/');
+    expect(getApiBaseUrl()).toBe('https://build.example.com');
+  });
+
+  it('clears cached apiBaseUrl when /config.js explicitly loads with empty same-origin config', () => {
+    const storage = createMemoryStorage();
+    storage.setItem(LAST_API_BASE_URL_STORAGE_KEY, 'https://api.example.com');
+    vi.stubGlobal('localStorage', storage);
+    vi.stubEnv('VITE_API_BASE_URL', '');
+
+    vi.stubGlobal('window', {
+      __SALAWAT_CONFIG__: { apiBaseUrl: '' },
+    });
+    expect(getApiBaseUrl()).toBe('');
+    expect(storage.getItem(LAST_API_BASE_URL_STORAGE_KEY)).toBeNull();
+  });
+
+  it('handles restricted localStorage errors gracefully without throwing', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: () => {
+        throw new Error('SecurityError');
+      },
+      removeItem: () => {
+        throw new Error('SecurityError');
+      },
+    });
+    vi.stubEnv('VITE_API_BASE_URL', '');
+
+    vi.stubGlobal('window', {
+      __SALAWAT_CONFIG__: { apiBaseUrl: 'https://api.example.com' },
+    });
+    expect(getApiBaseUrl()).toBe('https://api.example.com');
+
+    vi.stubGlobal('window', {});
+    expect(getApiBaseUrl()).toBe('');
   });
 });

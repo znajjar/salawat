@@ -20,6 +20,12 @@ function notify() {
   listeners.forEach((cb) => cb({ ...currentStatus }));
 }
 
+function isAuthCallbackPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const pathname = window.location.pathname;
+  return pathname === '/auth/callback' || pathname.startsWith('/auth/callback/');
+}
+
 export function initServiceWorker(): void {
   if (initialized || typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return;
@@ -28,6 +34,16 @@ export function initServiceWorker(): void {
 
   updateSwFn = registerSW({
     immediate: true,
+    onNeedReload() {
+      // Never interrupt an active OAuth/OIDC callback exchange mid-flight;
+      // defer to the reload banner once the user finishes signing in.
+      if (isAuthCallbackPath()) {
+        currentStatus = { ...currentStatus, needRefresh: true };
+        notify();
+        return;
+      }
+      window.location.reload();
+    },
     onNeedRefresh() {
       currentStatus = { ...currentStatus, needRefresh: true };
       notify();
@@ -61,7 +77,8 @@ export function subscribeSwStatus(listener: SwListener): () => void {
 export async function applyServiceWorkerUpdate(): Promise<void> {
   if (updateSwFn) {
     await updateSwFn(true);
-  } else if (typeof window !== 'undefined') {
+  }
+  if (typeof window !== 'undefined') {
     window.location.reload();
   }
 }

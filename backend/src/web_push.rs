@@ -541,6 +541,7 @@ mod tests {
             vapid_public_key: None,
             vapid_private_key: None,
             vapid_subject: None,
+            auth: crate::config::AuthConfig::default(),
         };
 
         let vapid = load_or_create_vapid_keys(&db, &config).unwrap();

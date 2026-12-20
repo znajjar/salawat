@@ -1,9 +1,17 @@
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
+import { clientsClaim } from 'workbox-core';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { CacheFirst } from 'workbox-strategies';
-import { loadSwAuthContext } from './lib/swAuthBridge';
+import { parseJwtExpiryMs, parseJwtSubject } from './lib/auth/pkce';
+import { mintCookieSsoToken, refreshOidcTokens } from './lib/auth/refresh';
+import type { AuthSessionTokens } from './lib/auth/types';
+import {
+  loadSwAuthContext,
+  saveSwAuthContext,
+  type SwAuthContext,
+} from './lib/swAuthBridge';
 
 interface SwExtendableEvent extends Event {
   waitUntil(promise: Promise<unknown>): void;
@@ -54,6 +62,7 @@ interface SwGlobalScope {
   };
   clients: SwClients;
   skipWaiting(): Promise<void>;
+  addEventListener(type: 'install', listener: (event: SwExtendableEvent) => void): void;
   addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
   addEventListener(type: 'push', listener: (event: SwPushEvent) => void): void;
   addEventListener(type: 'notificationclick', listener: (event: SwNotificationEvent) => void): void;
@@ -75,7 +84,14 @@ const PRAYER_LABELS: Record<string, string> = {
 // --- Workbox App-Shell Precaching & Runtime Caching ---
 
 cleanupOutdatedCaches();
+clientsClaim();
 precacheAndRoute(self.__WB_MANIFEST);
+
+// Activate updated Service Workers immediately so browsers/PWAs never stay
+// stuck on stale pre-migration bundles (including on <SignInScreen>).
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting());
+});
 
 // SPA navigation fallback, never intercepting /api/* or runtime /config.js
 registerRoute(
@@ -116,7 +132,7 @@ registerRoute(
   })
 );
 
-// Support prompt-to-update reloads triggered by `vite-plugin-pwa`
+// Backward-compatible listener for older clients that still send SKIP_WAITING
 self.addEventListener('message', (event) => {
   if (event.data && typeof event.data === 'object' && event.data.type === 'SKIP_WAITING') {
     void self.skipWaiting();
@@ -183,6 +199,75 @@ async function focusOrOpenApp(params: {
   await self.clients.openWindow(targetUrl);
 }
 
+const SW_PROACTIVE_REFRESH_WINDOW_MS = 60_000;
+
+function canRefreshSwAuthToken(ctx: SwAuthContext): boolean {
+  if (ctx.refreshToken && ctx.refreshUrl) {
+    return true;
+  }
+  return Boolean(ctx.ssoBound && ctx.sessionTokenUrl && ctx.clientId);
+}
+
+async function refreshSwAuthToken(ctx: SwAuthContext): Promise<SwAuthContext | null> {
+  try {
+    let refreshed: AuthSessionTokens;
+    if (ctx.refreshToken && ctx.refreshUrl) {
+      refreshed = await refreshOidcTokens({
+        refreshUrl: ctx.refreshUrl,
+        refreshFormat: ctx.refreshFormat ?? 'json',
+        clientId: ctx.clientId ?? null,
+        refreshToken: ctx.refreshToken,
+      });
+    } else if (ctx.ssoBound && ctx.sessionTokenUrl && ctx.clientId) {
+      refreshed = await mintCookieSsoToken({
+        sessionTokenUrl: ctx.sessionTokenUrl,
+        clientId: ctx.clientId,
+      });
+      const prevSub = parseJwtSubject(ctx.authToken);
+      const nextSub = parseJwtSubject(refreshed.accessToken);
+      if (prevSub && nextSub && nextSub !== prevSub) {
+        // Cross-account IdP switch detected: do not persist or broadcast the new user's token
+        // or replay the previous user's background prayer action on the wrong account.
+        return null;
+      }
+    } else {
+      return null;
+    }
+
+    const updated: SwAuthContext = {
+      ...ctx,
+      authToken: refreshed.accessToken,
+      refreshToken: refreshed.refreshToken ?? ctx.refreshToken ?? null,
+      expiresAtMs: refreshed.expiresAtMs ?? parseJwtExpiryMs(refreshed.accessToken),
+    };
+
+    await saveSwAuthContext(updated.apiBaseUrl, updated.authToken, updated);
+
+    const clients = await self.clients.matchAll({
+      type: 'window',
+      includeUncontrolled: true,
+    });
+    for (const client of clients) {
+      try {
+        if (new URL(client.url).origin === self.location.origin) {
+          client.postMessage({
+            type: 'SALAWAT_AUTH_TOKEN_REFRESHED',
+            accessToken: updated.authToken,
+            refreshToken: updated.refreshToken ?? null,
+            expiresAtMs: updated.expiresAtMs ?? null,
+          });
+        }
+      } catch {
+        // Ignore malformed client URLs
+      }
+    }
+
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
 async function handlePrayedNowInBackground(params: {
   prayerDate: string;
   prayer: string;
@@ -206,20 +291,47 @@ async function handlePrayedNowInBackground(params: {
   }
 
   try {
-    const endpoint = `${auth.apiBaseUrl}/api/me/logs`;
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${auth.authToken}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        prayer_date: params.prayerDate,
-        prayer: params.prayer,
-        prayed_at: null,
-      }),
-    });
+    let activeAuth = auth;
+    let didRefresh = false;
+
+    const expiresAtMs = activeAuth.expiresAtMs ?? parseJwtExpiryMs(activeAuth.authToken);
+    if (
+      canRefreshSwAuthToken(activeAuth) &&
+      expiresAtMs !== null &&
+      Date.now() + SW_PROACTIVE_REFRESH_WINDOW_MS >= expiresAtMs
+    ) {
+      const refreshed = await refreshSwAuthToken(activeAuth);
+      if (refreshed) {
+        activeAuth = refreshed;
+        didRefresh = true;
+      }
+    }
+
+    const endpoint = `${activeAuth.apiBaseUrl}/api/me/logs`;
+    const postPrayerLog = (token: string) =>
+      fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          prayer_date: params.prayerDate,
+          prayer: params.prayer,
+          prayed_at: null,
+        }),
+      });
+
+    let resp = await postPrayerLog(activeAuth.authToken);
+
+    if (resp.status === 401 && !didRefresh && canRefreshSwAuthToken(activeAuth)) {
+      const refreshed = await refreshSwAuthToken(activeAuth);
+      if (refreshed) {
+        activeAuth = refreshed;
+        resp = await postPrayerLog(activeAuth.authToken);
+      }
+    }
 
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}`);

@@ -13,7 +13,8 @@ val localProps = Properties().apply {
 }
 
 fun propOrDefault(key: String, default: String): String {
-    val raw = localProps.getProperty(key, default).trim()
+    val cliProp = (project.findProperty(key) as String?)?.trim()?.takeIf { it.isNotEmpty() }
+    val raw = cliProp ?: localProps.getProperty(key, default).trim()
     return raw.replace("\"", "\\\"")
 }
 
@@ -25,8 +26,8 @@ android {
         applicationId = "com.salawat.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.9.0"
+        versionCode = 11
+        versionName = "0.10.0"
 
         buildConfigField(
             "String",
@@ -36,7 +37,7 @@ android {
         buildConfigField(
             "String",
             "DEFAULT_SERVER_URL",
-            "\"https://hudhud.znajjar.dev\""
+            "\"${propOrDefault("DEFAULT_SERVER_URL", "https://hudhud.znajjar.dev")}\""
         )
     }
 

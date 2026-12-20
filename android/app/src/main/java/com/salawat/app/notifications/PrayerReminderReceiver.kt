@@ -3,6 +3,7 @@ package com.salawat.app.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.salawat.app.auth.TokenManager
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.SessionStore
@@ -35,7 +36,7 @@ class PrayerReminderReceiver : BroadcastReceiver() {
             try {
                 // Best-effort check against the server so prayers already logged on another
                 // device (e.g., iPad/Web) are silently skipped. Falls back to showing if offline.
-                val alreadyLogged = ApiClient().isPrayerLoggedQuick(
+                val alreadyLogged = ApiClient(TokenManager.getInstance(appContext)).isPrayerLoggedQuick(
                     baseUrl = store.serverUrl,
                     token = token,
                     date = prayerDate,

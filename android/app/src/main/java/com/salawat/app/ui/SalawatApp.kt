@@ -112,6 +112,9 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         SignInScreen(
                             state = state,
                             onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                            onPasswordSignIn = viewModel::signInWithPassword,
+                            onPasswordRegister = viewModel::registerWithPassword,
+                            onBrowserSignIn = { viewModel.signInWithBrowser(context) },
                             onDevSignIn = viewModel::signInDev,
                             onThemeModeChanged = viewModel::setThemeMode
                         )
@@ -169,6 +172,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 onCustomizeAvatar = viewModel::openAvatarCreator,
                                 onCheckForUpdates = { viewModel.checkForAppUpdate(manual = true) },
                                 onOpenUpdateDialog = viewModel::openUpdateDialog,
+                                onOpenAccountManagement = { viewModel.openAccountManagement(context) },
                                 onSignOut = viewModel::signOut
                             )
                         }

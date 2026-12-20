@@ -9,11 +9,14 @@ import React, {
 } from 'react';
 import { ApiClient, ApiError } from '../lib/api';
 import {
-  buildGoogleHandoffUrl,
-  loadPendingHandoffSession,
-  savePendingHandoffSession,
-  type StoredHandoffSession,
-} from '../lib/googleAuth';
+  AuthManager,
+  SessionLifecycleSync,
+  loadPendingHandoff,
+  normalizeAuthConfig,
+  savePendingHandoff,
+  type AuthSessionTokens,
+  type HandoffStartResult,
+} from '../lib/auth';
 import { resolveNextActiveGroupId } from '../lib/groupActions';
 import { parseInviteInput } from '../lib/inviteParser';
 import { getPlatformInfo, initInstallPromptListener, type PlatformInfo } from '../lib/platform';
@@ -44,21 +47,27 @@ import {
   type BrowserNotificationPermission,
   type NotificationActionType,
 } from '../lib/reminders';
-import { clearSwAuthContext, saveSwAuthContext } from '../lib/swAuthBridge';
+import { clearSwAuthContext } from '../lib/swAuthBridge';
 import {
   cacheGet,
   cacheSet,
   clearAuthStorage,
+  clearAuthTokens,
   getActiveGroupId,
+  getAuthSsoBound,
   getAuthToken,
   getCachedReminderMinutes,
   getDeviceRemindersEnabled,
   getForegroundNotifiedKeys,
   getPendingInviteCode,
   getThemeMode,
+  isAutoSsoSuppressed,
   markForegroundNotifiedKey,
   setActiveGroupId,
+  setAuthExpiresAt,
+  setAuthRefreshToken,
   setAuthToken,
+  setAutoSsoSuppressed,
   setCachedReminderMinutes,
   setDeviceRemindersEnabled,
   setPendingInviteCode as storePendingInviteCode,
@@ -105,6 +114,7 @@ export interface PendingTimePickerRequest {
 
 export interface AppContextValue {
   api: ApiClient;
+  authManager: AuthManager;
   apiBaseUrl: string;
   platform: PlatformInfo;
   isBootstrapping: boolean;
@@ -130,7 +140,7 @@ export interface AppContextValue {
   resolvedTheme: 'light' | 'dark';
   toast: ToastMessage | null;
   swNeedRefresh: boolean;
-  handoffSession: StoredHandoffSession | null;
+  handoffSession: HandoffStartResult | null;
   installGuideOpen: boolean;
   routeJoinCode: string | null;
   isAuthCallbackRoute: boolean;
@@ -157,11 +167,15 @@ export interface AppContextValue {
   dismissJoinRoute: () => void;
   clearAuthCallbackRoute: () => void;
   setPendingInviteCode: (code: string | null) => void;
-  refreshConfig: () => Promise<void>;
+  refreshConfig: () => Promise<PublicConfigResponse | null>;
+  startOidcSignIn: () => Promise<void>;
   signInWithGoogleIdToken: (idToken: string) => Promise<boolean>;
   signInDev: (displayName: string, email?: string | null) => Promise<boolean>;
+  startStandaloneHandoff: () => Promise<{ url: string; handoffId: string } | null>;
+  cancelStandaloneHandoff: () => void;
   startStandaloneGoogleHandoff: () => Promise<{ url: string; handoffId: string } | null>;
   cancelStandaloneGoogleHandoff: () => void;
+  completeSessionFromTokens: (tokens: AuthSessionTokens) => Promise<UserDto>;
   completeSessionFromToken: (token: string, user: UserDto) => Promise<void>;
   signOut: () => Promise<void>;
   refreshGroups: () => Promise<void>;
@@ -291,8 +305,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [swNeedRefresh, setSwNeedRefresh] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
-  const [handoffSession, setHandoffSession] = useState<StoredHandoffSession | null>(() =>
-    loadPendingHandoffSession()
+  const [handoffSession, setHandoffSession] = useState<HandoffStartResult | null>(() =>
+    loadPendingHandoff()
   );
   const [routeJoinCode, setRouteJoinCode] = useState<string | null>(initialRoute.joinCode);
   const [isAuthCallbackRoute, setIsAuthCallbackRoute] = useState<boolean>(
@@ -316,8 +330,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toastCounterRef = useRef(0);
   const groupsRef = useRef<GroupSummaryDto[]>(groups);
   groupsRef.current = groups;
+  const currentUserRef = useRef<UserDto | null>(currentUser);
+  currentUserRef.current = currentUser;
+  const serverConfigRef = useRef<PublicConfigResponse | null>(serverConfig);
+  serverConfigRef.current = serverConfig;
   const openGroupRef = useRef<(groupId: string, silent?: boolean) => Promise<void>>(async () => {});
   const recoveringGroupIdRef = useRef<string | null>(null);
+  const sessionSyncRef = useRef<SessionLifecycleSync | null>(null);
+  const completeSessionFromTokensRef = useRef<(tokens: AuthSessionTokens) => Promise<UserDto>>(
+    async () => {
+      throw new Error('Session handler not initialized');
+    }
+  );
+  const refreshConfigRef = useRef<() => Promise<PublicConfigResponse | null>>(async () => null);
 
   const myLocation = useMemo<UserLocationDto | null>(
     () => currentUser?.location ?? schedule?.location ?? null,
@@ -348,6 +373,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const handleUnauthorized = useCallback(() => {
     clearAuthStorage();
     void clearSwAuthContext();
+    sessionSyncRef.current?.reset();
+    setIsOfflineData(false);
     setCurrentUser(null);
     setGroups([]);
     setActiveGroup(null);
@@ -363,15 +390,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const apiBaseUrl = useMemo(() => getApiBaseUrl(), []);
 
-  const api = useMemo(
-    () =>
-      new ApiClient({
-        baseUrl: apiBaseUrl,
-        getToken: getAuthToken,
-        onUnauthorized: handleUnauthorized,
-      }),
-    [apiBaseUrl, handleUnauthorized]
-  );
+  const { api, authManager, sessionSync } = useMemo(() => {
+    const manager = new AuthManager({ apiBaseUrl });
+    const client = new ApiClient({
+      baseUrl: apiBaseUrl,
+      getToken: () => manager.getValidAccessToken(),
+      refreshToken: (failedToken) => manager.refreshAccessToken(failedToken),
+      onUnauthorized: handleUnauthorized,
+    });
+    manager.setApi(client);
+    const sync = new SessionLifecycleSync({
+      authManager: manager,
+      api: client,
+      isStandalone: platform.isStandalone,
+      ensureConfig: () => refreshConfigRef.current(),
+      onUnauthorized: handleUnauthorized,
+      onAccountSwitched: async (tokens) => {
+        await completeSessionFromTokensRef.current(tokens);
+      },
+      onUserRefreshed: (freshUser) => {
+        cacheSet('me', freshUser);
+        setCurrentUser(freshUser);
+      },
+    });
+    return { api: client, authManager: manager, sessionSync: sync };
+  }, [apiBaseUrl, handleUnauthorized, platform.isStandalone]);
+  sessionSyncRef.current = sessionSync;
 
   const resolvedTheme: 'light' | 'dark' =
     themeMode === 'dark' || (themeMode === 'system' && systemDark) ? 'dark' : 'light';
@@ -637,11 +681,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [api, deviceTz, dismissJoinRoute, loadLeaderboard, setPendingInviteCode, showToast]
   );
 
-  const completeSessionFromToken = useCallback(
-    async (token: string, user: UserDto) => {
-      setAuthToken(token);
-      void saveSwAuthContext(apiBaseUrl, token);
+  const completeSessionFromTokens = useCallback(
+    async (tokens: AuthSessionTokens): Promise<UserDto> => {
+      setAutoSsoSuppressed(false);
+      const user = await authManager.hydrateCanonicalUser(tokens, api);
       cacheSet('me', user);
+      sessionSync.markRevalidated();
+
+      const isOnlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const loadedCfg = authManager.getConfig();
+      const loadedAuthCfg = loadedCfg ? normalizeAuthConfig(loadedCfg) : null;
+      if (
+        tokens.provider === 'oidc' &&
+        getAuthSsoBound() === null &&
+        isOnlineNow &&
+        loadedAuthCfg?.mode === 'oidc' &&
+        loadedAuthCfg.features.cookie_sso
+      ) {
+        void authManager
+          .probeAndBindCookieSso({ isStandalone: platform.isStandalone })
+          .then((bound) => {
+            if (bound === '1' || bound === '0') {
+              sessionSync.markProbed(tokens.accessToken);
+              if (bound === '1') {
+                sessionSync.markCookieSsoChecked();
+              }
+            }
+          })
+          .catch(() => {});
+      }
+
       const userGroups = await api.listGroups();
       cacheSet('groups', userGroups);
 
@@ -666,36 +735,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           void openGroup(targetGroupId, true);
         }
       }
+
+      return user;
     },
-    [api, apiBaseUrl, deviceTz, joinInviteInput, loadSchedule, openGroup, showToast]
+    [
+      api,
+      authManager,
+      deviceTz,
+      joinInviteInput,
+      loadSchedule,
+      openGroup,
+      platform.isStandalone,
+      sessionSync,
+      showToast,
+    ]
+  );
+  completeSessionFromTokensRef.current = completeSessionFromTokens;
+
+  const completeSessionFromToken = useCallback(
+    async (token: string, user: UserDto) => {
+      await completeSessionFromTokens({
+        accessToken: token,
+        refreshToken: null,
+        expiresAtMs: null,
+        provider: 'builtin',
+        user,
+      });
+    },
+    [completeSessionFromTokens]
   );
 
-  const refreshConfig = useCallback(async () => {
+  const refreshConfig = useCallback(async (): Promise<PublicConfigResponse | null> => {
     try {
       const cfg = await api.getConfig();
       cacheSet('config', cfg);
+      authManager.setConfig(cfg);
       setServerConfig(cfg);
+      return cfg;
     } catch {
       const cached = cacheGet<PublicConfigResponse>('config');
-      if (cached) setServerConfig(cached);
+      if (cached) {
+        authManager.setConfig(cached);
+        setServerConfig(cached);
+        return cached;
+      }
+      return null;
     }
-  }, [api]);
+  }, [api, authManager]);
+  refreshConfigRef.current = refreshConfig;
 
   // Bootstrap on app startup
   useEffect(() => {
     if (isAuthCallbackRoute) return;
+    if (currentUserRef.current && serverConfigRef.current) {
+      setIsBootstrapping(false);
+      return;
+    }
 
     let cancelled = false;
     async function bootstrap() {
-      await refreshConfig();
+      const cfg = await refreshConfig();
+      const authCfg = cfg ? normalizeAuthConfig(cfg) : null;
 
-      const token = getAuthToken();
+      const syncResult = await sessionSync.syncOnBootstrap(authCfg, () => cancelled);
+      if (cancelled) return;
+
+      let token = syncResult.token;
+      let signedInViaSilentSso = syncResult.signedInViaSilentSso;
+
+      if (!token && !syncResult.skipSilentSso) {
+        if (authCfg?.mode === 'oidc' && authCfg.features.cookie_sso && !isAutoSsoSuppressed()) {
+          const ssoTokens = await authManager.trySilentSso();
+          if (ssoTokens && !cancelled) {
+            authManager.persistTokens(ssoTokens);
+            token = ssoTokens.accessToken;
+            signedInViaSilentSso = true;
+          }
+        }
+      }
+
       if (!token) {
         void clearSwAuthContext();
         if (!cancelled) setIsBootstrapping(false);
         return;
       }
-      void saveSwAuthContext(apiBaseUrl, token);
+      void authManager.syncSwAuthBridge();
 
       try {
         let user: UserDto;
@@ -704,6 +828,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           [user, userGroups] = await Promise.all([api.getMe(), api.listGroups()]);
           cacheSet('me', user);
           cacheSet('groups', userGroups);
+          sessionSync.markRevalidated();
           if (!cancelled) setIsOfflineData(false);
         } catch (err) {
           if (err instanceof ApiError && err.isNetworkError) {
@@ -801,8 +926,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch (err) {
         if (cancelled) return;
+        if (signedInViaSilentSso && !(err instanceof ApiError && err.isNetworkError)) {
+          setAutoSsoSuppressed(true);
+          clearAuthTokens();
+          void clearSwAuthContext();
+        }
         if (err instanceof ApiError && err.status === 401) {
           clearAuthStorage();
+          void clearSwAuthContext();
           setCurrentUser(null);
         } else {
           showToast(err instanceof Error ? err.message : 'Failed to restore session', 'error');
@@ -818,7 +949,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthCallbackRoute]);
 
-  // iOS/iPadOS Standalone OAuth Handoff poller
+  // Synchronize OIDC session state on tab/app resume (visibilitychange + window.focus)
+  useEffect(() => {
+    if (isAuthCallbackRoute || isBootstrapping || !currentUser) return;
+
+    const triggerSync = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      void sessionSync.syncOnResume();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        sessionSync.notifyTabHidden();
+      } else if (document.visibilityState === 'visible') {
+        triggerSync();
+      }
+    };
+
+    const handleFocus = () => {
+      triggerSync();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [currentUser, isAuthCallbackRoute, isBootstrapping, sessionSync]);
+
+  // iOS/iPadOS Standalone OAuth Handoff poller (supports both OIDC and built-in Google)
   useEffect(() => {
     if (!handoffSession || currentUser) return;
 
@@ -827,8 +988,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const pollOnce = async () => {
       if (cancelled || inFlight) return;
-      if (Date.now() >= handoffSession.expiresAt) {
-        savePendingHandoffSession(null);
+      if (Date.now() >= handoffSession.expiresAtMs) {
+        savePendingHandoff(null);
         setHandoffSession(null);
         showToast('Sign-in link expired. Please try again.', 'error');
         return;
@@ -836,20 +997,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       inFlight = true;
       try {
-        const res = await api.pollAuthHandoff(
-          handoffSession.handoffId,
-          handoffSession.pollSecret
-        );
+        const res = await authManager.pollHandoff(handoffSession);
         if (cancelled) return;
         if (res.status === 'completed') {
-          savePendingHandoffSession(null);
+          savePendingHandoff(null);
           setHandoffSession(null);
-          await completeSessionFromToken(res.token, res.user);
+          try {
+            await completeSessionFromTokens(res.tokens);
+          } catch (completeErr) {
+            setIsLoading(false);
+            showToast(
+              completeErr instanceof Error
+                ? completeErr.message
+                : 'Failed to complete sign-in',
+              'error'
+            );
+          }
+        } else if (res.status === 'expired') {
+          savePendingHandoff(null);
+          setHandoffSession(null);
+          showToast(res.message || 'Sign-in session expired. Please try again.', 'error');
         }
       } catch (err) {
         if (cancelled) return;
         if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
-          savePendingHandoffSession(null);
+          savePendingHandoff(null);
           setHandoffSession(null);
           showToast('Sign-in session expired. Please try again.', 'error');
         }
@@ -873,14 +1045,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('focus', handleResume);
     };
-  }, [api, completeSessionFromToken, currentUser, handoffSession, showToast]);
+  }, [authManager, completeSessionFromTokens, currentUser, handoffSession, showToast]);
+
+  const startOidcSignIn = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      await authManager.startSignIn();
+    } catch (err) {
+      setIsLoading(false);
+      showToast(err instanceof Error ? err.message : 'Failed to start sign-in', 'error');
+    }
+  }, [authManager, showToast]);
 
   const signInWithGoogleIdToken = useCallback(
     async (idToken: string): Promise<boolean> => {
       setIsLoading(true);
       try {
+        setAutoSsoSuppressed(false);
         const auth = await api.authGoogle(idToken);
-        await completeSessionFromToken(auth.token, auth.user);
+        await completeSessionFromTokens({
+          accessToken: auth.token,
+          refreshToken: null,
+          expiresAtMs: null,
+          provider: 'builtin',
+          user: auth.user,
+        });
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -888,7 +1077,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [api, completeSessionFromToken, showToast]
+    [api, completeSessionFromTokens, showToast]
   );
 
   const signInDev = useCallback(
@@ -899,8 +1088,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setIsLoading(true);
       try {
+        setAutoSsoSuppressed(false);
         const auth = await api.authDev(displayName.trim(), email?.trim() || null);
-        await completeSessionFromToken(auth.token, auth.user);
+        await completeSessionFromTokens({
+          accessToken: auth.token,
+          refreshToken: null,
+          expiresAtMs: null,
+          provider: 'dev',
+          user: auth.user,
+        });
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -908,56 +1104,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [api, completeSessionFromToken, showToast]
+    [api, completeSessionFromTokens, showToast]
   );
 
-  const startStandaloneGoogleHandoff = useCallback(async () => {
-    const clientId = serverConfig?.google_client_id?.trim();
-    if (!clientId) {
-      showToast('Google Sign-In is not configured on this server.', 'error');
-      return null;
-    }
+  const startStandaloneHandoff = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await api.createAuthHandoff();
-      const session: StoredHandoffSession = {
-        handoffId: res.handoff_id,
-        pollSecret: res.poll_secret,
-        expiresAt: Date.now() + res.expires_in_seconds * 1000,
-      };
-      savePendingHandoffSession(session);
+      const session = await authManager.startHandoff();
+      savePendingHandoff(session);
       setHandoffSession(session);
       setIsLoading(false);
       return {
-        handoffId: res.handoff_id,
-        url: buildGoogleHandoffUrl(clientId, res.handoff_id),
+        handoffId: session.handoffId,
+        url: session.loginUrl,
       };
     } catch (err) {
       setIsLoading(false);
-      showToast(err instanceof Error ? err.message : 'Failed to start Google sign-in', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to start sign-in', 'error');
       return null;
     }
-  }, [api, serverConfig?.google_client_id, showToast]);
+  }, [authManager, showToast]);
 
-  const cancelStandaloneGoogleHandoff = useCallback(() => {
-    savePendingHandoffSession(null);
+  const cancelStandaloneHandoff = useCallback(() => {
+    savePendingHandoff(null);
     setHandoffSession(null);
   }, []);
 
   const signOut = useCallback(async () => {
+    // 1. Suppress silent Cookie SSO immediately so sign-out never loops back in
+    setAutoSsoSuppressed(true);
+
     const hadToken = Boolean(getAuthToken());
     if (hadToken) {
+      // 2. Unsubscribe Web Push while the current access token is still valid
       const oldEndpoint = await unsubscribeBrowserPush();
       if (oldEndpoint) {
         await api.deletePushSubscription(oldEndpoint).catch(() => {});
       }
-      void api.logout(false);
+      // 3. Call provider logout + best-effort backend logout for legacy sessions
+      await authManager.logout();
     }
-    savePendingHandoffSession(null);
+
+    // 4. Clear pending handoff, local storage, SW bridge, and React state
+    savePendingHandoff(null);
     setHandoffSession(null);
     handleUnauthorized();
     showToast('Signed out');
-  }, [api, handleUnauthorized, showToast]);
+  }, [api, authManager, handleUnauthorized, showToast]);
 
   const refreshGroups = useCallback(async () => {
     try {
@@ -1470,7 +1663,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [api, currentUser]);
 
-  // Listen for Service Worker notification click & background log messages (group-agnostic)
+  // Listen for Service Worker token refresh, notification click & background log messages
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
@@ -1479,8 +1672,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         prayerDate?: string | null;
         prayer?: string | null;
         action?: string | null;
+        accessToken?: string | null;
+        refreshToken?: string | null;
+        expiresAtMs?: number | null;
       } | null;
       if (!data) return;
+
+      if (data.type === 'SALAWAT_AUTH_TOKEN_REFRESHED') {
+        if (getAuthToken() && typeof data.accessToken === 'string' && data.accessToken.trim()) {
+          setAuthToken(data.accessToken.trim());
+          if (typeof data.refreshToken === 'string' && data.refreshToken.trim()) {
+            setAuthRefreshToken(data.refreshToken.trim());
+          }
+          if (typeof data.expiresAtMs === 'number' && Number.isFinite(data.expiresAtMs)) {
+            setAuthExpiresAt(data.expiresAtMs);
+          }
+        }
+        return;
+      }
 
       if (data.type === 'SALAWAT_PRAYER_LOGGED') {
         if (currentUser) {
@@ -1791,6 +2000,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const value = useMemo<AppContextValue>(
     () => ({
       api,
+      authManager,
       apiBaseUrl,
       platform,
       isBootstrapping,
@@ -1847,10 +2057,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clearAuthCallbackRoute,
       setPendingInviteCode,
       refreshConfig,
+      startOidcSignIn,
       signInWithGoogleIdToken,
       signInDev,
-      startStandaloneGoogleHandoff,
-      cancelStandaloneGoogleHandoff,
+      startStandaloneHandoff,
+      cancelStandaloneHandoff,
+      startStandaloneGoogleHandoff: startStandaloneHandoff,
+      cancelStandaloneGoogleHandoff: cancelStandaloneHandoff,
+      completeSessionFromTokens,
       completeSessionFromToken,
       signOut,
       refreshGroups,
@@ -1884,12 +2098,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeTab,
       api,
       apiBaseUrl,
-      cancelStandaloneGoogleHandoff,
+      authManager,
+      cancelStandaloneHandoff,
       changeDate,
       changeMonth,
       clearAuthCallbackRoute,
       closeGroupSettings,
       completeSessionFromToken,
+      completeSessionFromTokens,
       consumePendingTimePickerRequest,
       createGroup,
       currentUser,
@@ -1952,7 +2168,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       signInDev,
       signInWithGoogleIdToken,
       signOut,
-      startStandaloneGoogleHandoff,
+      startOidcSignIn,
+      startStandaloneHandoff,
       swNeedRefresh,
       themeMode,
       toast,

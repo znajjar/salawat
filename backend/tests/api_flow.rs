@@ -30,6 +30,7 @@ fn base_config() -> Config {
         vapid_public_key: None,
         vapid_private_key: None,
         vapid_subject: None,
+        auth: salawat_backend::config::AuthConfig::default(),
     }
 }
 
@@ -838,6 +839,8 @@ async fn auth_handoff_http_lifecycle_and_error_cases() {
                     display_name: "Umar".to_string(),
                     avatar_url: None,
                     location: None,
+                    role: None,
+                    is_owner: None,
                 },
             },
         )
@@ -2359,4 +2362,1130 @@ fn db_migration_v1_to_v2_deduplicates_logs_backfills_locations_rebuilds_sent_rem
         })
         .unwrap();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Modular Auth Integration Tests (JWKS ES256/RS256, Introspect, 4-Step Resolver, Config)
+// ---------------------------------------------------------------------------
+
+const TEST_RSA_PRIVATE_PEM: &str = "-----BEGIN PRIVATE KEY-----\n\
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCwJnTgrtvGQnhr\n\
+oEd1FheM8tou+voNMU1iY8lQ/OkwokEoMNIbp5K3/+/oz/T0dh/4+hs2tG9U8qfy\n\
+oMAMPnewMFA4M4NvV8pkxX0zJm9jDFH9ceNcaio82Ke2u4n1l/jNbvXBF3p6ivD1\n\
+ItLHrb6ccZE1KFkkw1ddI3xneEfPIIQqcFf76d+C5S5aqntuaU8976e8o8Ryvg88\n\
+18cMgnDP2VnN/nLVCMZNrYjtY3tEgjKjN98EHHeW45oAssb5+FQreApUFBi0cNWC\n\
+VxvZNuHCmQpjbLSqeT99iI0+DPFL+IwS2FfJNCp2Dth5N506Xo311fQAnKLv1RQL\n\
+B8JfYVA3AgMBAAECggEAAmMDAmhcIfuUliC91yBNgWNpAWn1KWiZm9OuTqKepkIM\n\
+j/bZYfaLTmLxZT4sG4PeOwlohP085PHExMzYzVGrXX/KFnjcNw4BeAwU/jRvHfB0\n\
+y/JXGlF18Q0eeKNh4yoD/QSb39nplu97BFdMc9gu1P/U79t0GcNr058/eEdw8aWB\n\
+Y7wgg25mMIQ4wMDNKmWXGVT0zjTunM9Bg5lClnYnRNJ60RwUMsoztrfHrsxK58dG\n\
+HgW3cNQBCkyljm008xhP9V5R+tSlre+pCvv53e+BDztQqGusuXUYdAAvdBTLt3dr\n\
+6rdBNNrmUoWC7jg3v0LS891JDp1Vpxm4ORFfqScUAQKBgQDUZAIySD84g/5TFBQv\n\
+hlgf90BxpsXXA8Sg1k0zMUGPdxaaiw/RRONoykLq8JTKwCXI/LAH3u/NB9HhZ04M\n\
+I/VafaaYFbfHk4HdL34R5No2fv6VGxoGDL8TZAYRq1+tvp+mdUjNJ3BHCVQ/FI+K\n\
+4cgKJiJVsZZv9ZE4z4gstIx+dwKBgQDUUYZKuuYmJ7hdTQ7TDnrX8n0Cb0/aex7Q\n\
+v7AAVUYlrZcIB0laZMmLX9COQNm63/wnjA5WaV7dyWTKKeTo4Aa1KIxx6WxQYkbn\n\
+asUwnFO7xc06jENcana9FLaILkfYO7jJUtg2a4lQkIZJ5zVXr3yB4hVe6gKpoIAD\n\
+8Tx94D1sQQKBgQDKTIPHDwegtiCNU0eyyLyxndk1J4uztHQaWmToCNeQZfcStrgX\n\
+NQ2CZ3z7uLGQuRqEaSLmLFOur+8aSkKNz8ZILfx7Sdxl7Ts5yZ3EP34VgDrPHSRZ\n\
+dNSfDJu3Qst8e2Antfjk59bK4rjq6JOczleySwZTJzbKZ1WujgX/xu03GwKBgAt0\n\
+mppNmz1Tx07BaZtZnKcqHjSTbOuM2QzKSuS5tR8zToLQYdTOu1EZylbiiNzcWO6J\n\
+T/y5krTEuPtvZzppW/NKTMmYno93vfuedyU4SgxHj9so1jmWRPHOvEp8tMOl9UJn\n\
+heLpym7eXWB/aRFiFoWrfRux5JLiZgXQbkMcZjQBAoGAam8DboX89N4cFDtMGMxp\n\
+znTOYHxVk0LZgm9O4p0VsLfSqXl/QZAjDLKbnCwDfP6RtOjwUYPfmvAynOVchz8s\n\
+JCmzz3q124gEHqSbrYa9578oKQ0J6Cf12ihi93NszcsHNBbGyXNSBIr61oWDeQdq\n\
+k1LIDpBdhVBHuMKCtug1SA0=\n\
+-----END PRIVATE KEY-----\n";
+
+const TEST_RSA_N: &str = "sCZ04K7bxkJ4a6BHdRYXjPLaLvr6DTFNYmPJUPzpMKJBKDDSG6eSt__v6M_09HYf-PobNrRvVPKn8qDADD53sDBQODODb1fKZMV9MyZvYwxR_XHjXGoqPNintruJ9Zf4zW71wRd6eorw9SLSx62-nHGRNShZJMNXXSN8Z3hHzyCEKnBX--nfguUuWqp7bmlPPe-nvKPEcr4PPNfHDIJwz9lZzf5y1QjGTa2I7WN7RIIyozffBBx3luOaALLG-fhUK3gKVBQYtHDVglcb2TbhwpkKY2y0qnk_fYiNPgzxS_iMEthXyTQqdg7YeTedOl6N9dX0AJyi79UUCwfCX2FQNw";
+const TEST_RSA_E: &str = "AQAB";
+
+struct TestEs256Key {
+    kid: String,
+    signing_key: p256::ecdsa::SigningKey,
+}
+
+impl TestEs256Key {
+    fn generate(kid: &str) -> Self {
+        let signing_key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        Self {
+            kid: kid.to_string(),
+            signing_key,
+        }
+    }
+
+    fn jwk(&self) -> Value {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+
+        let verifying_key = self.signing_key.verifying_key();
+        let point = verifying_key.to_encoded_point(false);
+        let x = URL_SAFE_NO_PAD.encode(point.x().expect("ec x coord"));
+        let y = URL_SAFE_NO_PAD.encode(point.y().expect("ec y coord"));
+        json!({
+            "kty": "EC",
+            "crv": "P-256",
+            "use": "sig",
+            "alg": "ES256",
+            "kid": self.kid,
+            "x": x,
+            "y": y
+        })
+    }
+
+    fn sign_jwt(&self, include_kid: bool, claims: &Value) -> String {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+        use p256::ecdsa::signature::Signer;
+
+        let header = if include_kid {
+            json!({ "alg": "ES256", "typ": "JWT", "kid": self.kid })
+        } else {
+            json!({ "alg": "ES256", "typ": "JWT" })
+        };
+        let header_b64 = URL_SAFE_NO_PAD.encode(header.to_string().as_bytes());
+        let payload_b64 = URL_SAFE_NO_PAD.encode(claims.to_string().as_bytes());
+        let signing_input = format!("{header_b64}.{payload_b64}");
+        let sig: p256::ecdsa::Signature = self.signing_key.sign(signing_input.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
+        format!("{signing_input}.{sig_b64}")
+    }
+}
+
+fn test_rsa_jwk(kid: &str) -> Value {
+    json!({
+        "kty": "RSA",
+        "use": "sig",
+        "alg": "RS256",
+        "kid": kid,
+        "n": TEST_RSA_N,
+        "e": TEST_RSA_E
+    })
+}
+
+fn sign_rs256_jwt(kid: Option<&str>, claims: &Value) -> String {
+    let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
+    header.kid = kid.map(str::to_string);
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(TEST_RSA_PRIVATE_PEM.as_bytes())
+        .expect("parse test rsa pem");
+    jsonwebtoken::encode(&header, claims, &key).expect("encode rs256 jwt")
+}
+
+async fn spawn_mock_http_server(router: axum::Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral mock server");
+    let addr = listener.local_addr().expect("mock local addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    format!("http://127.0.0.1:{}", addr.port())
+}
+
+#[tokio::test]
+async fn jwks_es256_rs256_validation_alg_rejection_kid_rotation_and_503() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration as StdDuration;
+
+    use axum::http::header;
+    use axum::routing::get;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use salawat_backend::auth::{
+        GoogleIdTokenVerifier, JwksCache, JwksVerifier, TokenVerifier,
+    };
+    use salawat_backend::error::AppError;
+
+    let es_key1 = TestEs256Key::generate("es-key-1");
+    let es_key2 = TestEs256Key::generate("es-key-2");
+    let rsa_jwk = test_rsa_jwk("rsa-key-1");
+
+    let jwks_keys = Arc::new(Mutex::new(vec![es_key1.jwk(), rsa_jwk.clone()]));
+    let fail_jwks = Arc::new(AtomicBool::new(false));
+    let fetch_count = Arc::new(AtomicUsize::new(0));
+
+    let mock_router = axum::Router::new().route(
+        "/.well-known/jwks.json",
+        get({
+            let jwks_keys = jwks_keys.clone();
+            let fail_jwks = fail_jwks.clone();
+            let fetch_count = fetch_count.clone();
+            move || {
+                let jwks_keys = jwks_keys.clone();
+                let fail_jwks = fail_jwks.clone();
+                let fetch_count = fetch_count.clone();
+                async move {
+                    fetch_count.fetch_add(1, Ordering::SeqCst);
+                    if fail_jwks.load(Ordering::SeqCst) {
+                        return (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            [(header::CACHE_CONTROL, "no-store")],
+                            axum::Json(json!({ "error": "upstream down" })),
+                        );
+                    }
+                    let keys = jwks_keys.lock().unwrap().clone();
+                    (
+                        StatusCode::OK,
+                        [(header::CACHE_CONTROL, "public, max-age=300")],
+                        axum::Json(json!({ "keys": keys })),
+                    )
+                }
+            }
+        }),
+    );
+
+    let mock_base = spawn_mock_http_server(mock_router).await;
+    let jwks_url = format!("{mock_base}/.well-known/jwks.json");
+    let issuer = "https://auth.example.com";
+    let exp = (Utc::now() + Duration::minutes(10)).timestamp();
+
+    let verifier = JwksVerifier::new(
+        reqwest::Client::new(),
+        jwks_url.clone(),
+        issuer.to_string(),
+        vec!["salawat-web".to_string(), "salawat-android".to_string()],
+        StdDuration::from_secs(300),
+    )
+    .with_unknown_kid_cooldown(StdDuration::from_millis(80));
+
+    // 1. Valid ES256 JWT with kid & custom + standard claims
+    let es_token = es_key1.sign_jwt(
+        true,
+        &json!({
+            "sub": "ext-es-1",
+            "iss": issuer,
+            "aud": "salawat-web",
+            "exp": exp,
+            "email": "fatima@example.com",
+            "email_verified": true,
+            "display_name": "Fatima",
+            "avatar_url": "https://auth.example.com/avatars/fatima.png",
+            "google_sub": "g-sub-fatima",
+            "github_id": 424242,
+            "role": "admin",
+            "is_owner": true
+        }),
+    );
+    let identity = verifier.verify_bearer(&es_token).await.expect("es256 valid");
+    assert_eq!(identity.subject, "ext-es-1");
+    assert_eq!(identity.email.as_deref(), Some("fatima@example.com"));
+    assert!(identity.email_verified);
+    assert_eq!(identity.display_name.as_deref(), Some("Fatima"));
+    assert_eq!(
+        identity.avatar_url.as_deref(),
+        Some("https://auth.example.com/avatars/fatima.png")
+    );
+    assert_eq!(identity.google_sub.as_deref(), Some("g-sub-fatima"));
+    assert_eq!(identity.github_id.as_deref(), Some("424242"));
+    assert_eq!(identity.role.as_deref(), Some("admin"));
+    assert_eq!(identity.is_owner, Some(true));
+    assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
+
+    // 2. ES256 JWT omitting `kid` falls back to single matching EC sig key (cached, 0 new fetches)
+    let es_no_kid = es_key1.sign_jwt(
+        false,
+        &json!({
+            "sub": "ext-es-nokid",
+            "iss": issuer,
+            "aud": "salawat-android",
+            "exp": exp,
+            "name": "No Kid User",
+            "picture": "https://auth.example.com/pic.png"
+        }),
+    );
+    let no_kid_id = verifier.verify_bearer(&es_no_kid).await.expect("single-key fallback");
+    assert_eq!(no_kid_id.subject, "ext-es-nokid");
+    assert_eq!(no_kid_id.display_name.as_deref(), Some("No Kid User"));
+    assert_eq!(
+        no_kid_id.avatar_url.as_deref(),
+        Some("https://auth.example.com/pic.png")
+    );
+    assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
+
+    // 3. Valid RS256 JWT (served from same cached JWKS)
+    let rsa_token = sign_rs256_jwt(
+        Some("rsa-key-1"),
+        &json!({
+            "sub": "ext-rsa-1",
+            "iss": issuer,
+            "aud": "salawat-web",
+            "exp": exp,
+            "email": "hassan@example.com",
+            "email_verified": true,
+            "name": "Hassan"
+        }),
+    );
+    let rsa_id = verifier.verify_bearer(&rsa_token).await.expect("rs256 valid");
+    assert_eq!(rsa_id.subject, "ext-rsa-1");
+    assert_eq!(rsa_id.display_name.as_deref(), Some("Hassan"));
+    assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
+
+    // 4. GoogleIdTokenVerifier verifies RS256 Google ID token against mock JWKS
+    let google_id_token = sign_rs256_jwt(
+        Some("rsa-key-1"),
+        &json!({
+            "sub": "google-sub-9001",
+            "iss": "https://accounts.google.com",
+            "aud": "test-google-client.apps.googleusercontent.com",
+            "exp": exp,
+            "email": "legacy@example.com",
+            "name": "Legacy Google User"
+        }),
+    );
+    let google_verifier = GoogleIdTokenVerifier::with_jwks_url(
+        reqwest::Client::new(),
+        JwksCache::new(),
+        "test-google-client.apps.googleusercontent.com".to_string(),
+        jwks_url.clone(),
+    );
+    let g_claims = google_verifier
+        .verify(&google_id_token)
+        .await
+        .expect("google rs256 valid");
+    assert_eq!(g_claims.sub, "google-sub-9001");
+    assert_eq!(g_claims.name.as_deref(), Some("Legacy Google User"));
+
+    // 5. Issuer mismatch -> 401
+    let bad_iss = es_key1.sign_jwt(
+        true,
+        &json!({
+            "sub": "u1",
+            "iss": "https://auth.example.com/",
+            "aud": "salawat-web",
+            "exp": exp
+        }),
+    );
+    assert!(matches!(
+        verifier.verify_bearer(&bad_iss).await,
+        Err(AppError::Unauthorized(_))
+    ));
+
+    // 6. Audience mismatch -> 401
+    let bad_aud = es_key1.sign_jwt(
+        true,
+        &json!({
+            "sub": "u1",
+            "iss": issuer,
+            "aud": "wrong-client",
+            "exp": exp
+        }),
+    );
+    assert!(matches!(
+        verifier.verify_bearer(&bad_aud).await,
+        Err(AppError::Unauthorized(_))
+    ));
+
+    // 7. Expired JWT -> 401
+    let expired = es_key1.sign_jwt(
+        true,
+        &json!({
+            "sub": "u1",
+            "iss": issuer,
+            "aud": "salawat-web",
+            "exp": (Utc::now() - Duration::minutes(5)).timestamp()
+        }),
+    );
+    assert!(matches!(
+        verifier.verify_bearer(&expired).await,
+        Err(AppError::Unauthorized(_))
+    ));
+
+    // 8. Strict alg allowlist rejects alg=none and alg=HS256 -> 401
+    let none_header = URL_SAFE_NO_PAD.encode(br#"{"alg":"none","typ":"JWT"}"#);
+    let payload = URL_SAFE_NO_PAD.encode(
+        json!({"sub":"u1","iss":issuer,"aud":"salawat-web","exp":exp})
+            .to_string()
+            .as_bytes(),
+    );
+    let none_jwt = format!("{none_header}.{payload}.sig");
+    assert!(matches!(
+        verifier.verify_bearer(&none_jwt).await,
+        Err(AppError::Unauthorized(_))
+    ));
+
+    let hs256_jwt = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &json!({"sub":"u1","iss":issuer,"aud":"salawat-web","exp":exp}),
+        &jsonwebtoken::EncodingKey::from_secret(b"super-secret"),
+    )
+    .unwrap();
+    assert!(matches!(
+        verifier.verify_bearer(&hs256_jwt).await,
+        Err(AppError::Unauthorized(_))
+    ));
+
+    // 9. Unknown kid cooldown prevents DoS refresh amplification, then rotates after cooldown
+    let count_before = fetch_count.load(Ordering::SeqCst);
+    {
+        let mut keys = jwks_keys.lock().unwrap();
+        keys.push(es_key2.jwk());
+    }
+    let rotated_token = es_key2.sign_jwt(
+        true,
+        &json!({
+            "sub": "ext-rotated",
+            "iss": issuer,
+            "aud": "salawat-web",
+            "exp": exp
+        }),
+    );
+    // Immediately within 80ms cooldown: rejected WITHOUT hitting upstream JWKS
+    assert!(matches!(
+        verifier.verify_bearer(&rotated_token).await,
+        Err(AppError::Unauthorized(_))
+    ));
+    assert_eq!(fetch_count.load(Ordering::SeqCst), count_before);
+
+    // Wait past cooldown -> refreshes JWKS once and verifies with es-key-2
+    tokio::time::sleep(StdDuration::from_millis(100)).await;
+    let rotated_id = verifier
+        .verify_bearer(&rotated_token)
+        .await
+        .expect("rotated key succeeds after cooldown");
+    assert_eq!(rotated_id.subject, "ext-rotated");
+    assert_eq!(fetch_count.load(Ordering::SeqCst), count_before + 1);
+
+    // 10. Upstream JWKS HTTP 500 -> 503 ServiceUnavailable
+    fail_jwks.store(true, Ordering::SeqCst);
+    let fresh_verifier = JwksVerifier::new(
+        reqwest::Client::new(),
+        jwks_url,
+        issuer.to_string(),
+        vec![],
+        StdDuration::from_secs(300),
+    );
+    assert!(matches!(
+        fresh_verifier.verify_bearer(&es_token).await,
+        Err(AppError::ServiceUnavailable(_))
+    ));
+
+    // 11. Unreachable JWKS endpoint -> 503 ServiceUnavailable
+    let dead_verifier = JwksVerifier::new(
+        reqwest::Client::new(),
+        "http://127.0.0.1:1/.well-known/jwks.json".to_string(),
+        issuer.to_string(),
+        vec![],
+        StdDuration::from_secs(300),
+    );
+    assert!(matches!(
+        dead_verifier.verify_bearer(&es_token).await,
+        Err(AppError::ServiceUnavailable(_))
+    ));
+}
+
+#[tokio::test]
+async fn introspect_verifier_bearer_opaque_cookie_and_error_handling() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use axum::routing::get;
+    use salawat_backend::config::{AuthModeSetting, AuthVerifyModeSetting};
+
+    #[derive(Clone)]
+    struct MockBehavior {
+        status: StatusCode,
+        body: Value,
+    }
+
+    let behavior = Arc::new(Mutex::new(MockBehavior {
+        status: StatusCode::OK,
+        body: json!({
+            "authenticated": true,
+            "user": {
+                "id": "introspect-u1",
+                "email": "maryam@example.com",
+                "email_verified": true,
+                "display_name": "Maryam",
+                "avatar_url": "https://auth.example.com/maryam.png",
+                "role": "admin",
+                "is_owner": true,
+                "providers": {
+                    "google": { "sub": "g-sub-maryam" },
+                    "github": { "id": 1234567 }
+                }
+            }
+        }),
+    }));
+    let last_auth = Arc::new(Mutex::new(None::<String>));
+    let last_cookie = Arc::new(Mutex::new(None::<String>));
+    let hits = Arc::new(AtomicUsize::new(0));
+
+    let mock_router = axum::Router::new().route(
+        "/internal/verify",
+        get({
+            let behavior = behavior.clone();
+            let last_auth = last_auth.clone();
+            let last_cookie = last_cookie.clone();
+            let hits = hits.clone();
+            move |headers: HeaderMap| {
+                let behavior = behavior.clone();
+                let last_auth = last_auth.clone();
+                let last_cookie = last_cookie.clone();
+                let hits = hits.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    *last_auth.lock().unwrap() = headers
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    *last_cookie.lock().unwrap() = headers
+                        .get("cookie")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    let b = behavior.lock().unwrap().clone();
+                    (b.status, axum::Json(b.body))
+                }
+            }
+        }),
+    );
+
+    let mock_base = spawn_mock_http_server(mock_router).await;
+    let mut cfg = base_config();
+    cfg.auth.mode = AuthModeSetting::Oidc;
+    cfg.auth.verify_mode = AuthVerifyModeSetting::Introspect;
+    cfg.auth.verify_url = Some(format!("{mock_base}/internal/verify"));
+    cfg.auth.verify_cookie_name = Some("auth_session".to_string());
+
+    let (_state, app) = test_app_with_config(cfg);
+
+    // 1. Opaque non-JWT bearer token (not in local sessions) forwards to /internal/verify -> 200
+    let (status, me) = send_json(
+        &app,
+        Method::GET,
+        "/api/me",
+        Some("opaque-external-session-token-xyz"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["id"], "introspect-u1");
+    assert_eq!(me["email"], "maryam@example.com");
+    assert_eq!(me["display_name"], "Maryam");
+    assert_eq!(me["role"], "admin");
+    assert_eq!(me["is_owner"], true);
+    assert_eq!(
+        last_auth.lock().unwrap().as_deref(),
+        Some("Bearer opaque-external-session-token-xyz")
+    );
+
+    // 2. Cookie forwarding when Authorization header is absent and configured cookie is present
+    let (status, _, bytes) = send_request(
+        &app,
+        Method::GET,
+        "/api/me",
+        &[("Cookie", "theme=light; auth_session=cookie-val-999")],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie_me: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(cookie_me["id"], "introspect-u1");
+    assert_eq!(
+        last_cookie.lock().unwrap().as_deref(),
+        Some("theme=light; auth_session=cookie-val-999")
+    );
+
+    // 3. Request with unrelated cookie does NOT hit upstream verify endpoint -> 401
+    let hits_before = hits.load(Ordering::SeqCst);
+    let (status, _, _) = send_request(
+        &app,
+        Method::GET,
+        "/api/me",
+        &[("Cookie", "other_cookie=abc")],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(hits.load(Ordering::SeqCst), hits_before);
+
+    // 4. Upstream 401 -> 401 Unauthorized
+    *behavior.lock().unwrap() = MockBehavior {
+        status: StatusCode::UNAUTHORIZED,
+        body: json!({ "authenticated": false }),
+    };
+    let (status, _) = send_json(&app, Method::GET, "/api/me", Some("bad.jwt.token"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 5. Upstream 403 -> 401 Unauthorized
+    *behavior.lock().unwrap() = MockBehavior {
+        status: StatusCode::FORBIDDEN,
+        body: json!({ "error": "forbidden" }),
+    };
+    let (status, _) = send_json(&app, Method::GET, "/api/me", Some("bad.jwt.token"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 6. Upstream 200 with authenticated: false -> 401 Unauthorized
+    *behavior.lock().unwrap() = MockBehavior {
+        status: StatusCode::OK,
+        body: json!({ "authenticated": false, "user": null }),
+    };
+    let (status, _) = send_json(&app, Method::GET, "/api/me", Some("bad.jwt.token"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 7. Upstream 500 -> 503 Service Unavailable (so clients do not log users out)
+    *behavior.lock().unwrap() = MockBehavior {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        body: json!({ "error": "db down" }),
+    };
+    let (status, _) = send_json(&app, Method::GET, "/api/me", Some("some.jwt.token"), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    // 8. Upstream network unreachable -> 503 Service Unavailable
+    let mut dead_cfg = base_config();
+    dead_cfg.auth.mode = AuthModeSetting::Oidc;
+    dead_cfg.auth.verify_mode = AuthVerifyModeSetting::Introspect;
+    dead_cfg.auth.verify_url = Some("http://127.0.0.1:1/internal/verify".to_string());
+    let (_dead_state, dead_app) = test_app_with_config(dead_cfg);
+    let (status, _) = send_json(&dead_app, Method::GET, "/api/me", Some("some.jwt.token"), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn external_auth_zero_data_loss_migration_coexistence_and_conflict() {
+    use axum::routing::get;
+    use salawat_backend::config::{AuthModeSetting, AuthVerifyModeSetting};
+
+    // 1. Create a pre-migration legacy SQLite DB WITHOUT `auth_user_id` column
+    let tmp_dir = std::env::temp_dir().join(format!("salawat-auth-mig-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let db_path = tmp_dir.join("legacy.db").to_string_lossy().to_string();
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY,
+                google_sub TEXT UNIQUE NOT NULL,
+                email TEXT,
+                display_name TEXT NOT NULL,
+                avatar_url TEXT,
+                reminder_enabled INTEGER NOT NULL DEFAULT 0,
+                reminder_minutes_before_end INTEGER NOT NULL DEFAULT 15,
+                latitude REAL,
+                longitude REAL,
+                timezone TEXT,
+                calculation_method TEXT,
+                madhab TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+            CREATE TABLE groups (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_by TEXT NOT NULL REFERENCES users(id),
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                timezone TEXT NOT NULL,
+                calculation_method TEXT NOT NULL,
+                madhab TEXT NOT NULL,
+                scoring_config_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE group_members (
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('admin', 'member')),
+                joined_at TEXT NOT NULL,
+                latitude REAL,
+                longitude REAL,
+                timezone TEXT,
+                calculation_method TEXT,
+                madhab TEXT,
+                PRIMARY KEY (group_id, user_id)
+            );
+            CREATE TABLE prayer_logs (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                prayer_date TEXT NOT NULL,
+                prayer TEXT NOT NULL CHECK(prayer IN ('fajr', 'dhuhr', 'asr', 'maghrib', 'isha')),
+                prayed_at TEXT NOT NULL,
+                logged_at TEXT NOT NULL,
+                window_start TEXT NOT NULL,
+                window_end TEXT NOT NULL,
+                is_late INTEGER NOT NULL DEFAULT 0,
+                UNIQUE (user_id, prayer_date, prayer)
+            );
+            ",
+        )
+        .unwrap();
+
+        let dicebear = "https://api.dicebear.com/9.x/adventurer/png?seed=LegacyAhmad";
+        let scoring_json = serde_json::to_string(&salawat_backend::models::GroupScoringConfig::default()).unwrap();
+        let future_exp = (Utc::now() + Duration::days(30)).to_rfc3339();
+
+        // Existing Google user with custom DiceBear avatar, location, group, and prayer log
+        conn.execute(
+            "INSERT INTO users (id, google_sub, email, display_name, avatar_url, latitude, longitude, timezone, calculation_method, madhab, created_at)
+             VALUES ('legacy-ahmad-id', 'google-sub-ahmad', 'ahmad@example.com', 'Ahmad Custom', ?1, 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', '2025-06-01T00:00:00Z')",
+            rusqlite::params![dicebear],
+        )
+        .unwrap();
+        // Existing legacy 64-char hex session token for Ahmad
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, created_at, expires_at)
+             VALUES ('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'legacy-ahmad-id', '2026-01-01T00:00:00Z', ?1)",
+            rusqlite::params![future_exp],
+        )
+        .unwrap();
+        // Pathological 3-segment string in sessions table -> MUST NEVER be accepted via sessions fallback
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, created_at, expires_at)
+             VALUES ('fake.jwt.in_sessions', 'legacy-ahmad-id', '2026-01-01T00:00:00Z', ?1)",
+            rusqlite::params![future_exp],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO groups (id, name, created_by, latitude, longitude, timezone, calculation_method, madhab, scoring_config_json, created_at)
+             VALUES ('g-family', 'Family Circle', 'legacy-ahmad-id', 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', ?1, '2025-06-01T00:00:00Z')",
+            rusqlite::params![scoring_json],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO group_members (group_id, user_id, role, joined_at)
+             VALUES ('g-family', 'legacy-ahmad-id', 'admin', '2025-06-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO prayer_logs (id, user_id, prayer_date, prayer, prayed_at, logged_at, window_start, window_end, is_late)
+             VALUES ('log-1', 'legacy-ahmad-id', '2026-11-15', 'fajr', '2026-11-15T04:15:00Z', '2026-11-15T04:15:00Z', '2026-11-15T04:00:00Z', '2026-11-15T05:30:00Z', 0)",
+            [],
+        )
+        .unwrap();
+        // Existing user for email-only linking test (plus an older dev: row with same email)
+        conn.execute(
+            "INSERT INTO users (id, google_sub, email, display_name, avatar_url, created_at)
+             VALUES ('dev-layla-id', 'dev:layla@example.com', 'layla@example.com', 'Dev Layla', NULL, '2025-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO users (id, google_sub, email, display_name, avatar_url, created_at)
+             VALUES ('real-layla-id', 'google-sub-layla', 'Layla@Example.COM', 'Layla Custom', 'https://api.dicebear.com/9.x/adventurer/png?seed=Layla', '2025-06-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    }
+
+    // 2. Open DB via Db::open (runs non-destructive migration) + wire ES256 JWKS server
+    let es_key = TestEs256Key::generate("es-main");
+    let jwk = es_key.jwk();
+    let jwks_router = axum::Router::new().route(
+        "/.well-known/jwks.json",
+        get(move || {
+            let jwk = jwk.clone();
+            async move { axum::Json(json!({ "keys": [jwk] })) }
+        }),
+    );
+    let jwks_base = spawn_mock_http_server(jwks_router).await;
+
+    let mut cfg = base_config();
+    cfg.db_path = db_path.clone();
+    cfg.auth.mode = AuthModeSetting::Oidc;
+    cfg.auth.verify_mode = AuthVerifyModeSetting::Jwks;
+    cfg.auth.issuer = Some("https://auth.example.com".to_string());
+    cfg.auth.internal_url = Some(jwks_base);
+    cfg.auth.audiences = vec!["salawat-web".to_string()];
+
+    let db = Db::open(&db_path).expect("migrate legacy db");
+    let state = build_app_state(db, cfg);
+    let app = build_router(state.clone());
+
+    // Confirm indexes were created cleanly
+    state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare("PRAGMA index_list(users)")?;
+            let names: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))?
+                .collect::<Result<Vec<_>, _>>()?;
+            assert!(names.iter().any(|n| n == "idx_users_auth_user_id"));
+            assert!(names.iter().any(|n| n == "idx_users_email_lower"));
+            Ok(())
+        })
+        .unwrap();
+
+    let exp = (Utc::now() + Duration::minutes(15)).timestamp();
+
+    // 3. Legacy 64-char hex session token STILL works and omits role/is_owner
+    let legacy_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let (status, legacy_me) = send_json(&app, Method::GET, "/api/me", Some(legacy_hex), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(legacy_me["id"], "legacy-ahmad-id");
+    assert!(legacy_me.get("role").is_none());
+    assert!(legacy_me.get("is_owner").is_none());
+
+    // 4. 3-segment JWT string stored in `sessions` is NEVER accepted via sessions fallback
+    let (status, _) =
+        send_json(&app, Method::GET, "/api/me", Some("fake.jwt.in_sessions"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 5. Existing Google user logs in with ES256 JWT -> zero data loss, preserves custom profile
+    let ahmad_jwt = es_key.sign_jwt(
+        true,
+        &json!({
+            "sub": "ext-ahmad-99",
+            "iss": "https://auth.example.com",
+            "aud": "salawat-web",
+            "exp": exp,
+            "email": "ahmad@example.com",
+            "email_verified": true,
+            "display_name": "Upstream Ahmad Should Not Overwrite",
+            "avatar_url": "https://auth.example.com/should-not-overwrite.png",
+            "google_sub": "google-sub-ahmad",
+            "role": "admin",
+            "is_owner": true
+        }),
+    );
+    let (status, jwt_me) = send_json(&app, Method::GET, "/api/me", Some(&ahmad_jwt), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(jwt_me["id"], "legacy-ahmad-id");
+    assert_eq!(jwt_me["display_name"], "Ahmad Custom");
+    assert_eq!(
+        jwt_me["avatar_url"],
+        "https://api.dicebear.com/9.x/adventurer/png?seed=LegacyAhmad"
+    );
+    assert_eq!(jwt_me["location"]["timezone"], "Asia/Amman");
+    assert_eq!(jwt_me["role"], "admin");
+    assert_eq!(jwt_me["is_owner"], true);
+
+    // Groups and prayer logs are 100% preserved under the migrated user
+    let (status, groups) =
+        send_json(&app, Method::GET, "/api/groups", Some(&ahmad_jwt), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(groups.as_array().unwrap().len(), 1);
+    assert_eq!(groups[0]["id"], "g-family");
+
+    let (status, logs) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/logs?month=2026-11",
+        Some(&ahmad_jwt),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(logs.as_array().unwrap().len(), 1);
+    assert_eq!(logs[0]["id"], "log-1");
+
+    // PATCH /api/me works with JWT and preserves role/is_owner
+    let (status, patched) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me",
+        Some(&ahmad_jwt),
+        Some(json!({ "display_name": "Ahmad Updated" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(patched["display_name"], "Ahmad Updated");
+    assert_eq!(patched["role"], "admin");
+    assert_eq!(patched["is_owner"], true);
+
+    // Subsequent Step 1 call keeps Ahmad Updated
+    let (status, again_me) = send_json(&app, Method::GET, "/api/me", Some(&ahmad_jwt), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again_me["display_name"], "Ahmad Updated");
+
+    // POST /api/auth/logout with JWT succeeds cleanly
+    let (status, logout_resp) =
+        send_json(&app, Method::POST, "/api/auth/logout", Some(&ahmad_jwt), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(logout_resp["ok"], true);
+
+    // 6. Conflicting google_sub from a different external subject -> 409 Conflict
+    let hijacker_jwt = es_key.sign_jwt(
+        true,
+        &json!({
+            "sub": "ext-hijacker-77",
+            "iss": "https://auth.example.com",
+            "aud": "salawat-web",
+            "exp": exp,
+            "google_sub": "google-sub-ahmad"
+        }),
+    );
+    let (status, _) = send_json(&app, Method::GET, "/api/me", Some(&hijacker_jwt), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // 7. Unverified email does NOT link to existing Layla row
+    let unverified_layla_jwt = es_key.sign_jwt(
+        true,
+        &json!({
+            "sub": "ext-unverified-layla",
+            "iss": "https://auth.example.com",
+            "aud": "salawat-web",
+            "exp": exp,
+            "email": "layla@example.com",
+            "email_verified": false,
+            "display_name": "Unverified Layla"
+        }),
+    );
+    let (status, unv_me) = send_json(
+        &app,
+        Method::GET,
+        "/api/me",
+        Some(&unverified_layla_jwt),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unv_me["id"], "ext-unverified-layla");
+
+    // 8. Verified email links to real non-dev Layla row and preserves display_name & DiceBear avatar
+    let verified_layla_jwt = es_key.sign_jwt(
+        true,
+        &json!({
+            "sub": "ext-verified-layla",
+            "iss": "https://auth.example.com",
+            "aud": "salawat-web",
+            "exp": exp,
+            "email": "layla@example.com",
+            "email_verified": true,
+            "display_name": "Should Not Overwrite",
+            "avatar_url": "https://auth.example.com/nope.png"
+        }),
+    );
+    let (status, ver_me) = send_json(
+        &app,
+        Method::GET,
+        "/api/me",
+        Some(&verified_layla_jwt),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ver_me["id"], "real-layla-id");
+    assert_eq!(ver_me["display_name"], "Layla Custom");
+    assert_eq!(
+        ver_me["avatar_url"],
+        "https://api.dicebear.com/9.x/adventurer/png?seed=Layla"
+    );
+
+    // 9. Brand-new non-Google user gets synthetic `auth:<subject>` google_sub
+    let fresh_jwt = es_key.sign_jwt(
+        true,
+        &json!({
+            "sub": "ext-brand-new-42",
+            "iss": "https://auth.example.com",
+            "aud": "salawat-web",
+            "exp": exp,
+            "email": "bilal.new@example.com",
+            "email_verified": true,
+            "display_name": "Bilal New",
+            "avatar_url": "https://auth.example.com/bilal.png"
+        }),
+    );
+    let (status, fresh_me) =
+        send_json(&app, Method::GET, "/api/me", Some(&fresh_jwt), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fresh_me["id"], "ext-brand-new-42");
+    assert_eq!(fresh_me["display_name"], "Bilal New");
+    assert_eq!(fresh_me["avatar_url"], "https://auth.example.com/bilal.png");
+
+    let stored_gsub: String = state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT google_sub FROM users WHERE id = 'ext-brand-new-42'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(stored_gsub, "auth:ext-brand-new-42");
+
+    // 10. Legacy POST /api/auth/google remains wired (501 when GOOGLE_CLIENT_ID unset, 400 when empty)
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/google",
+        None,
+        Some(json!({ "id_token": "" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/google",
+        None,
+        Some(json!({ "id_token": "dummy.jwt.token" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[tokio::test]
+async fn public_config_builtin_and_oidc_modes_never_expose_internal_urls() {
+    use salawat_backend::config::{AuthModeSetting, AuthRequestFormat, AuthVerifyModeSetting};
+
+    // 1. Built-in mode
+    let mut builtin_cfg = base_config();
+    builtin_cfg.google_client_id = Some("builtin-gclient.apps.googleusercontent.com".to_string());
+    builtin_cfg.allow_dev_auth = false;
+    let (_, builtin_app) = test_app_with_config(builtin_cfg);
+
+    let (status, body) = send_json(&builtin_app, Method::GET, "/api/config", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["google_auth_enabled"], true);
+    assert_eq!(
+        body["google_client_id"],
+        "builtin-gclient.apps.googleusercontent.com"
+    );
+    assert_eq!(body["dev_auth_enabled"], false);
+    assert!(body.get("auth_base_url").is_none());
+    assert!(body.get("auth_client_id").is_none());
+    assert_eq!(body["auth"]["mode"], "builtin");
+    assert_eq!(body["auth"]["provider_name"], "Account");
+    assert!(body["auth"]["issuer"].is_null());
+    assert_eq!(
+        body["auth"]["google_client_id"],
+        "builtin-gclient.apps.googleusercontent.com"
+    );
+    assert!(body["auth"]["clients"]["web"].is_null());
+    assert!(body["auth"]["clients"]["android"].is_null());
+    assert!(body["auth"]["endpoints"]["authorize_url"].is_null());
+    assert!(body["auth"]["endpoints"]["token_url"].is_null());
+    assert!(body["auth"]["endpoints"]["refresh_url"].is_null());
+    assert_eq!(body["auth"]["features"]["pkce_web"], false);
+    assert_eq!(body["auth"]["features"]["pkce_android"], false);
+    assert_eq!(body["auth"]["features"]["builtin_google"], true);
+    assert_eq!(body["auth"]["features"]["dev_auth"], false);
+
+    // 2. OIDC mode with backend-only internal URLs configured
+    let mut oidc_cfg = base_config();
+    oidc_cfg.google_client_id = Some("legacy-gclient.apps.googleusercontent.com".to_string());
+    oidc_cfg.allow_dev_auth = false;
+    oidc_cfg.auth.mode = AuthModeSetting::Oidc;
+    oidc_cfg.auth.verify_mode = AuthVerifyModeSetting::Jwks;
+    oidc_cfg.auth.provider_name = "Single Sign-On".to_string();
+    oidc_cfg.auth.issuer = Some("https://auth.example.com".to_string());
+    oidc_cfg.auth.internal_url = Some("http://secret-auth-internal:8080".to_string());
+    oidc_cfg.auth.verify_url = Some("http://secret-auth-internal:8080/internal/verify".to_string());
+    oidc_cfg.auth.verify_cookie_name = Some("secret_cookie_name".to_string());
+    oidc_cfg.auth.web_client_id = Some("salawat-web".to_string());
+    oidc_cfg.auth.android_client_id = Some("salawat-android".to_string());
+    oidc_cfg.auth.token_format = AuthRequestFormat::Form;
+    oidc_cfg.auth.refresh_url = Some("https://auth.example.com/api/auth/refresh".to_string());
+    oidc_cfg.auth.logout_url = Some("https://auth.example.com/api/auth/logout".to_string());
+    oidc_cfg.auth.handoff_url = Some("https://auth.example.com/api/handoff".to_string());
+    oidc_cfg.auth.session_check_url = Some("https://auth.example.com/api/session".to_string());
+    oidc_cfg.auth.session_token_url = Some("https://auth.example.com/api/session/token".to_string());
+    oidc_cfg.auth.native_google_url = Some("https://auth.example.com/api/auth/google".to_string());
+    oidc_cfg.auth.native_login_url = Some("https://auth.example.com/api/auth/login".to_string());
+    oidc_cfg.auth.native_register_url = Some("https://auth.example.com/api/auth/register".to_string());
+
+    let (_, oidc_app) = test_app_with_config(oidc_cfg);
+    let (status, _, raw_bytes) = send_request(&oidc_app, Method::GET, "/api/config", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let raw_text = String::from_utf8(raw_bytes).unwrap();
+    assert!(!raw_text.contains("secret-auth-internal"));
+    assert!(!raw_text.contains("/internal/verify"));
+    assert!(!raw_text.contains("secret_cookie_name"));
+    assert!(!raw_text.contains("jwks.json"));
+
+    let cfg_json: Value = serde_json::from_str(&raw_text).unwrap();
+    assert_eq!(cfg_json["auth_base_url"], "https://auth.example.com");
+    assert_eq!(cfg_json["auth_client_id"], "salawat-web");
+    assert_eq!(cfg_json["auth"]["mode"], "oidc");
+    assert_eq!(cfg_json["auth"]["provider_name"], "Single Sign-On");
+    assert_eq!(cfg_json["auth"]["issuer"], "https://auth.example.com");
+    assert_eq!(cfg_json["auth"]["clients"]["web"], "salawat-web");
+    assert_eq!(cfg_json["auth"]["clients"]["android"], "salawat-android");
+    assert_eq!(
+        cfg_json["auth"]["endpoints"]["authorize_url"],
+        "https://auth.example.com/oauth/authorize"
+    );
+    assert_eq!(
+        cfg_json["auth"]["endpoints"]["token_url"],
+        "https://auth.example.com/oauth/token"
+    );
+    assert_eq!(
+        cfg_json["auth"]["endpoints"]["refresh_url"],
+        "https://auth.example.com/api/auth/refresh"
+    );
+    assert_eq!(
+        cfg_json["auth"]["endpoints"]["handoff_url"],
+        "https://auth.example.com/api/handoff"
+    );
+    assert_eq!(cfg_json["auth"]["protocol"]["token_request_format"], "form");
+    assert_eq!(cfg_json["auth"]["protocol"]["refresh_request_format"], "json");
+    assert_eq!(cfg_json["auth"]["features"]["pkce_web"], true);
+    assert_eq!(cfg_json["auth"]["features"]["pkce_android"], true);
+    assert_eq!(cfg_json["auth"]["features"]["pwa_handoff"], true);
+    assert_eq!(cfg_json["auth"]["features"]["cookie_sso"], true);
+    assert_eq!(cfg_json["auth"]["features"]["native_google"], true);
+    assert_eq!(cfg_json["auth"]["features"]["native_password"], true);
+    assert_eq!(cfg_json["auth"]["features"]["native_register"], true);
+    assert_eq!(cfg_json["auth"]["features"]["builtin_google"], true);
+    assert_eq!(cfg_json["auth"]["features"]["dev_auth"], false);
+}
+
+#[tokio::test]
+async fn custom_token_verifier_plugs_in_via_build_app_state_with_verifier() {
+    use std::sync::Arc;
+
+    use salawat_backend::auth::{BoxFuture, TokenVerifier, VerifiedIdentity};
+    use salawat_backend::build_app_state_with_verifier;
+    use salawat_backend::error::AppError;
+
+    struct CustomHeaderVerifier;
+
+    impl TokenVerifier for CustomHeaderVerifier {
+        fn verify_bearer<'a>(
+            &'a self,
+            token: &'a str,
+        ) -> BoxFuture<'a, Result<VerifiedIdentity, AppError>> {
+            Box::pin(async move {
+                if token == "custom.jwt.ok" {
+                    Ok(VerifiedIdentity {
+                        subject: "custom-sub-1".to_string(),
+                        email: Some("custom@example.com".to_string()),
+                        email_verified: true,
+                        display_name: Some("Custom Verifier User".to_string()),
+                        role: Some("owner".to_string()),
+                        is_owner: Some(true),
+                        ..VerifiedIdentity::default()
+                    })
+                } else {
+                    Err(AppError::Unauthorized("Rejected by custom verifier".to_string()))
+                }
+            })
+        }
+
+        fn verifier_name(&self) -> &'static str {
+            "custom-test"
+        }
+    }
+
+    let db = Db::open(":memory:").unwrap();
+    let state = build_app_state_with_verifier(
+        db,
+        base_config(),
+        reqwest::Client::new(),
+        Some(Arc::new(CustomHeaderVerifier)),
+    );
+    let app = build_router(state);
+
+    let (status, me) = send_json(&app, Method::GET, "/api/me", Some("custom.jwt.ok"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["id"], "custom-sub-1");
+    assert_eq!(me["display_name"], "Custom Verifier User");
+    assert_eq!(me["role"], "owner");
+    assert_eq!(me["is_owner"], true);
+
+    let (status, _) = send_json(&app, Method::GET, "/api/me", Some("custom.jwt.bad"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

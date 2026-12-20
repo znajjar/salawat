@@ -26,16 +26,23 @@ async fn main() {
         .parse()
         .expect("Invalid HOST/PORT bind address");
 
+    let state = build_app_state(db, config);
+
     tracing::info!(
         %addr,
-        db_path = %config.db_path,
-        google_auth = config.google_client_id.is_some(),
-        dev_auth = config.allow_dev_auth,
-        static_dir = ?config.static_dir,
+        db_path = %state.config.db_path,
+        auth_mode = state.config.auth.effective_mode().as_str(),
+        auth_verifier = state
+            .token_verifier
+            .as_deref()
+            .map(|v| v.verifier_name())
+            .unwrap_or("none"),
+        google_auth = state.config.google_client_id.is_some(),
+        dev_auth = state.config.allow_dev_auth,
+        static_dir = ?state.config.static_dir,
         "Starting Salawat backend"
     );
 
-    let state = build_app_state(db, config);
     let scheduler_handle = spawn_reminder_scheduler(state.clone());
     let app = build_router(state);
 

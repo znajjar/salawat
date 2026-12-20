@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use rand::RngCore;
 
-use crate::auth::JwksCache;
+use crate::auth::{JwksCache, TokenVerifier};
 use crate::config::Config;
 use crate::db::Db;
 use crate::error::AppError;
@@ -33,6 +33,7 @@ pub struct AppState {
     pub config: Config,
     pub http_client: reqwest::Client,
     pub jwks_cache: JwksCache,
+    pub token_verifier: Option<Arc<dyn TokenVerifier>>,
     pub auth_handoffs: Arc<Mutex<HashMap<String, PendingAuthHandoff>>>,
     pub vapid_keys: VapidKeys,
 }
@@ -216,6 +217,7 @@ mod tests {
             vapid_public_key: None,
             vapid_private_key: None,
             vapid_subject: None,
+            auth: crate::config::AuthConfig::default(),
         };
         let vapid_keys = crate::web_push::load_or_create_vapid_keys(&db, &config)
             .expect("create vapid keys");
@@ -224,6 +226,7 @@ mod tests {
             config,
             http_client: reqwest::Client::new(),
             jwks_cache: JwksCache::new(),
+            token_verifier: None,
             auth_handoffs: Arc::new(Mutex::new(HashMap::new())),
             vapid_keys,
         }
@@ -238,6 +241,8 @@ mod tests {
                 display_name: "Aisha".to_string(),
                 avatar_url: None,
                 location: None,
+                role: None,
+                is_owner: None,
             },
         }
     }

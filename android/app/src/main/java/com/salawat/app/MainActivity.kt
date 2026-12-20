@@ -16,6 +16,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import com.salawat.app.auth.isAuthCallbackUrl
 import com.salawat.app.notifications.PrayerReminderNotifications
 import com.salawat.app.ui.SalawatApp
 import com.salawat.app.ui.SalawatViewModel
@@ -89,7 +90,15 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        viewModel.handleInviteUri(intent.data)
+        val incomingUri = intent.data
+        if (incomingUri != null && isAuthCallbackUrl(incomingUri.toString())) {
+            // Route OAuth2/OIDC callback URIs before invite links and clear intent.data
+            // so configuration changes / screen rotation never replay a consumed OAuth code.
+            viewModel.handleAuthCallbackUri(incomingUri)
+            intent.data = null
+        } else {
+            viewModel.handleInviteUri(incomingUri)
+        }
 
         val dismissNotificationId = intent.getIntExtra(
             PrayerReminderNotifications.EXTRA_DISMISS_NOTIFICATION_ID,

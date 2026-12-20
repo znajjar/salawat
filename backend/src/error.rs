@@ -13,6 +13,7 @@ pub enum AppError {
     NotFound(String),
     Conflict(String),
     NotImplemented(String),
+    ServiceUnavailable(String),
     Internal(String),
 }
 
@@ -25,6 +26,10 @@ impl IntoResponse for AppError {
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg),
             AppError::NotImplemented(msg) => (StatusCode::NOT_IMPLEMENTED, msg),
+            AppError::ServiceUnavailable(msg) => {
+                tracing::warn!(error = %msg, "upstream service unavailable");
+                (StatusCode::SERVICE_UNAVAILABLE, msg)
+            }
             AppError::Internal(msg) => {
                 tracing::error!(error = %msg, "internal server error");
                 (StatusCode::INTERNAL_SERVER_ERROR, msg)

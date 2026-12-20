@@ -11,7 +11,7 @@ export default defineConfig({
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.ts',
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       // Use our handcrafted web/public/manifest.webmanifest directly so manifest
       // URL, shortcuts, and icon declarations stay deterministic and visible.
       manifest: false,

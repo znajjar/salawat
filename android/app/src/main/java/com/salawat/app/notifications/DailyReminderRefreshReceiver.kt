@@ -3,6 +3,7 @@ package com.salawat.app.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.salawat.app.auth.TokenManager
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
 import com.salawat.app.widget.DayLandscapeWidgetUpdater
@@ -23,7 +24,7 @@ class DailyReminderRefreshReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val api = ApiClient()
+                val api = ApiClient(TokenManager.getInstance(appContext))
                 try {
                     val settings = api.getReminderSettings(store.serverUrl, token)
                     store.reminderMinutesBeforeEnd = settings.minutesBeforeEnd

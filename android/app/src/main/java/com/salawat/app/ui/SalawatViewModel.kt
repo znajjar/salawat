@@ -6,6 +6,17 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.salawat.app.BuildConfig
+import com.salawat.app.auth.AUTH_MODE_BUILTIN
+import com.salawat.app.auth.AUTH_MODE_OIDC
+import com.salawat.app.auth.AuthConfig
+import com.salawat.app.auth.AuthProviderRegistry
+import com.salawat.app.auth.AuthSignInResult
+import com.salawat.app.auth.AuthTokens
+import com.salawat.app.auth.CustomTabLauncher
+import com.salawat.app.auth.DEFAULT_ANDROID_REDIRECT_URI
+import com.salawat.app.auth.TokenManager
+import com.salawat.app.auth.isJwtToken
+import com.salawat.app.auth.parseAuthCallbackUrl
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.ApiException
 import com.salawat.app.data.CalculationMethodOption
@@ -91,13 +102,29 @@ data class SalawatUiState(
 
 class SalawatViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SessionStore(application)
-    private val api = ApiClient()
+    private val authRegistry = AuthProviderRegistry()
+    private val tokenManager = TokenManager.getInstance(application)
+    private val api = ApiClient(tokenManager = tokenManager)
     private var updateDownloadJob: Job? = null
     private var pendingNotificationDate: LocalDate? = null
+    private var liveConfigLoaded = false
+
+    private val initialServerConfig: ServerConfig? = store.cachedAuthConfig?.let { cached ->
+        ServerConfig(
+            googleAuthEnabled = cached.features.builtinGoogle,
+            devAuthEnabled = cached.features.devAuth,
+            publicBaseUrl = store.serverUrl,
+            googleClientId = cached.googleClientId,
+            authBaseUrl = cached.issuer?.trimEnd('/'),
+            authClientId = cached.clients.web,
+            auth = cached
+        )
+    }
 
     private val _uiState = MutableStateFlow(
         SalawatUiState(
             serverUrl = store.serverUrl,
+            serverConfig = initialServerConfig,
             pendingInviteCode = store.pendingInviteCode,
             themeMode = store.themeMode,
             remindersEnabled = store.remindersEnabled,
@@ -107,6 +134,11 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<SalawatUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            tokenManager.sessionExpiredMessages.collect { message ->
+                handleSessionExpired(message)
+            }
+        }
         bootstrap()
         maybeAutoCheckForUpdate()
     }
@@ -420,16 +452,19 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             val baseUrl = store.serverUrl
             try {
                 val cfg = api.getConfig(baseUrl)
+                liveConfigLoaded = true
+                store.cachedAuthConfig = cfg.auth
                 _uiState.update { it.copy(serverConfig = cfg) }
             } catch (_: Exception) {
-                // Backend may be temporarily unreachable; subsequent actions will surface errors
+                // Backend may be temporarily unreachable; cached auth config (if any) remains active
             }
 
             val token = store.authToken ?: return@launch
             _uiState.update { it.copy(isLoading = true) }
             try {
                 val user = api.getMe(baseUrl, token)
-                val groups = api.listGroups(baseUrl, token)
+                val activeToken = store.authToken ?: token
+                val groups = api.listGroups(baseUrl, activeToken)
                 val notifDate = pendingNotificationDate
                 pendingNotificationDate = null
                 val tz = safeZoneId(user.location?.timezone)
@@ -465,13 +500,61 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 if (e.statusCode == 401) {
                     PrayerReminderScheduler.cancelAll(getApplication())
                     store.clearAuth()
+                    PrayerRowWidgetUpdater.updateAll(getApplication())
+                    DayLandscapeWidgetUpdater.updateAll(getApplication())
+                    _uiState.update { it.copy(isLoading = false, currentUser = null) }
+                } else {
+                    // Transient server/refresh outage: never clear stored credentials.
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = e.message ?: "Failed to load session"
+                        )
+                    }
                 }
-                _uiState.update { it.copy(isLoading = false, currentUser = null) }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to load session")
                 }
             }
+        }
+    }
+
+    private fun handleSessionExpired(message: String) {
+        val appContext = getApplication<Application>()
+        PrayerReminderScheduler.cancelAll(appContext)
+        _uiState.update { state ->
+            SalawatUiState(
+                serverUrl = state.serverUrl,
+                serverConfig = state.serverConfig,
+                pendingInviteCode = state.pendingInviteCode,
+                themeMode = state.themeMode,
+                remindersEnabled = state.remindersEnabled,
+                reminderMinutesBeforeEnd = state.reminderMinutesBeforeEnd,
+                errorMessage = message
+            )
+        }
+        PrayerRowWidgetUpdater.updateAll(appContext)
+        DayLandscapeWidgetUpdater.updateAll(appContext)
+    }
+
+    private suspend fun resolveAuthConfig(): Pair<ServerConfig?, AuthConfig> {
+        val current = _uiState.value.serverConfig
+        if (current != null && liveConfigLoaded) {
+            return current to current.auth
+        }
+        return try {
+            val fetched = api.getConfig(_uiState.value.serverUrl)
+            liveConfigLoaded = true
+            store.cachedAuthConfig = fetched.auth
+            _uiState.update { it.copy(serverConfig = fetched) }
+            fetched to fetched.auth
+        } catch (_: Exception) {
+            val fallbackConfig = current
+            val fallbackAuth = current?.auth
+                ?: store.cachedAuthConfig
+                ?: AuthConfig.builtinFallback()
+            fallbackConfig to fallbackAuth
         }
     }
 
@@ -490,17 +573,76 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun handleAuthCallbackUri(uri: Uri?) {
+        val callback = parseAuthCallbackUrl(uri?.toString()) ?: return
+        val pending = store.pendingPkceAuth
+        // Always consume pending PKCE state immediately so codes can never be replayed.
+        store.pendingPkceAuth = null
+
+        if (!callback.error.isNullOrBlank()) {
+            val desc = callback.errorDescription ?: "Sign-in cancelled or failed (${callback.error})"
+            _uiState.update { it.copy(isLoading = false, errorMessage = desc) }
+            return
+        }
+
+        if (
+            pending == null ||
+            pending.isExpired() ||
+            callback.state != pending.state ||
+            callback.code.isNullOrBlank()
+        ) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "Sign-in session expired or did not match. Please try again."
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val (_, authConfig) = resolveAuthConfig()
+                val provider = authRegistry.resolve(authConfig)
+                val result = provider.exchangeAuthorizationCode(
+                    config = authConfig,
+                    code = callback.code,
+                    pendingPkce = pending
+                )
+                completeAuthSignIn(result)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Browser sign-in failed"
+                    )
+                }
+            }
+        }
+    }
+
     fun signInWithGoogle(activityContext: Context) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = GoogleAuthHelper.signIn(activityContext)) {
+            val (serverCfg, authCfg) = resolveAuthConfig()
+            val googleClientId = authCfg.googleClientId
+                ?: serverCfg?.googleClientId
+                ?: BuildConfig.GOOGLE_WEB_CLIENT_ID.takeIf { it.isNotBlank() }
+
+            when (val res = GoogleAuthHelper.signIn(activityContext, webClientIdOverride = googleClientId)) {
                 is GoogleSignInResult.Error -> {
                     _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
                 }
                 is GoogleSignInResult.Success -> {
                     try {
-                        val auth = api.authGoogle(_uiState.value.serverUrl, res.idToken)
-                        completeLogin(auth.token, auth.user)
+                        val provider = authRegistry.resolve(authCfg)
+                        val result = provider.signInWithGoogleIdToken(
+                            serverUrl = _uiState.value.serverUrl,
+                            config = authCfg,
+                            idToken = res.idToken
+                        )
+                        completeAuthSignIn(result)
                     } catch (e: Exception) {
                         _uiState.update {
                             it.copy(isLoading = false, errorMessage = e.message ?: "Google login failed")
@@ -508,6 +650,100 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             }
+        }
+    }
+
+    fun signInWithPassword(email: String, password: String) {
+        val cleanEmail = email.trim()
+        if (cleanEmail.isEmpty() || password.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Please enter your email and password") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val (_, authCfg) = resolveAuthConfig()
+                val provider = authRegistry.resolve(authCfg)
+                val result = provider.signInWithPassword(
+                    serverUrl = _uiState.value.serverUrl,
+                    config = authCfg,
+                    email = cleanEmail,
+                    password = password
+                )
+                completeAuthSignIn(result)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isLoading = false, errorMessage = e.message ?: "Sign-in failed")
+                }
+            }
+        }
+    }
+
+    fun registerWithPassword(email: String, password: String, displayName: String) {
+        val cleanName = displayName.trim()
+        val cleanEmail = email.trim()
+        if (cleanName.isEmpty() || cleanEmail.isEmpty() || password.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Please fill in your name, email, and password") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val (_, authCfg) = resolveAuthConfig()
+                val provider = authRegistry.resolve(authCfg)
+                val result = provider.registerWithPassword(
+                    serverUrl = _uiState.value.serverUrl,
+                    config = authCfg,
+                    email = cleanEmail,
+                    password = password,
+                    displayName = cleanName
+                )
+                completeAuthSignIn(result)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isLoading = false, errorMessage = e.message ?: "Account creation failed")
+                }
+            }
+        }
+    }
+
+    fun signInWithBrowser(activityContext: Context) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val (_, authCfg) = resolveAuthConfig()
+                val provider = authRegistry.resolve(authCfg)
+                val request = provider.buildBrowserAuthIntent(
+                    config = authCfg,
+                    redirectUri = DEFAULT_ANDROID_REDIRECT_URI
+                )
+                store.pendingPkceAuth = request.pendingPkce
+                val launched = CustomTabLauncher.launch(activityContext, request.authorizeUrl)
+                if (!launched) {
+                    store.pendingPkceAuth = null
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "No browser app found to open sign-in."
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(isLoading = false) }
+                }
+            } catch (e: Exception) {
+                store.pendingPkceAuth = null
+                _uiState.update {
+                    it.copy(isLoading = false, errorMessage = e.message ?: "Unable to launch sign-in")
+                }
+            }
+        }
+    }
+
+    fun openAccountManagement(activityContext: Context) {
+        val accountUrl = _uiState.value.serverConfig?.auth?.endpoints?.accountUrl ?: return
+        val launched = CustomTabLauncher.launch(activityContext, accountUrl)
+        if (!launched) {
+            _uiState.update { it.copy(errorMessage = "No browser app found to open account settings.") }
         }
     }
 
@@ -520,6 +756,14 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val auth = api.authDev(_uiState.value.serverUrl, displayName.trim(), email?.trim())
+                store.saveTokens(
+                    AuthTokens(
+                        accessToken = auth.token,
+                        refreshToken = null,
+                        expiresAtMillis = null,
+                        providerMode = AUTH_MODE_BUILTIN
+                    )
+                )
                 completeLogin(auth.token, auth.user)
             } catch (e: Exception) {
                 _uiState.update {
@@ -529,8 +773,21 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private suspend fun completeAuthSignIn(result: AuthSignInResult) {
+        store.saveTokens(result.tokens)
+        val user = try {
+            // Canonical User Fetch Rule: external auth flows return user = null,
+            // so Salawat GET /api/me always resolves the canonical user profile & location.
+            result.user ?: api.getMe(_uiState.value.serverUrl, result.tokens.accessToken)
+        } catch (e: Exception) {
+            store.clearAuth()
+            throw e
+        }
+        val activeToken = store.authToken ?: result.tokens.accessToken
+        completeLogin(activeToken, user)
+    }
+
     private suspend fun completeLogin(token: String, user: User) {
-        store.authToken = token
         val groups = api.listGroups(_uiState.value.serverUrl, token)
         val tz = safeZoneId(user.location?.timezone)
         val today = LocalDate.now(tz)
@@ -563,6 +820,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun signOut() {
         val token = store.authToken
+        val refreshToken = store.refreshToken
+        val providerMode = store.authProviderMode
+        val authConfig = _uiState.value.serverConfig?.auth ?: store.cachedAuthConfig
         val baseUrl = _uiState.value.serverUrl
         PrayerReminderScheduler.cancelAll(getApplication())
         store.clearAuth()
@@ -576,8 +836,18 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 reminderMinutesBeforeEnd = it.reminderMinutesBeforeEnd
             )
         }
-        if (token != null) {
-            viewModelScope.launch { api.logout(baseUrl, token) }
+        viewModelScope.launch {
+            if (authConfig != null && authConfig.isOidc && (providerMode == AUTH_MODE_OIDC || isJwtToken(token))) {
+                authRegistry.resolve(authConfig).logout(
+                    serverUrl = baseUrl,
+                    config = authConfig,
+                    accessToken = token,
+                    refreshToken = refreshToken
+                )
+            }
+            if (!token.isNullOrBlank() && !isJwtToken(token)) {
+                api.logout(baseUrl, token)
+            }
         }
         PrayerRowWidgetUpdater.updateAll(getApplication())
         DayLandscapeWidgetUpdater.updateAll(getApplication())

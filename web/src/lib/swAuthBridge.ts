@@ -1,8 +1,20 @@
+import type { AuthRequestFormat } from '../types/api';
+
 const DB_NAME = 'salawat_sw_bridge';
 const STORE_NAME = 'session';
 const AUTH_KEY = 'auth';
 
-export interface SwAuthContext {
+export interface SwAuthContextExtras {
+  refreshToken?: string | null;
+  expiresAtMs?: number | null;
+  refreshUrl?: string | null;
+  refreshFormat?: AuthRequestFormat | null;
+  clientId?: string | null;
+  ssoBound?: boolean;
+  sessionTokenUrl?: string | null;
+}
+
+export interface SwAuthContext extends SwAuthContextExtras {
   apiBaseUrl: string;
   authToken: string;
 }
@@ -28,7 +40,11 @@ function openBridgeDb(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function saveSwAuthContext(apiBaseUrl: string, authToken: string): Promise<void> {
+export async function saveSwAuthContext(
+  apiBaseUrl: string,
+  authToken: string,
+  extras?: SwAuthContextExtras
+): Promise<void> {
   const db = await openBridgeDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
@@ -38,6 +54,31 @@ export async function saveSwAuthContext(apiBaseUrl: string, authToken: string): 
       const record: SwAuthContext = {
         apiBaseUrl: apiBaseUrl.replace(/\/+$/, ''),
         authToken,
+        refreshToken:
+          typeof extras?.refreshToken === 'string' && extras.refreshToken.trim()
+            ? extras.refreshToken.trim()
+            : null,
+        expiresAtMs:
+          typeof extras?.expiresAtMs === 'number' && Number.isFinite(extras.expiresAtMs)
+            ? extras.expiresAtMs
+            : null,
+        refreshUrl:
+          typeof extras?.refreshUrl === 'string' && extras.refreshUrl.trim()
+            ? extras.refreshUrl.trim()
+            : null,
+        refreshFormat:
+          extras?.refreshFormat === 'form' || extras?.refreshFormat === 'json'
+            ? extras.refreshFormat
+            : null,
+        clientId:
+          typeof extras?.clientId === 'string' && extras.clientId.trim()
+            ? extras.clientId.trim()
+            : null,
+        ssoBound: extras?.ssoBound === true,
+        sessionTokenUrl:
+          typeof extras?.sessionTokenUrl === 'string' && extras.sessionTokenUrl.trim()
+            ? extras.sessionTokenUrl.trim()
+            : null,
       };
       store.put(record, AUTH_KEY);
       tx.oncomplete = () => {
@@ -70,6 +111,29 @@ export async function loadSwAuthContext(): Promise<SwAuthContext | null> {
           resolve({
             apiBaseUrl: typeof val.apiBaseUrl === 'string' ? val.apiBaseUrl.replace(/\/+$/, '') : '',
             authToken: val.authToken,
+            refreshToken:
+              typeof val.refreshToken === 'string' && val.refreshToken.trim()
+                ? val.refreshToken.trim()
+                : null,
+            expiresAtMs:
+              typeof val.expiresAtMs === 'number' && Number.isFinite(val.expiresAtMs)
+                ? val.expiresAtMs
+                : null,
+            refreshUrl:
+              typeof val.refreshUrl === 'string' && val.refreshUrl.trim()
+                ? val.refreshUrl.trim()
+                : null,
+            refreshFormat:
+              val.refreshFormat === 'form' || val.refreshFormat === 'json'
+                ? val.refreshFormat
+                : null,
+            clientId:
+              typeof val.clientId === 'string' && val.clientId.trim() ? val.clientId.trim() : null,
+            ssoBound: val.ssoBound === true,
+            sessionTokenUrl:
+              typeof val.sessionTokenUrl === 'string' && val.sessionTokenUrl.trim()
+                ? val.sessionTokenUrl.trim()
+                : null,
           });
         } else {
           resolve(null);

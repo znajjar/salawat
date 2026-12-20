@@ -16,11 +16,15 @@ sealed class GoogleSignInResult {
 }
 
 object GoogleAuthHelper {
-    suspend fun signIn(context: Context): GoogleSignInResult {
-        val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+    suspend fun signIn(
+        context: Context,
+        webClientIdOverride: String? = null
+    ): GoogleSignInResult {
+        val webClientId = webClientIdOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
         if (webClientId.isEmpty()) {
             return GoogleSignInResult.Error(
-                "GOOGLE_WEB_CLIENT_ID is not set in android/local.properties. See README.md for Google OAuth setup."
+                "Google Web Client ID is not configured on the server or in android/local.properties. See README.md for Google OAuth setup."
             )
         }
 

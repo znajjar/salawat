@@ -55,6 +55,7 @@ impl Db {
                 "
                 CREATE TABLE IF NOT EXISTS users (
                     id TEXT PRIMARY KEY,
+                    auth_user_id TEXT,
                     google_sub TEXT UNIQUE NOT NULL,
                     email TEXT,
                     display_name TEXT NOT NULL,
@@ -172,6 +173,18 @@ impl Db {
                 "users",
                 "reminder_minutes_before_end",
                 "INTEGER NOT NULL DEFAULT 15",
+            )?;
+
+            // Backwards-compatible migration for external auth subject linking.
+            Self::ensure_column(conn, "users", "auth_user_id", "TEXT")?;
+
+            conn.execute_batch(
+                "
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_users_auth_user_id
+                    ON users (auth_user_id) WHERE auth_user_id IS NOT NULL;
+                CREATE INDEX IF NOT EXISTS idx_users_email_lower
+                    ON users (lower(email)) WHERE email IS NOT NULL;
+                ",
             )?;
 
             // Backwards-compatible migration for per-user prayer locations on existing databases.

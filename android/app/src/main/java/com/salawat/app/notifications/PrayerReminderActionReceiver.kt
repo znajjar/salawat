@@ -3,6 +3,7 @@ package com.salawat.app.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.salawat.app.auth.TokenManager
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.SessionStore
@@ -34,7 +35,7 @@ class PrayerReminderActionReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val api = ApiClient()
+                val api = ApiClient(TokenManager.getInstance(appContext))
                 val log = api.logPrayer(
                     baseUrl = store.serverUrl,
                     token = token,
