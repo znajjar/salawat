@@ -11,7 +11,13 @@ import {
   X,
 } from 'lucide-react';
 import { InstallBanner, ThemeModal } from '../components/ui';
-import { normalizeAuthConfig } from '../lib/auth';
+import {
+  PREPARED_HANDOFF_LAUNCH_GUARD_MS,
+  getPreparedHandoffTimerPlan,
+  isPreparedHandoffUsable,
+  normalizeAuthConfig,
+  type HandoffStartResult,
+} from '../lib/auth';
 import {
   buildGoogleHandoffUrl,
   renderGoogleSignInButton,
@@ -29,15 +35,21 @@ export const SignInScreen: React.FC = () => {
     pendingInviteCode,
     setPendingInviteCode,
     isLoading,
+    isOnline,
     themeMode,
     resolvedTheme,
     setThemeMode,
     showToast,
     openInstallGuide,
+    swNeedRefresh,
+    applySwUpdate,
+    dismissSwUpdate,
     refreshConfig,
     startOidcSignIn,
     signInWithGoogleIdToken,
     signInDev,
+    prepareStandaloneHandoff,
+    activateStandaloneHandoff,
     startStandaloneHandoff,
     cancelStandaloneHandoff,
     handoffSession,
@@ -49,8 +61,15 @@ export const SignInScreen: React.FC = () => {
   const [invitePreview, setInvitePreview] = useState<InvitePreviewResponse | null>(null);
   const [gisFailed, setGisFailed] = useState(false);
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
+  const [preparedHandoff, setPreparedHandoff] = useState<HandoffStartResult | null>(null);
+  const [prepareEpoch, setPrepareEpoch] = useState(0);
 
   const gisHostRef = useRef<HTMLDivElement | null>(null);
+  const preparedHandoffRef = useRef<HandoffStartResult | null>(null);
+  preparedHandoffRef.current = preparedHandoff;
+  const activatingHandoffIdRef = useRef<string | null>(null);
+  const prepareInFlightRef = useRef(false);
+  const prepareRequestIdRef = useRef(0);
 
   const authConfig = useMemo(
     () => (serverConfig ? normalizeAuthConfig(serverConfig) : null),
@@ -71,6 +90,14 @@ export const SignInScreen: React.FC = () => {
   const useExternalPwaHandoff = Boolean(
     isOidcMode && isIosStandalone && authConfig?.features.pwa_handoff
   );
+  const useBuiltinGoogleHandoff = Boolean(
+    !isOidcMode && isIosStandalone && builtinGoogleEnabled
+  );
+  const standaloneHandoffProvider: 'oidc' | 'builtin' | null = useExternalPwaHandoff
+    ? 'oidc'
+    : useBuiltinGoogleHandoff
+      ? 'builtin'
+      : null;
 
   // Fetch invite preview if a pending invite code is waiting
   useEffect(() => {
@@ -92,7 +119,7 @@ export const SignInScreen: React.FC = () => {
     };
   }, [api, pendingInviteCode]);
 
-  // Restore handoff launch URL if a pending handoff session was restored from sessionStorage
+  // Restore handoff launch URL if a pending handoff session was restored from storage
   useEffect(() => {
     if (handoffSession && !handoffUrl) {
       if (handoffSession.loginUrl) {
@@ -100,10 +127,108 @@ export const SignInScreen: React.FC = () => {
       } else if (handoffSession.provider === 'builtin' && googleClientId) {
         setHandoffUrl(buildGoogleHandoffUrl(googleClientId, handoffSession.handoffId));
       }
-    } else if (!handoffSession && handoffUrl) {
-      setHandoffUrl(null);
+    } else if (!handoffSession) {
+      activatingHandoffIdRef.current = null;
+      if (handoffUrl) {
+        setHandoffUrl(null);
+      }
     }
   }, [googleClientId, handoffSession, handoffUrl]);
+
+  // Lazily pre-prepare a pending handoff URL on iOS/iPadOS standalone PWAs so Tap #1
+  // opens Safari / SFSafariViewController synchronously via a native <a target="_blank">
+  // (immune to WebKit's async popup blocker). Polling only starts once clicked.
+  useEffect(() => {
+    if (!standaloneHandoffProvider || handoffSession || !isOnline || !serverConfig) {
+      prepareRequestIdRef.current += 1;
+      prepareInFlightRef.current = false;
+      setPreparedHandoff(null);
+      return;
+    }
+
+    let cancelled = false;
+    let refreshTimer: number | null = null;
+
+    const scheduleTimer = (session: HandoffStartResult) => {
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+      const plan = getPreparedHandoffTimerPlan(session);
+      if (plan.action === 'none') return;
+
+      refreshTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (plan.action === 'expire-only' || document.hidden) {
+          // Do not churn background POST /api/handoff requests while hidden or on short TTLs;
+          // foreground resume or tap fallback will fetch cleanly when needed.
+          setPreparedHandoff(null);
+          return;
+        }
+        setPrepareEpoch((n) => n + 1);
+      }, plan.delayMs);
+    };
+
+    const existing = preparedHandoffRef.current;
+    if (isPreparedHandoffUsable(existing, standaloneHandoffProvider)) {
+      prepareInFlightRef.current = false;
+      scheduleTimer(existing!);
+    } else {
+      const requestId = ++prepareRequestIdRef.current;
+      prepareInFlightRef.current = true;
+      void prepareStandaloneHandoff()
+        .then((session) => {
+          if (cancelled || prepareRequestIdRef.current !== requestId) return;
+          if (
+            session &&
+            isPreparedHandoffUsable(
+              session,
+              standaloneHandoffProvider,
+              Date.now(),
+              PREPARED_HANDOFF_LAUNCH_GUARD_MS
+            )
+          ) {
+            setPreparedHandoff(session);
+            scheduleTimer(session);
+          } else {
+            setPreparedHandoff(null);
+          }
+        })
+        .finally(() => {
+          if (prepareRequestIdRef.current === requestId) {
+            prepareInFlightRef.current = false;
+          }
+        });
+    }
+
+    const handleResume = () => {
+      if (document.hidden || cancelled || prepareInFlightRef.current) return;
+      if (!isPreparedHandoffUsable(preparedHandoffRef.current, standaloneHandoffProvider)) {
+        prepareInFlightRef.current = true;
+        setPreparedHandoff(null);
+        setPrepareEpoch((n) => n + 1);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+
+    return () => {
+      cancelled = true;
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+      }
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
+    };
+  }, [
+    handoffSession,
+    isOnline,
+    prepareEpoch,
+    prepareStandaloneHandoff,
+    serverConfig,
+    standaloneHandoffProvider,
+  ]);
 
   // Render Google Identity Services button ONLY in built-in Google mode on non-standalone browsers
   useEffect(() => {
@@ -145,14 +270,55 @@ export const SignInScreen: React.FC = () => {
   const handleStandaloneHandoffClick = async () => {
     const started = await startStandaloneHandoff();
     if (!started) return;
+    setPreparedHandoff(null);
     setHandoffUrl(started.url);
-    window.open(started.url, '_blank', 'noopener');
+    window.open(started.url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handlePreparedHandoffClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const session = preparedHandoffRef.current;
+    if (!session || isLoading) {
+      e.preventDefault();
+      return;
+    }
+    if (activatingHandoffIdRef.current === session.handoffId) {
+      e.preventDefault();
+      return;
+    }
+    // Guard against tapping an almost-expired link (e.g. device just woke from sleep)
+    if (Date.now() >= session.expiresAtMs - PREPARED_HANDOFF_LAUNCH_GUARD_MS) {
+      e.preventDefault();
+      setPreparedHandoff(null);
+      void handleStandaloneHandoffClick();
+      return;
+    }
+
+    activatingHandoffIdRef.current = session.handoffId;
+    // Persist to localStorage synchronously inside the user gesture and defer unmounting
+    // this <a> by one tick so WebKit never cancels the native target="_blank" navigation.
+    activateStandaloneHandoff(session, { deferStateUpdate: true });
+  };
+
+  const handleInWindowOidcSignIn = () => {
+    cancelStandaloneHandoff();
+    void startOidcSignIn();
   };
 
   const handleDevSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await signInDev(devName, devEmail.trim() || null);
   };
+
+  const readyPreparedHandoff =
+    standaloneHandoffProvider &&
+    isPreparedHandoffUsable(
+      preparedHandoff,
+      standaloneHandoffProvider,
+      Date.now(),
+      PREPARED_HANDOFF_LAUNCH_GUARD_MS
+    )
+      ? preparedHandoff
+      : null;
 
   const activeHandoffUrl =
     handoffUrl ||
@@ -191,6 +357,31 @@ export const SignInScreen: React.FC = () => {
         >
           Pray on time with your siblings and track your monthly score.
         </p>
+
+        {swNeedRefresh && (
+          <div className="status-banner status-banner-update" role="status" style={{ marginBottom: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <RefreshCw size={16} />
+              <span>A new version of Salawat is available.</span>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm btn-pill"
+                onClick={() => void applySwUpdate()}
+              >
+                Reload
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={dismissSwUpdate}
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        )}
 
         <InstallBanner onOpenGuide={openInstallGuide} onNotify={showToast} />
 
@@ -352,8 +543,8 @@ export const SignInScreen: React.FC = () => {
                           color: 'var(--color-on-surface-variant)',
                         }}
                       >
-                        Finish signing in with {handoffProviderLabel} in Safari, then tap{' '}
-                        <strong>Done</strong> in the top-left corner to return here automatically.
+                        Finish signing in with {handoffProviderLabel} in the browser window, then
+                        tap <strong>Done</strong> — or switch back to <strong>Salawat</strong>.
                       </p>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                         {activeHandoffUrl && (
@@ -364,7 +555,7 @@ export const SignInScreen: React.FC = () => {
                             className="btn btn-primary btn-full btn-pill"
                           >
                             <ExternalLink size={16} />
-                            Open {handoffProviderLabel} Sign-In
+                            Continue Sign-In
                           </a>
                         )}
                         <button
@@ -374,22 +565,55 @@ export const SignInScreen: React.FC = () => {
                         >
                           Cancel
                         </button>
+                        {authConfig.features.pkce_web && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-full btn-sm"
+                            onClick={handleInWindowOidcSignIn}
+                            disabled={isLoading}
+                          >
+                            Sign in in this window instead
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-full btn-pill"
-                        onClick={() => void handleStandaloneHandoffClick()}
-                        disabled={isLoading}
-                      >
-                        {isLoading ? <span className="spinner spinner-sm" /> : <LogIn size={17} />}
-                        Sign in with {providerName}
-                      </button>
+                      {readyPreparedHandoff && !isLoading ? (
+                        <a
+                          href={readyPreparedHandoff.loginUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-primary btn-full btn-pill"
+                          onClick={handlePreparedHandoffClick}
+                        >
+                          <LogIn size={17} />
+                          Sign in with {providerName}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-full btn-pill"
+                          onClick={() => void handleStandaloneHandoffClick()}
+                          disabled={isLoading}
+                        >
+                          {isLoading ? <span className="spinner spinner-sm" /> : <LogIn size={17} />}
+                          Sign in with {providerName}
+                        </button>
+                      )}
                       <span className="field-hint" style={{ textAlign: 'center' }}>
-                        Opens {providerName} securely in Safari and returns you to the app.
+                        Opens {providerName} securely in your browser and returns you to Salawat.
                       </span>
+                      {authConfig.features.pkce_web && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm btn-full"
+                          onClick={handleInWindowOidcSignIn}
+                          disabled={isLoading}
+                        >
+                          Sign in in this window instead
+                        </button>
+                      )}
                     </div>
                   )
                 ) : (
@@ -421,8 +645,8 @@ export const SignInScreen: React.FC = () => {
                       </div>
                     </div>
                     <p style={{ margin: 0, fontSize: 13.5, color: 'var(--color-on-surface-variant)' }}>
-                      Finish signing in with Google in Safari, then tap <strong>Done</strong> in the
-                      top-left corner to return here automatically.
+                      Finish signing in with Google in the browser window, then tap{' '}
+                      <strong>Done</strong> — or switch back to <strong>Salawat</strong>.
                     </p>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {activeHandoffUrl && (
@@ -433,7 +657,7 @@ export const SignInScreen: React.FC = () => {
                           className="btn btn-primary btn-full btn-pill"
                         >
                           <ExternalLink size={16} />
-                          Open Google Sign-In
+                          Continue Sign-In
                         </a>
                       )}
                       <button
@@ -447,17 +671,29 @@ export const SignInScreen: React.FC = () => {
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-full btn-pill"
-                      onClick={() => void handleStandaloneHandoffClick()}
-                      disabled={isLoading}
-                    >
-                      {isLoading ? <span className="spinner spinner-sm" /> : null}
-                      Sign in with Google
-                    </button>
+                    {readyPreparedHandoff && !isLoading ? (
+                      <a
+                        href={readyPreparedHandoff.loginUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-primary btn-full btn-pill"
+                        onClick={handlePreparedHandoffClick}
+                      >
+                        Sign in with Google
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-full btn-pill"
+                        onClick={() => void handleStandaloneHandoffClick()}
+                        disabled={isLoading}
+                      >
+                        {isLoading ? <span className="spinner spinner-sm" /> : null}
+                        Sign in with Google
+                      </button>
+                    )}
                     <span className="field-hint" style={{ textAlign: 'center' }}>
-                      Opens Google securely in Safari and returns you to the app.
+                      Opens Google securely in your browser and returns you to Salawat.
                     </span>
                   </div>
                 )

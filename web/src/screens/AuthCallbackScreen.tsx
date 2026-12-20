@@ -4,9 +4,9 @@ import { UserAvatar } from '../components/ui';
 import {
   clearPkceTransaction,
   exchangeOidcPkceCallback,
+  executeBuiltinGoogleCallback,
   type AuthCallbackResult,
 } from '../lib/auth';
-import { parseAuthCallbackLocation } from '../lib/googleAuth';
 import { useApp } from '../state/AppContext';
 import type { UserDto } from '../types/api';
 import './EntryScreens.css';
@@ -20,12 +20,17 @@ export const AuthCallbackScreen: React.FC = () => {
   const {
     api,
     authManager,
+    platform,
     refreshConfig,
     completeSessionFromTokens,
+    cancelStandaloneHandoff,
     clearAuthCallbackRoute,
   } = useApp();
   const [status, setStatus] = useState<CallbackState>({ kind: 'loading' });
+  const [continuingInSafari, setContinuingInSafari] = useState(false);
+  const [continueError, setContinueError] = useState<string | null>(null);
   const startedRef = useRef(false);
+  const pendingIdTokenRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -65,54 +70,64 @@ export const AuthCallbackScreen: React.FC = () => {
         const provider = authManager.getProvider();
 
         let result: AuthCallbackResult;
+        let handoffFallbackIdToken: string | null = null;
 
         if (authCode) {
           // OAuth2 / OIDC PKCE or custom authorization-code provider
           if (provider && provider.id !== 'builtin') {
-            result = await provider.handleCallback({ search: rawSearch, hash: rawHash });
+            result = await provider.handleCallback({
+              search: rawSearch,
+              hash: rawHash,
+              isStandalone: platform.isStandalone,
+            });
           } else {
             result = await exchangeOidcPkceCallback({ search: rawSearch, hash: rawHash });
           }
         } else if (idToken) {
-          // Built-in Google implicit ID-token redirect or iOS standalone PWA handoff
+          // Built-in Google implicit ID-token redirect or iOS/iPadOS standalone PWA handoff.
+          // When platform.isStandalone === true, authenticate directly into the standalone PWA
+          // instead of calling /complete and stranding the user on a fullscreen "Tap Done" card.
           if (provider && provider.id === 'builtin') {
-            result = await provider.handleCallback({ search: rawSearch, hash: rawHash });
+            result = await provider.handleCallback({
+              search: rawSearch,
+              hash: rawHash,
+              isStandalone: platform.isStandalone,
+            });
+            if (result.kind === 'handoff-complete') {
+              handoffFallbackIdToken = idToken;
+            }
           } else {
-            const parsed = parseAuthCallbackLocation(rawHash, rawSearch);
-            if (!parsed.idToken) {
-              throw new Error('No sign-in credentials were returned. Please try signing in again.');
-            }
-            if (!parsed.handoffId && !parsed.isValidRedirectState) {
-              throw new Error('Sign-in verification state mismatch. Please start sign-in again.');
-            }
-            if (parsed.handoffId) {
-              const res = await api.completeAuthHandoff(parsed.handoffId, parsed.idToken);
-              result = { kind: 'handoff-complete', user: res.user };
+            const executed = await executeBuiltinGoogleCallback({
+              api,
+              hash: rawHash,
+              search: rawSearch,
+              isStandalone: platform.isStandalone,
+            });
+            if (executed.kind === 'handoff-complete') {
+              handoffFallbackIdToken = executed.idToken;
+              result = { kind: 'handoff-complete', user: executed.user };
             } else {
-              const auth = await api.authGoogle(parsed.idToken);
-              result = {
-                kind: 'authenticated',
-                tokens: {
-                  accessToken: auth.token,
-                  refreshToken: null,
-                  expiresAtMs: null,
-                  provider: 'builtin',
-                  user: auth.user,
-                },
-              };
+              result = { kind: 'authenticated', tokens: executed.tokens };
             }
           }
         } else if (provider && provider.id !== 'oidc' && provider.id !== 'builtin') {
           // Custom registered AuthProvider with provider-specific callback parameters
-          result = await provider.handleCallback({ search: rawSearch, hash: rawHash });
+          result = await provider.handleCallback({
+            search: rawSearch,
+            hash: rawHash,
+            isStandalone: platform.isStandalone,
+          });
         } else {
           throw new Error('No sign-in credentials were returned. Please try signing in again.');
         }
 
         if (result.kind === 'authenticated') {
+          pendingIdTokenRef.current = null;
           await completeSessionFromTokens(result.tokens);
+          cancelStandaloneHandoff();
           clearAuthCallbackRoute();
         } else {
+          pendingIdTokenRef.current = handoffFallbackIdToken;
           setStatus({ kind: 'handoff-complete', user: result.user });
         }
       } catch (err) {
@@ -125,7 +140,47 @@ export const AuthCallbackScreen: React.FC = () => {
         });
       }
     })();
-  }, [api, authManager, clearAuthCallbackRoute, completeSessionFromTokens, refreshConfig]);
+  }, [
+    api,
+    authManager,
+    cancelStandaloneHandoff,
+    clearAuthCallbackRoute,
+    completeSessionFromTokens,
+    platform.isStandalone,
+    refreshConfig,
+  ]);
+
+  const handleContinueInSafari = async () => {
+    if (continuingInSafari) return;
+    const idToken = pendingIdTokenRef.current;
+    if (!idToken) {
+      clearAuthCallbackRoute();
+      return;
+    }
+
+    setContinuingInSafari(true);
+    setContinueError(null);
+    try {
+      const auth = await api.authGoogle(idToken);
+      pendingIdTokenRef.current = null;
+      await completeSessionFromTokens({
+        accessToken: auth.token,
+        refreshToken: null,
+        expiresAtMs: null,
+        provider: 'builtin',
+        ssoBound: '0',
+        user: auth.user,
+      });
+      clearAuthCallbackRoute();
+    } catch (err) {
+      setContinuingInSafari(false);
+      setContinueError(
+        err instanceof Error
+          ? err.message
+          : 'Could not sign in to Safari. Please try signing in again.'
+      );
+    }
+  };
 
   return (
     <div className="entry-page">
@@ -168,18 +223,44 @@ export const AuthCallbackScreen: React.FC = () => {
                   Signed in as {status.user.display_name}!
                 </h1>
                 <p style={{ margin: '8px 0 0', fontSize: 15, color: 'var(--color-on-surface-variant)' }}>
-                  Tap <strong>Done</strong> at the top of this window to return to{' '}
-                  <strong>Salawat</strong>.
+                  Tap <strong>Done</strong> at the top of this window — or switch back to the{' '}
+                  <strong>Salawat</strong> app.
                 </p>
               </div>
 
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={clearAuthCallbackRoute}
-              >
-                Continue in Safari instead
-              </button>
+              {continueError && (
+                <p className="text-error" role="alert" style={{ margin: 0, fontSize: 13.5 }}>
+                  {continueError}
+                </p>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-full"
+                  onClick={() => void handleContinueInSafari()}
+                  disabled={continuingInSafari}
+                >
+                  {continuingInSafari ? (
+                    <>
+                      <span className="spinner spinner-sm" aria-hidden="true" />
+                      Continuing in Safari…
+                    </>
+                  ) : (
+                    'Continue in Safari instead'
+                  )}
+                </button>
+
+                {continueError && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-full"
+                    onClick={clearAuthCallbackRoute}
+                  >
+                    Back to Sign In
+                  </button>
+                )}
+              </div>
             </>
           )}
 

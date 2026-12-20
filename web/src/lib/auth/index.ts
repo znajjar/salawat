@@ -1,5 +1,6 @@
 export {
   AuthManager,
+  PENDING_HANDOFF_STORAGE_KEY,
   listRegisteredAuthProviders,
   loadPendingHandoff,
   normalizeAuthConfig,
@@ -11,6 +12,17 @@ export {
   type AuthManagerOptions,
 } from './authManager';
 export { BuiltinGoogleProvider } from './builtinGoogleProvider';
+export {
+  PREPARED_HANDOFF_LAUNCH_GUARD_MS,
+  PREPARED_HANDOFF_MIN_REMAINING_MS,
+  decideBuiltinGoogleCallback,
+  executeBuiltinGoogleCallback,
+  getPreparedHandoffTimerPlan,
+  isPreparedHandoffUsable,
+  type BuiltinGoogleCallbackDecision,
+  type BuiltinGoogleCallbackExecutionResult,
+  type PreparedHandoffTimerPlan,
+} from './callbackHandler';
 export {
   ExternalOidcProvider,
   exchangeOidcPkceCallback,

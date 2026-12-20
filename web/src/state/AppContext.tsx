@@ -11,6 +11,7 @@ import { ApiClient, ApiError } from '../lib/api';
 import {
   AuthManager,
   SessionLifecycleSync,
+  clearPkceTransaction,
   loadPendingHandoff,
   normalizeAuthConfig,
   savePendingHandoff,
@@ -171,6 +172,11 @@ export interface AppContextValue {
   startOidcSignIn: () => Promise<void>;
   signInWithGoogleIdToken: (idToken: string) => Promise<boolean>;
   signInDev: (displayName: string, email?: string | null) => Promise<boolean>;
+  prepareStandaloneHandoff: () => Promise<HandoffStartResult | null>;
+  activateStandaloneHandoff: (
+    session: HandoffStartResult,
+    options?: { deferStateUpdate?: boolean }
+  ) => void;
   startStandaloneHandoff: () => Promise<{ url: string; handoffId: string } | null>;
   cancelStandaloneHandoff: () => void;
   startStandaloneGoogleHandoff: () => Promise<{ url: string; handoffId: string } | null>;
@@ -336,6 +342,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   serverConfigRef.current = serverConfig;
   const openGroupRef = useRef<(groupId: string, silent?: boolean) => Promise<void>>(async () => {});
   const recoveringGroupIdRef = useRef<string | null>(null);
+  const pendingDeferredHandoffIdRef = useRef<string | null>(null);
   const sessionSyncRef = useRef<SessionLifecycleSync | null>(null);
   const completeSessionFromTokensRef = useRef<(tokens: AuthSessionTokens) => Promise<UserDto>>(
     async () => {
@@ -371,6 +378,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const handleUnauthorized = useCallback(() => {
+    pendingDeferredHandoffIdRef.current = null;
     clearAuthStorage();
     void clearSwAuthContext();
     sessionSyncRef.current?.reset();
@@ -717,10 +725,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const effectiveTz = user.location?.timezone || deviceTz;
       const today = getTodayInTimezone(effectiveTz);
 
+      pendingDeferredHandoffIdRef.current = null;
+      savePendingHandoff(null);
+      setHandoffSession(null);
       setCurrentUser(user);
       setGroups(userGroups);
       setSelectedDate(today);
       setIsLoading(false);
+      clearAuthCallbackRoute();
       showToast(`Welcome, ${user.display_name}`);
 
       void loadSchedule(today, true);
@@ -741,6 +753,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [
       api,
       authManager,
+      clearAuthCallbackRoute,
       deviceTz,
       joinInviteInput,
       loadSchedule,
@@ -815,7 +828,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       if (!token) {
-        void clearSwAuthContext();
+        if (!getAuthToken()) {
+          void clearSwAuthContext();
+        }
         if (!cancelled) setIsBootstrapping(false);
         return;
       }
@@ -981,7 +996,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // iOS/iPadOS Standalone OAuth Handoff poller (supports both OIDC and built-in Google)
   useEffect(() => {
-    if (!handoffSession || currentUser) return;
+    if (!handoffSession || currentUser || isAuthCallbackRoute || isBootstrapping) return;
 
     let cancelled = false;
     let inFlight = false;
@@ -1045,7 +1060,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('focus', handleResume);
     };
-  }, [authManager, completeSessionFromTokens, currentUser, handoffSession, showToast]);
+  }, [
+    authManager,
+    completeSessionFromTokens,
+    currentUser,
+    handoffSession,
+    isAuthCallbackRoute,
+    isBootstrapping,
+    showToast,
+  ]);
 
   const startOidcSignIn = useCallback(async () => {
     setIsLoading(true);
@@ -1107,7 +1130,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [api, completeSessionFromTokens, showToast]
   );
 
+  const prepareStandaloneHandoff = useCallback(async (): Promise<HandoffStartResult | null> => {
+    try {
+      return await authManager.prepareHandoff();
+    } catch {
+      return null;
+    }
+  }, [authManager]);
+
+  const activateStandaloneHandoff = useCallback(
+    (session: HandoffStartResult, options?: { deferStateUpdate?: boolean }) => {
+      // Persist synchronously inside the click gesture so iOS/iPadOS background eviction
+      // cannot lose the handoff session even if Safari opens immediately.
+      setAutoSsoSuppressed(false);
+      savePendingHandoff(session);
+      if (options?.deferStateUpdate) {
+        pendingDeferredHandoffIdRef.current = session.handoffId;
+        window.setTimeout(() => {
+          if (
+            currentUserRef.current ||
+            pendingDeferredHandoffIdRef.current !== session.handoffId
+          ) {
+            return;
+          }
+          pendingDeferredHandoffIdRef.current = null;
+          setHandoffSession(session);
+        }, 0);
+      } else {
+        pendingDeferredHandoffIdRef.current = null;
+        setHandoffSession(session);
+      }
+    },
+    []
+  );
+
   const startStandaloneHandoff = useCallback(async () => {
+    pendingDeferredHandoffIdRef.current = null;
     setIsLoading(true);
     try {
       const session = await authManager.startHandoff();
@@ -1126,6 +1184,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [authManager, showToast]);
 
   const cancelStandaloneHandoff = useCallback(() => {
+    pendingDeferredHandoffIdRef.current = null;
     savePendingHandoff(null);
     setHandoffSession(null);
   }, []);
@@ -1145,8 +1204,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await authManager.logout();
     }
 
-    // 4. Clear pending handoff, local storage, SW bridge, and React state
+    // 4. Clear pending handoff, PKCE transaction, local storage, SW bridge, and React state
+    pendingDeferredHandoffIdRef.current = null;
     savePendingHandoff(null);
+    clearPkceTransaction();
     setHandoffSession(null);
     handleUnauthorized();
     showToast('Signed out');
@@ -2060,6 +2121,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       startOidcSignIn,
       signInWithGoogleIdToken,
       signInDev,
+      prepareStandaloneHandoff,
+      activateStandaloneHandoff,
       startStandaloneHandoff,
       cancelStandaloneHandoff,
       startStandaloneGoogleHandoff: startStandaloneHandoff,
@@ -2096,6 +2159,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [
       activeGroup,
       activeTab,
+      activateStandaloneHandoff,
       api,
       apiBaseUrl,
       authManager,
@@ -2136,6 +2200,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingInviteCode,
       pendingTimePickerRequest,
       platform,
+      prepareStandaloneHandoff,
       refreshActiveGroup,
       refreshConfig,
       refreshGroups,

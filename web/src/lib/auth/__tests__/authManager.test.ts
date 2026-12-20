@@ -15,16 +15,19 @@ import {
 } from '../../storage';
 import {
   AuthManager,
+  PENDING_HANDOFF_STORAGE_KEY,
+  loadPendingHandoff,
   normalizeAuthConfig,
   registerAuthProvider,
   resetAuthProviderRegistry,
   resolveAuthProvider,
+  savePendingHandoff,
   unregisterAuthProvider,
 } from '../authManager';
 import { BuiltinGoogleProvider } from '../builtinGoogleProvider';
 import { ExternalOidcProvider } from '../externalOidcProvider';
-import { base64UrlEncode } from '../pkce';
-import { AuthRefreshError, type AuthProvider } from '../types';
+import { base64UrlEncode, loadPkceTransaction, savePkceTransaction } from '../pkce';
+import { AuthRefreshError, type AuthProvider, type HandoffStartResult } from '../types';
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -993,5 +996,178 @@ describe('AuthManager Cookie-SSO renewal, ssoBound tracking & probeAndBindCookie
     expect((capturedInit?.headers as Record<string, string>).Authorization).toBe(`Bearer ${jwt}`);
     expect(JSON.parse(String(capturedInit?.body))).toEqual({ refresh_token: 'rt-1' });
     expect(isAutoSsoSuppressed()).toBe(false);
+  });
+});
+
+describe('Standalone PWA handoff persistence (localStorage + fallback), prepareHandoff & logout cleanup', () => {
+  beforeEach(() => {
+    resetAuthProviderRegistry();
+    vi.stubGlobal('localStorage', createMemoryStorage());
+    vi.stubGlobal('sessionStorage', createMemoryStorage());
+  });
+
+  afterEach(() => {
+    resetAuthProviderRegistry();
+    vi.unstubAllGlobals();
+  });
+
+  const sampleHandoff = (expiresAtMs: number): HandoffStartResult => ({
+    handoffId: 'ho-ipad-1',
+    pollSecret: 'secret-xyz',
+    loginUrl: 'https://auth.example.com/login?handoff=ho-ipad-1',
+    expiresAtMs,
+    provider: 'oidc',
+    handoffUrl: 'https://auth.example.com/api/handoff',
+  });
+
+  it('persists salawat_oauth_handoff in localStorage, survives sessionStorage eviction, expires cleanly, and clears both storages', () => {
+    const now = 1_700_000_000_000;
+    const session = sampleHandoff(now + 300_000);
+
+    savePendingHandoff(session);
+    expect(localStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).not.toBeNull();
+    expect(sessionStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).toBeNull();
+
+    // Simulate iPadOS evicting the backgrounded PWA (sessionStorage wiped)
+    sessionStorage.clear();
+    expect(loadPendingHandoff(now + 60_000)).toEqual(session);
+
+    // At or past expiresAtMs -> returns null and cleans up localStorage
+    expect(loadPendingHandoff(now + 300_000)).toBeNull();
+    expect(localStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).toBeNull();
+
+    // Clearing removes from both localStorage and any legacy sessionStorage copy
+    savePendingHandoff(session);
+    sessionStorage.setItem(PENDING_HANDOFF_STORAGE_KEY, JSON.stringify(session));
+    savePendingHandoff(null);
+    expect(localStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).toBeNull();
+  });
+
+  it('falls back to sessionStorage when localStorage throws and migrates legacy sessionStorage entries', () => {
+    const now = 1_700_000_000_000;
+    const session = sampleHandoff(now + 300_000);
+
+    // Legacy sessionStorage entry (including older expiresAt field shape)
+    sessionStorage.setItem(
+      PENDING_HANDOFF_STORAGE_KEY,
+      JSON.stringify({
+        handoffId: 'ho-legacy',
+        pollSecret: 'sec-legacy',
+        expiresAt: now + 120_000,
+      })
+    );
+    expect(loadPendingHandoff(now + 10_000)).toEqual({
+      handoffId: 'ho-legacy',
+      pollSecret: 'sec-legacy',
+      loginUrl: '',
+      expiresAtMs: now + 120_000,
+      provider: 'builtin',
+      handoffUrl: undefined,
+    });
+
+    // Expired legacy entry is removed
+    expect(loadPendingHandoff(now + 120_000)).toBeNull();
+    expect(sessionStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).toBeNull();
+
+    // Saving to localStorage cleans up any stale legacy sessionStorage entry
+    sessionStorage.setItem(PENDING_HANDOFF_STORAGE_KEY, JSON.stringify(session));
+    savePendingHandoff(session);
+    expect(localStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).not.toBeNull();
+    expect(sessionStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).toBeNull();
+
+    // Throwing localStorage falls back cleanly to sessionStorage
+    const throwingLocalStorage: Storage = {
+      get length() {
+        return 0;
+      },
+      clear() {
+        throw new Error('QuotaExceededError');
+      },
+      getItem() {
+        throw new Error('SecurityError');
+      },
+      key() {
+        return null;
+      },
+      removeItem() {
+        throw new Error('SecurityError');
+      },
+      setItem() {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    vi.stubGlobal('localStorage', throwingLocalStorage);
+
+    savePendingHandoff(session);
+    expect(sessionStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).not.toBeNull();
+    expect(loadPendingHandoff(now + 10_000)).toEqual(session);
+
+    // Expiry cleanup still works in fallback storage
+    expect(loadPendingHandoff(now + 300_000)).toBeNull();
+    expect(sessionStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).toBeNull();
+
+    // Clear removes from fallback storage even when localStorage throws
+    savePendingHandoff(session);
+    savePendingHandoff(null);
+    expect(sessionStorage.getItem(PENDING_HANDOFF_STORAGE_KEY)).toBeNull();
+  });
+
+  it('prepareHandoff preserves salawat_suppress_auto_sso while startHandoff clears it, and logout cleans up handoff + PKCE state', async () => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target === 'https://auth.example.com/api/handoff' && init?.method === 'POST') {
+        return jsonResponse({
+          handoff_id: 'ho-prep',
+          poll_secret: 'sec-prep',
+          login_url: 'https://auth.example.com/login?handoff=ho-prep',
+          expires_in_seconds: 300,
+        });
+      }
+      if (target === 'https://auth.example.com/api/auth/logout') {
+        return jsonResponse({ ok: true });
+      }
+      throw new Error(`Unexpected URL ${target}`);
+    });
+
+    const manager = new AuthManager({
+      apiBaseUrl: 'https://api.example.com',
+      fetchImpl: fetchMock as typeof fetch,
+    });
+    const api = new ApiClient({
+      baseUrl: 'https://api.example.com',
+      getToken: () => manager.getValidAccessToken(),
+      fetchImpl: fetchMock as typeof fetch,
+    });
+    manager.setApi(api);
+    manager.setConfig(SAMPLE_OIDC_CONFIG);
+
+    // Background prefetch after sign-out must NOT clear auto-SSO suppression
+    setAutoSsoSuppressed(true);
+    const prepared = await manager.prepareHandoff();
+    expect(prepared.handoffId).toBe('ho-prep');
+    expect(isAutoSsoSuppressed()).toBe(true);
+
+    // Explicit startHandoff clears auto-SSO suppression
+    await manager.startHandoff();
+    expect(isAutoSsoSuppressed()).toBe(false);
+
+    // Logout removes any persisted handoff and PKCE transaction
+    const now = Date.now();
+    savePendingHandoff(sampleHandoff(now + 300_000));
+    savePkceTransaction({
+      state: 'st-logout',
+      codeVerifier: 'ver-logout',
+      redirectUri: 'https://app.example.com/auth/callback',
+      tokenUrl: 'https://auth.example.com/oauth/token',
+      tokenRequestFormat: 'form',
+      clientId: 'salawat-web',
+      createdAtMs: now,
+    });
+
+    await manager.logout();
+    expect(loadPendingHandoff(now)).toBeNull();
+    expect(loadPkceTransaction(now)).toBeNull();
+    expect(isAutoSsoSuppressed()).toBe(true);
   });
 });

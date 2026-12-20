@@ -34,8 +34,9 @@ export interface AuthSessionTokens {
 
 /**
  * Persisted OAuth2 PKCE (RFC 7636 S256) authorization transaction stored in
- * `sessionStorage` before redirecting out to the identity provider so
- * `/auth/callback` can complete code exchange even if `serverConfig` is null on mount.
+ * `localStorage` (with `sessionStorage` fallback) before redirecting out to the
+ * identity provider so `/auth/callback` can complete code exchange even if
+ * `serverConfig` is null on mount or iPadOS evicts the backgrounded PWA.
  */
 export interface PkceTransaction {
   state: string;
@@ -142,7 +143,11 @@ export interface AuthProvider {
   startSignIn(options?: { redirectUri?: string }): Promise<void>;
 
   /** Processes an OAuth/OIDC redirect callback at `/auth/callback`. */
-  handleCallback(params: { search: string; hash: string }): Promise<AuthCallbackResult>;
+  handleCallback(params: {
+    search: string;
+    hash: string;
+    isStandalone?: boolean;
+  }): Promise<AuthCallbackResult>;
 
   /** Optional: initializes an iOS/iPadOS standalone PWA handoff session. */
   startHandoff?(): Promise<HandoffStartResult>;

@@ -152,7 +152,7 @@ describe('PKCE & JWT utilities', () => {
     expect(computeExpiresAtMs(undefined, 'a'.repeat(64), now)).toBeNull();
   });
 
-  it('persists, loads, expires, and clears PKCE transactions in sessionStorage', () => {
+  it('persists, loads, expires, and clears PKCE transactions in localStorage (surviving sessionStorage eviction)', () => {
     const now = 1_700_000_000_000;
     const tx = {
       state: 'state-123',
@@ -165,15 +165,88 @@ describe('PKCE & JWT utilities', () => {
     };
 
     savePkceTransaction(tx);
+    expect(localStorage.getItem(PKCE_TX_STORAGE_KEY)).not.toBeNull();
+    expect(sessionStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
+
+    // Simulate iPadOS evicting the backgrounded PWA (sessionStorage wiped)
+    sessionStorage.clear();
     expect(loadPkceTransaction(now + 60_000)).toEqual(tx);
 
-    // Expired after 15 minutes
+    // Expired after 15 minutes -> returns null and cleans up localStorage
+    expect(loadPkceTransaction(now + 16 * 60_000)).toBeNull();
+    expect(localStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
+
+    // Clearing removes from both localStorage and any legacy sessionStorage copy
+    savePkceTransaction(tx);
+    sessionStorage.setItem(PKCE_TX_STORAGE_KEY, JSON.stringify(tx));
+    clearPkceTransaction();
+    expect(localStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
+    expect(loadPkceTransaction(now)).toBeNull();
+  });
+
+  it('falls back gracefully to sessionStorage when localStorage throws and migrates legacy sessionStorage entries', () => {
+    const now = 1_700_000_000_000;
+    const tx = {
+      state: 'state-fallback',
+      codeVerifier: 'verifier-fallback',
+      redirectUri: 'https://app.example.com/auth/callback',
+      tokenUrl: 'https://auth.example.com/oauth/token',
+      tokenRequestFormat: 'json' as const,
+      clientId: 'salawat-web',
+      createdAtMs: now,
+    };
+
+    // 1. Legacy sessionStorage migration when localStorage is empty
+    sessionStorage.setItem(PKCE_TX_STORAGE_KEY, JSON.stringify(tx));
+    expect(loadPkceTransaction(now + 30_000)).toEqual(tx);
+
+    // Expired legacy sessionStorage entry is cleaned up
     expect(loadPkceTransaction(now + 16 * 60_000)).toBeNull();
     expect(sessionStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
 
+    // Saving a new transaction to localStorage removes any stale legacy sessionStorage copy
+    sessionStorage.setItem(PKCE_TX_STORAGE_KEY, JSON.stringify({ ...tx, state: 'stale' }));
+    savePkceTransaction(tx);
+    expect(localStorage.getItem(PKCE_TX_STORAGE_KEY)).not.toBeNull();
+    expect(sessionStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
+
+    // 2. Graceful fallback to sessionStorage when localStorage throws
+    const throwingLocalStorage: Storage = {
+      get length() {
+        return 0;
+      },
+      clear() {
+        throw new Error('QuotaExceededError');
+      },
+      getItem() {
+        throw new Error('SecurityError');
+      },
+      key() {
+        return null;
+      },
+      removeItem() {
+        throw new Error('SecurityError');
+      },
+      setItem() {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    vi.stubGlobal('localStorage', throwingLocalStorage);
+
+    savePkceTransaction(tx);
+    expect(sessionStorage.getItem(PKCE_TX_STORAGE_KEY)).not.toBeNull();
+    expect(loadPkceTransaction(now + 10_000)).toEqual(tx);
+
+    // Expiry cleanup still works in fallback storage
+    expect(loadPkceTransaction(now + 16 * 60_000)).toBeNull();
+    expect(sessionStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
+
+    // Clear removes from fallback storage even when localStorage throws
     savePkceTransaction(tx);
     clearPkceTransaction();
-    expect(loadPkceTransaction(now)).toBeNull();
+    expect(sessionStorage.getItem(PKCE_TX_STORAGE_KEY)).toBeNull();
   });
 });
 

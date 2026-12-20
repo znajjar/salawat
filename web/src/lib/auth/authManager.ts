@@ -20,7 +20,7 @@ import {
 import { clearSwAuthContext, saveSwAuthContext } from '../swAuthBridge';
 import { BuiltinGoogleProvider } from './builtinGoogleProvider';
 import { ExternalOidcProvider, pollExternalHandoff } from './externalOidcProvider';
-import { parseJwtExpiryMs, parseJwtSubject } from './pkce';
+import { clearPkceTransaction, parseJwtExpiryMs, parseJwtSubject } from './pkce';
 import { mintCookieSsoToken } from './refresh';
 import {
   AuthRefreshError,
@@ -33,7 +33,7 @@ import {
   type HandoffStartResult,
 } from './types';
 
-const PENDING_HANDOFF_KEY = 'salawat_oauth_handoff';
+export const PENDING_HANDOFF_STORAGE_KEY = 'salawat_oauth_handoff';
 const PROACTIVE_REFRESH_WINDOW_MS = 60_000;
 
 /**
@@ -182,24 +182,32 @@ export function resolveAuthProvider(
 
 // --- Unified Pending Standalone PWA Handoff Persistence ---
 
-export function savePendingHandoff(session: HandoffStartResult | null): void {
+function safeRemoveStorageKey(storage: Storage | undefined, key: string): void {
   try {
-    if (typeof sessionStorage === 'undefined') return;
-    if (!session) {
-      sessionStorage.removeItem(PENDING_HANDOFF_KEY);
-    } else {
-      sessionStorage.setItem(PENDING_HANDOFF_KEY, JSON.stringify(session));
-    }
+    storage?.removeItem(key);
   } catch {
-    // Non-fatal
+    // Non-fatal in restricted storage modes
   }
 }
 
-export function loadPendingHandoff(nowMs: number = Date.now()): HandoffStartResult | null {
+function getLocalStorage(): Storage | undefined {
   try {
-    if (typeof sessionStorage === 'undefined') return null;
-    const raw = sessionStorage.getItem(PENDING_HANDOFF_KEY);
-    if (!raw) return null;
+    return typeof localStorage !== 'undefined' ? localStorage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getSessionStorage(): Storage | undefined {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parsePendingHandoff(raw: string, nowMs: number): HandoffStartResult | null {
+  try {
     const parsed = JSON.parse(raw) as Partial<HandoffStartResult> & { expiresAt?: number };
     const expiresAtMs =
       typeof parsed.expiresAtMs === 'number'
@@ -208,7 +216,6 @@ export function loadPendingHandoff(nowMs: number = Date.now()): HandoffStartResu
           ? parsed.expiresAt
           : 0;
     if (!parsed?.handoffId || !parsed?.pollSecret || nowMs >= expiresAtMs) {
-      sessionStorage.removeItem(PENDING_HANDOFF_KEY);
       return null;
     }
     const provider =
@@ -226,6 +233,80 @@ export function loadPendingHandoff(nowMs: number = Date.now()): HandoffStartResu
   } catch {
     return null;
   }
+}
+
+/**
+ * Persists (or clears when `null`) a pending standalone PWA handoff session in
+ * `localStorage` so it survives iOS/iPadOS background PWA eviction while the user
+ * signs in via Safari, falling back gracefully to `sessionStorage` if `localStorage`
+ * throws or is unavailable.
+ */
+export function savePendingHandoff(session: HandoffStartResult | null): void {
+  const local = getLocalStorage();
+  const sessionStore = getSessionStorage();
+
+  if (!session) {
+    safeRemoveStorageKey(local, PENDING_HANDOFF_STORAGE_KEY);
+    safeRemoveStorageKey(sessionStore, PENDING_HANDOFF_STORAGE_KEY);
+    return;
+  }
+
+  const serialized = JSON.stringify(session);
+  if (local) {
+    try {
+      local.setItem(PENDING_HANDOFF_STORAGE_KEY, serialized);
+      // Clear any legacy sessionStorage entry so only one authoritative copy remains
+      safeRemoveStorageKey(sessionStore, PENDING_HANDOFF_STORAGE_KEY);
+      return;
+    } catch {
+      // Fall back to sessionStorage below
+    }
+  }
+
+  if (sessionStore) {
+    try {
+      sessionStore.setItem(PENDING_HANDOFF_STORAGE_KEY, serialized);
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
+/**
+ * Loads the pending standalone PWA handoff session from `localStorage` (falling
+ * back to any legacy/fallback `sessionStorage` entry), returning `null` and
+ * clearing the stored key if missing, malformed, or expired.
+ */
+export function loadPendingHandoff(nowMs: number = Date.now()): HandoffStartResult | null {
+  const local = getLocalStorage();
+  if (local) {
+    try {
+      const raw = local.getItem(PENDING_HANDOFF_STORAGE_KEY);
+      if (raw) {
+        const parsed = parsePendingHandoff(raw, nowMs);
+        if (parsed) return parsed;
+        safeRemoveStorageKey(local, PENDING_HANDOFF_STORAGE_KEY);
+      }
+    } catch {
+      // Fall through to sessionStorage fallback
+    }
+  }
+
+  const sessionStore = getSessionStorage();
+  if (sessionStore) {
+    try {
+      const raw = sessionStore.getItem(PENDING_HANDOFF_STORAGE_KEY);
+      if (raw) {
+        const parsed = parsePendingHandoff(raw, nowMs);
+        if (parsed) return parsed;
+        safeRemoveStorageKey(sessionStore, PENDING_HANDOFF_STORAGE_KEY);
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 // --- AuthManager (Registry + Single-Flight Refresh + Canonical Hydration) ---
@@ -590,6 +671,18 @@ export class AuthManager {
     await provider.startSignIn(options);
   }
 
+  /**
+   * Lazily creates a standalone PWA handoff session for a synchronous `<a target="_blank">`
+   * launch link without starting polling or mutating `salawat_suppress_auto_sso`.
+   */
+  async prepareHandoff(): Promise<HandoffStartResult> {
+    const provider = this.getProvider();
+    if (!provider?.startHandoff) {
+      throw new Error('Standalone PWA sign-in handoff is not supported by the active provider.');
+    }
+    return provider.startHandoff();
+  }
+
   async startHandoff(): Promise<HandoffStartResult> {
     const provider = this.getProvider();
     if (!provider?.startHandoff) {
@@ -799,5 +892,8 @@ export class AuthManager {
     if (this.api && isLegacySession && provider?.id !== 'builtin') {
       await this.api.logout(false);
     }
+
+    savePendingHandoff(null);
+    clearPkceTransaction();
   }
 }

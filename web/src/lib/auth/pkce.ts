@@ -140,31 +140,32 @@ export function computeExpiresAtMs(
   return parseJwtExpiryMs(accessToken);
 }
 
-/**
- * Persists (or clears when `null`) a pending PKCE transaction in `sessionStorage`.
- */
-export function savePkceTransaction(tx: PkceTransaction | null): void {
+function safeRemoveFromStorage(storage: Storage | undefined, key: string): void {
   try {
-    if (typeof sessionStorage === 'undefined') return;
-    if (!tx) {
-      sessionStorage.removeItem(PKCE_TX_STORAGE_KEY);
-      return;
-    }
-    sessionStorage.setItem(PKCE_TX_STORAGE_KEY, JSON.stringify(tx));
+    storage?.removeItem(key);
   } catch {
     // Non-fatal in restricted storage modes
   }
 }
 
-/**
- * Loads the pending PKCE transaction from `sessionStorage`, returning `null` if
- * missing, malformed, or expired.
- */
-export function loadPkceTransaction(nowMs: number = Date.now()): PkceTransaction | null {
+function getLocalStorage(): Storage | undefined {
   try {
-    if (typeof sessionStorage === 'undefined') return null;
-    const raw = sessionStorage.getItem(PKCE_TX_STORAGE_KEY);
-    if (!raw) return null;
+    return typeof localStorage !== 'undefined' ? localStorage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getSessionStorage(): Storage | undefined {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parsePkceTransaction(raw: string, nowMs: number): PkceTransaction | null {
+  try {
     const parsed = JSON.parse(raw) as Partial<PkceTransaction>;
     if (
       !parsed ||
@@ -179,12 +180,10 @@ export function loadPkceTransaction(nowMs: number = Date.now()): PkceTransaction
       typeof parsed.clientId !== 'string' ||
       !parsed.clientId
     ) {
-      sessionStorage.removeItem(PKCE_TX_STORAGE_KEY);
       return null;
     }
     const createdAtMs = typeof parsed.createdAtMs === 'number' ? parsed.createdAtMs : nowMs;
     if (nowMs - createdAtMs > PKCE_TX_MAX_AGE_MS) {
-      sessionStorage.removeItem(PKCE_TX_STORAGE_KEY);
       return null;
     }
     const tokenRequestFormat = parsed.tokenRequestFormat === 'json' ? 'json' : 'form';
@@ -200,6 +199,79 @@ export function loadPkceTransaction(nowMs: number = Date.now()): PkceTransaction
   } catch {
     return null;
   }
+}
+
+/**
+ * Persists (or clears when `null`) a pending PKCE transaction in `localStorage`
+ * so it survives iOS/iPadOS standalone PWA background eviction, falling back
+ * gracefully to `sessionStorage` when `localStorage` is unavailable or throws.
+ */
+export function savePkceTransaction(tx: PkceTransaction | null): void {
+  const local = getLocalStorage();
+  const session = getSessionStorage();
+
+  if (!tx) {
+    safeRemoveFromStorage(local, PKCE_TX_STORAGE_KEY);
+    safeRemoveFromStorage(session, PKCE_TX_STORAGE_KEY);
+    return;
+  }
+
+  const serialized = JSON.stringify(tx);
+  if (local) {
+    try {
+      local.setItem(PKCE_TX_STORAGE_KEY, serialized);
+      // Clean any legacy sessionStorage copy so there is only one authoritative copy
+      safeRemoveFromStorage(session, PKCE_TX_STORAGE_KEY);
+      return;
+    } catch {
+      // Fall back to sessionStorage below
+    }
+  }
+
+  if (session) {
+    try {
+      session.setItem(PKCE_TX_STORAGE_KEY, serialized);
+    } catch {
+      // Non-fatal in restricted storage modes
+    }
+  }
+}
+
+/**
+ * Loads the pending PKCE transaction from `localStorage` (falling back to any
+ * legacy/fallback `sessionStorage` entry), returning `null` and removing the
+ * entry if missing, malformed, or expired.
+ */
+export function loadPkceTransaction(nowMs: number = Date.now()): PkceTransaction | null {
+  const local = getLocalStorage();
+  if (local) {
+    try {
+      const raw = local.getItem(PKCE_TX_STORAGE_KEY);
+      if (raw) {
+        const parsed = parsePkceTransaction(raw, nowMs);
+        if (parsed) return parsed;
+        safeRemoveFromStorage(local, PKCE_TX_STORAGE_KEY);
+      }
+    } catch {
+      // Fall through to sessionStorage fallback
+    }
+  }
+
+  const session = getSessionStorage();
+  if (session) {
+    try {
+      const raw = session.getItem(PKCE_TX_STORAGE_KEY);
+      if (raw) {
+        const parsed = parsePkceTransaction(raw, nowMs);
+        if (parsed) return parsed;
+        safeRemoveFromStorage(session, PKCE_TX_STORAGE_KEY);
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 export function clearPkceTransaction(): void {

@@ -1,10 +1,7 @@
 import type { AuthMode } from '../../types/api';
 import { ApiError, type ApiClient } from '../api';
-import {
-  buildGoogleHandoffUrl,
-  parseAuthCallbackLocation,
-  startGoogleRedirectSignIn,
-} from '../googleAuth';
+import { buildGoogleHandoffUrl, startGoogleRedirectSignIn } from '../googleAuth';
+import { executeBuiltinGoogleCallback } from './callbackHandler';
 import type {
   AuthCallbackResult,
   AuthProvider,
@@ -44,40 +41,28 @@ export class BuiltinGoogleProvider implements AuthProvider {
     startGoogleRedirectSignIn(this.googleClientId);
   }
 
-  async handleCallback(params: { search: string; hash: string }): Promise<AuthCallbackResult> {
-    const parsed = parseAuthCallbackLocation(params.hash, params.search);
+  async handleCallback(params: {
+    search: string;
+    hash: string;
+    isStandalone?: boolean;
+  }): Promise<AuthCallbackResult> {
+    const executed = await executeBuiltinGoogleCallback({
+      api: this.api,
+      hash: params.hash,
+      search: params.search,
+      isStandalone: Boolean(params.isStandalone),
+    });
 
-    if (parsed.error) {
-      throw new Error(parsed.errorDescription || `Google sign-in failed (${parsed.error}).`);
-    }
-
-    if (!parsed.idToken) {
-      throw new Error('No Google sign-in token was returned. Please try signing in again.');
-    }
-
-    if (!parsed.handoffId && !parsed.isValidRedirectState) {
-      throw new Error('Sign-in verification state mismatch. Please start sign-in again.');
-    }
-
-    if (parsed.handoffId) {
-      const res = await this.api.completeAuthHandoff(parsed.handoffId, parsed.idToken);
+    if (executed.kind === 'handoff-complete') {
       return {
         kind: 'handoff-complete',
-        user: res.user,
+        user: executed.user,
       };
     }
 
-    const auth = await this.api.authGoogle(parsed.idToken);
     return {
       kind: 'authenticated',
-      tokens: {
-        accessToken: auth.token,
-        refreshToken: null,
-        expiresAtMs: null,
-        provider: 'builtin',
-        ssoBound: '0',
-        user: auth.user,
-      },
+      tokens: executed.tokens,
     };
   }
 
