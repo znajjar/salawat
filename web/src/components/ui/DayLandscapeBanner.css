@@ -1,0 +1,294 @@
+/* Dynamic 24-hour Prayer Landscape Hero Banner (iOS/iPadOS HIG + Desktop) */
+
+.day-landscape-card {
+  position: relative;
+  width: 100%;
+  min-height: 184px;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  isolation: isolate;
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .day-landscape-card {
+  border-color: rgba(224, 231, 228, 0.14);
+}
+
+.day-landscape-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.day-landscape-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.day-landscape-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 184px;
+  padding: 16px 18px 15px;
+}
+
+.day-landscape-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.day-landscape-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.36);
+}
+
+.day-landscape-headline {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 29px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.34);
+}
+
+.day-landscape-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  text-align: right;
+  min-width: 0;
+}
+
+.day-landscape-logged {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #ffffff;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.38);
+}
+
+.day-landscape-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(8, 22, 19, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.day-landscape-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.day-landscape-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.day-landscape-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.48);
+}
+
+.day-landscape-phase-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.day-landscape-segments {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.day-landscape-seg {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.28);
+  transition: background-color 0.25s ease;
+}
+
+.day-landscape-seg.filled {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
+}
+
+/* Desktop/iPad Landscape (>=1024px): Score Ring lives in right rail, so banner focuses on live sky & prayer horizon */
+.day-landscape-mobile-only {
+  display: block;
+}
+
+.day-landscape-desktop-only {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .day-landscape-card,
+  .day-landscape-content {
+    min-height: 204px;
+  }
+
+  .day-landscape-content {
+    padding: 18px 22px 16px;
+  }
+
+  .day-landscape-headline {
+    font-size: 30px;
+  }
+
+  .day-landscape-mobile-only {
+    display: none;
+  }
+
+  .day-landscape-desktop-only {
+    display: block;
+  }
+}
+
+/* Subtle battery-friendly ambient CSS motion */
+.dl-cloud-back {
+  animation: dlCloudDriftA 26s ease-in-out infinite alternate;
+}
+
+.dl-cloud-front {
+  animation: dlCloudDriftB 32s ease-in-out infinite alternate;
+}
+
+.dl-star {
+  animation-name: dlStarTwinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+
+.dl-sun-corona {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: dlSunBreathe 7s ease-in-out infinite alternate;
+}
+
+.dl-mosque-glow {
+  animation: dlLanternGlow 4.6s ease-in-out infinite alternate;
+}
+
+.dl-birds {
+  animation: dlBirdsGlide 14s ease-in-out infinite alternate;
+}
+
+.dl-shimmer-bar {
+  animation: dlWaterShimmer 5.2s ease-in-out infinite alternate;
+}
+
+@keyframes dlCloudDriftA {
+  from {
+    transform: translateX(-16px);
+  }
+  to {
+    transform: translateX(18px);
+  }
+}
+
+@keyframes dlCloudDriftB {
+  from {
+    transform: translateX(20px);
+  }
+  to {
+    transform: translateX(-18px);
+  }
+}
+
+@keyframes dlStarTwinkle {
+  from {
+    opacity: 0.32;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dlSunBreathe {
+  from {
+    transform: scale(0.96);
+  }
+  to {
+    transform: scale(1.05);
+  }
+}
+
+@keyframes dlLanternGlow {
+  from {
+    opacity: 0.88;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dlBirdsGlide {
+  from {
+    transform: translate(-5px, 2px);
+  }
+  to {
+    transform: translate(6px, -2px);
+  }
+}
+
+@keyframes dlWaterShimmer {
+  from {
+    transform: translateX(-3px);
+  }
+  to {
+    transform: translateX(3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-cloud-back,
+  .dl-cloud-front,
+  .dl-star,
+  .dl-sun-corona,
+  .dl-mosque-glow,
+  .dl-birds,
+  .dl-shimmer-bar {
+    animation: none !important;
+  }
+}

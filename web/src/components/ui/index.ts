@@ -1,4 +1,10 @@
 export { AppShell, type AppShellProps } from './AppShell';
+export {
+  DayLandscapeBanner,
+  DayLandscapeIllustration,
+  type DayLandscapeBannerProps,
+  type DayLandscapeIllustrationProps,
+} from './DayLandscapeBanner';
 export { InstallBanner, type InstallBannerProps } from './InstallBanner';
 export { InstallGuideModal, type InstallGuideModalProps } from './InstallGuideModal';
 export {

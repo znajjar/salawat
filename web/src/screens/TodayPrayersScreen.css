@@ -65,34 +65,6 @@
   flex: 1;
 }
 
-/* Compact summary banner (hidden on >=1024px where Score Ring Rail takes over) */
-.today-compact-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.today-progress-segments {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
-}
-
-.today-progress-seg {
-  height: 5px;
-  border-radius: 99px;
-  background: rgba(0, 33, 25, 0.16);
-  transition: background-color 0.2s ease;
-}
-
-:root[data-theme='dark'] .today-progress-seg {
-  background: rgba(167, 242, 217, 0.18);
-}
-
-.today-progress-seg.filled {
-  background: var(--color-on-primary-container);
-}
-
 /* Prayer cards */
 .prayer-list {
   display: flex;
@@ -244,10 +216,6 @@
 /* Expanded (iPad Landscape & Desktop >= 1024px): 2-Column Dashboard */
 @media (min-width: 1024px) {
   .today-switch-group-btn {
-    display: none;
-  }
-
-  .today-compact-summary {
     display: none;
   }
 

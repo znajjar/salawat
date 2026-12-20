@@ -11,7 +11,7 @@ import {
   Trash2,
   Trophy,
 } from 'lucide-react';
-import { SheetModal, UserAvatar } from '../components/ui';
+import { DayLandscapeBanner, SheetModal, UserAvatar } from '../components/ui';
 import {
   buildPrayedAtIso,
   formatDateHeading,
@@ -120,6 +120,17 @@ export const TodayPrayersScreen: React.FC = () => {
     }
     return getActivePrayerWindow(schedule.prayers, nowMs);
   }, [isToday, nowMs, schedule]);
+
+  const heroStatusPill = useMemo(() => {
+    if (!isToday) return formatDateHeading(selectedDate);
+    if (activeWindow.active && activeWindow.remainingLabel) {
+      return `${PRAYER_LABELS[activeWindow.active.prayer]} • ${activeWindow.remainingLabel} left`;
+    }
+    if (!activeWindow.active && activeWindow.next && activeWindow.remainingLabel) {
+      return `Next: ${PRAYER_LABELS[activeWindow.next.prayer]} in ${activeWindow.remainingLabel}`;
+    }
+    return completedCount === 5 ? 'All 5 prayers logged' : null;
+  }, [activeWindow, completedCount, isToday, selectedDate]);
 
   if (!activeGroup) return null;
 
@@ -230,53 +241,16 @@ export const TodayPrayersScreen: React.FC = () => {
             </button>
           </div>
 
-          {/* Compact Daily Summary Banner (<1024px) */}
-          <section className="card-primary today-compact-summary" aria-label="Daily score summary">
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-              }}
-            >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.85 }}>Daily Score</div>
-                <div
-                  style={{
-                    fontSize: 28,
-                    fontWeight: 800,
-                    lineHeight: 1.15,
-                    letterSpacing: '-0.02em',
-                  }}
-                >
-                  {totalPointsToday} pts
-                </div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: 17, fontWeight: 700 }}>{completedCount} / 5 logged</div>
-                {isToday && activeWindow.active && activeWindow.remainingLabel && (
-                  <div style={{ fontSize: 12.5, fontWeight: 600, opacity: 0.9, marginTop: 2 }}>
-                    {PRAYER_LABELS[activeWindow.active.prayer]} • {activeWindow.remainingLabel} left
-                  </div>
-                )}
-                {isToday && !activeWindow.active && activeWindow.next && activeWindow.remainingLabel && (
-                  <div style={{ fontSize: 12.5, fontWeight: 600, opacity: 0.9, marginTop: 2 }}>
-                    Next: {PRAYER_LABELS[activeWindow.next.prayer]} in {activeWindow.remainingLabel}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="today-progress-segments" aria-hidden="true">
-              {Array.from({ length: 5 }, (_, idx) => (
-                <div
-                  key={idx}
-                  className={`today-progress-seg ${idx < completedCount ? 'filled' : ''}`}
-                />
-              ))}
-            </div>
-          </section>
+          {/* Dynamic Time-of-Day Landscape Hero Banner */}
+          <DayLandscapeBanner
+            nowMs={nowMs}
+            timezone={effectiveTz}
+            prayers={schedule?.prayers}
+            totalPointsToday={totalPointsToday}
+            completedCount={completedCount}
+            statusPillText={heroStatusPill}
+            locationSubtitle={`${effectiveTz} · ${methodMeta.label}`}
+          />
 
           {/* Prayer Schedule List */}
           {!schedule ? (

@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,7 +41,10 @@ import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.DayLandscapeBanner
 import com.salawat.app.ui.components.UserAvatar
+import com.salawat.app.util.DayLandscapeEngine
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -69,9 +73,26 @@ fun TodayPrayersScreen(
         }
     }
     var pickerTarget by remember { mutableStateOf<PrayerScheduleItem?>(null) }
+    var now by remember { mutableStateOf(Instant.now()) }
 
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            now = Instant.now()
+        }
+    }
+
+    val isToday = state.selectedDate == LocalDate.now(zoneId)
     val totalPointsToday = schedule?.prayers?.sumOf { it.log?.points ?: 0 } ?: 0
     val completedCount = schedule?.prayers?.count { it.log != null } ?: 0
+    val heroStatusPill = remember(isToday, state.selectedDate, schedule, now, completedCount) {
+        if (!isToday) {
+            state.selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+        } else {
+            DayLandscapeEngine.resolveActivePrayerStatus(schedule?.prayers, now)
+                ?: if (completedCount == 5) "All 5 prayers logged" else null
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -153,41 +174,15 @@ fun TodayPrayersScreen(
             }
         }
 
-        // Daily summary banner
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Daily Score",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        text = "$totalPointsToday pts",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-                Text(
-                    text = "$completedCount / 5 logged",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        }
+        // Dynamic Time-of-Day Landscape Hero Banner
+        DayLandscapeBanner(
+            now = now,
+            zoneId = zoneId,
+            prayers = schedule?.prayers,
+            totalPointsToday = totalPointsToday,
+            completedCount = completedCount,
+            statusPillText = heroStatusPill
+        )
 
         if (schedule == null) {
             Text(
@@ -196,7 +191,6 @@ fun TodayPrayersScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
-            val isToday = state.selectedDate == LocalDate.now(zoneId)
             schedule.prayers.forEach { item ->
                 PrayerCard(
                     item = item,
