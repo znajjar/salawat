@@ -1,117 +1,96 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DICEBEAR_BACKGROUND_SWATCHES,
-  DICEBEAR_STYLES,
-  buildDiceBearUrl,
+  buildAvataaarsUrl,
+  clothingPreviewUrl,
   computeAvatarInitials,
-  defaultDiceBearConfig,
-  formatDiceBearLabel,
+  defaultAvataaarsConfig,
+  eyesPreviewUrl,
   getAvatarFallbackColor,
-  parseDiceBearSchema,
-  parseDiceBearUrl,
-  type DiceBearConfig,
+  isHeadwearTop,
+  parseAvataaarsUrl,
+  type AvataaarsConfig,
 } from '../dicebear';
 
-describe('dicebear (parity with Android DiceBearTest)', () => {
-  it('has 25 styles and 16 background swatches', () => {
-    expect(DICEBEAR_STYLES.length).toBe(25);
-    expect(DICEBEAR_BACKGROUND_SWATCHES.length).toBe(16);
-  });
-
-  it('builds clean compact URL for default config', () => {
-    const url = buildDiceBearUrl(defaultDiceBearConfig('Ahmad'));
-    expect(url).toBe('https://api.dicebear.com/9.x/adventurer/png?seed=Ahmad&size=256');
-  });
-
-  it('round-trips full DiceBear configuration through build + parse', () => {
-    const original: DiceBearConfig = {
-      style: 'avataaars',
-      seed: 'Fajr Champion',
-      flip: true,
-      scale: 120,
-      rotate: 15,
+describe('dicebear avataaars (parity with Android DiceBearTest)', () => {
+  it('round-trips full hair configuration through build + parse', () => {
+    const original: AvataaarsConfig = {
+      skinColor: 'd08b5b',
+      top: 'shortWaved',
+      hairColor: '4a312c',
+      hatColor: '25557c',
+      eyes: 'happy',
+      eyebrows: 'raisedExcitedNatural',
+      mouth: 'twinkle',
+      facialHair: 'beardMedium',
+      facialHairColor: '4a312c',
+      accessories: 'round',
+      accessoriesColor: '262e33',
+      clothing: 'hoodie',
+      clothesColor: '0f6b56',
+      clothingGraphic: 'diamond',
       backgroundMode: 'gradient',
       backgroundColor: 'a7f2d9',
       backgroundColor2: 'ffe5b4',
-      styleOptions: {
-        accessories: 'kurt',
-        accessoriesProbability: '100',
-        hairColor: '2c1b18',
-      },
+      flip: true,
     };
 
-    const url = buildDiceBearUrl(original, 256);
-    expect(url).toContain('seed=Fajr%20Champion');
-    expect(url).toContain('flip=true');
-    expect(url).toContain('scale=120');
-    expect(url).toContain('rotate=15');
-    expect(url).toContain('backgroundType=gradientLinear');
-    expect(url).toContain('backgroundColor=a7f2d9%2Cffe5b4');
-    expect(url).toContain('accessories=kurt');
+    const url = buildAvataaarsUrl(original, { size: 256, format: 'png' });
+    expect(url.startsWith('https://api.dicebear.com/9.x/avataaars/png?')).toBe(true);
+    expect(url).toContain('top=shortWaved');
+    expect(url).toContain('topProbability=100');
+    expect(url).toContain('hairColor=4a312c');
+    expect(url).not.toContain('hatColor=');
+    expect(url).toContain('facialHair=beardMedium');
+    expect(url).toContain('facialHairProbability=100');
+    expect(url).toContain('accessories=round');
     expect(url).toContain('accessoriesProbability=100');
+    expect(url).toContain('backgroundType=gradientLinear');
+    expect(url).toContain('flip=true');
 
-    const parsed = parseDiceBearUrl(url);
+    const parsed = parseAvataaarsUrl(url);
     expect(parsed).toEqual(original);
   });
 
-  it('returns null when parsing non-DiceBear URLs', () => {
-    expect(parseDiceBearUrl('https://lh3.googleusercontent.com/a/some-photo')).toBeNull();
-    expect(parseDiceBearUrl(null)).toBeNull();
-    expect(parseDiceBearUrl('')).toBeNull();
+  it('uses hatColor for headwear and sets topProbability=0 for bald', () => {
+    expect(isHeadwearTop('hijab')).toBe(true);
+    expect(isHeadwearTop('turban')).toBe(true);
+    expect(isHeadwearTop('shortFlat')).toBe(false);
+
+    const hijab = { ...defaultAvataaarsConfig('Amina'), top: 'hijab', hatColor: '0f6b56' };
+    const hijabUrl = buildAvataaarsUrl(hijab);
+    expect(hijabUrl).toContain('top=hijab');
+    expect(hijabUrl).toContain('hatColor=0f6b56');
+    expect(hijabUrl).not.toContain('hairColor=');
+    expect(parseAvataaarsUrl(hijabUrl)?.top).toBe('hijab');
+    expect(parseAvataaarsUrl(hijabUrl)?.hatColor).toBe('0f6b56');
+
+    const bald = { ...defaultAvataaarsConfig('Omar'), top: null };
+    const baldUrl = buildAvataaarsUrl(bald);
+    expect(baldUrl).toContain('topProbability=0');
+    expect(parseAvataaarsUrl(baldUrl)?.top).toBeNull();
   });
 
-  it('parses schema traits with exact priority order and probability linkage', () => {
-    const sampleSchema = {
-      properties: {
-        seed: { type: 'string' },
-        flip: { type: 'boolean' },
-        backgroundColor: { type: 'array', items: { type: 'string' } },
-        glasses: {
-          type: 'array',
-          items: { type: 'string', enum: ['variant01', 'variant02'] },
-        },
-        glassesProbability: { type: 'integer', minimum: 0, maximum: 100 },
-        skinColor: {
-          type: 'array',
-          items: { type: 'string', pattern: '^(transparent|[a-fA-F0-9]{6})$' },
-          default: ['f2d3b1', 'ecad80', '9e5622'],
-        },
-        eyes: {
-          type: 'array',
-          items: { type: 'string', enum: ['variant01', 'variant02', 'variant03'] },
-        },
-      },
-    };
-
-    const traits = parseDiceBearSchema(sampleSchema);
-    expect(traits).toHaveLength(3);
-    expect(traits[0]).toEqual({
-      kind: 'color',
-      key: 'skinColor',
-      label: 'Skin Color',
-      swatches: ['f2d3b1', 'ecad80', '9e5622'],
-    });
-    expect(traits[1]).toEqual({
-      kind: 'variant',
-      key: 'eyes',
-      label: 'Eyes',
-      values: ['variant01', 'variant02', 'variant03'],
-      probabilityKey: null,
-    });
-    expect(traits[2]).toEqual({
-      kind: 'variant',
-      key: 'glasses',
-      label: 'Glasses',
-      values: ['variant01', 'variant02'],
-      probabilityKey: 'glassesProbability',
-    });
+  it('returns null when parsing non-avataaars URLs', () => {
+    expect(parseAvataaarsUrl('https://api.dicebear.com/9.x/adventurer/png?seed=Ahmad')).toBeNull();
+    expect(parseAvataaarsUrl('https://lh3.googleusercontent.com/a/some-photo')).toBeNull();
+    expect(parseAvataaarsUrl(null)).toBeNull();
+    expect(parseAvataaarsUrl('')).toBeNull();
   });
 
-  it('formats camelCase, numbers, and hyphens accurately', () => {
-    expect(formatDiceBearLabel('hairColor')).toBe('Hair Color');
-    expect(formatDiceBearLabel('variant01')).toBe('Variant 1');
-    expect(formatDiceBearLabel('short12')).toBe('Short 12');
-    expect(formatDiceBearLabel('pixel-art')).toBe('Pixel Art');
+  it('produces deterministic starter config for display name', () => {
+    expect(defaultAvataaarsConfig('Ahmad')).toEqual(defaultAvataaarsConfig('  ahmad '));
+  });
+
+  it('builds focused preview URLs for option tiles', () => {
+    const base = defaultAvataaarsConfig('Zaid');
+    const eyesUrl = eyesPreviewUrl(base, 'wink');
+    expect(eyesUrl).toContain('/avataaars/svg?');
+    expect(eyesUrl).toContain('eyes=wink');
+    expect(eyesUrl).toContain('scale=128');
+
+    const clothUrl = clothingPreviewUrl(base, 'blazerAndShirt');
+    expect(clothUrl).toContain('clothing=blazerAndShirt');
+    expect(clothUrl).toContain('translateY=-20');
   });
 
   it('computes initials and deterministic fallback color', () => {

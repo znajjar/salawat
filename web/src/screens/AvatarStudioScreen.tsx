@@ -1,68 +1,94 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
   Dices,
   RefreshCw,
   RotateCcw,
-  Sparkles,
   Trash2,
   WifiOff,
   X,
 } from 'lucide-react';
-import { SegmentedControl, type SegmentedOption } from '../components/ui';
+import { SegmentedControl } from '../components/ui';
 import {
-  DICEBEAR_BACKGROUND_MODES,
-  DICEBEAR_BACKGROUND_SWATCHES,
-  DICEBEAR_BASE_URL,
-  DICEBEAR_STYLES,
-  DICEBEAR_STYLE_CATEGORIES,
-  buildDiceBearUrl,
-  defaultDiceBearConfig,
-  fetchDiceBearStyleTraits,
-  formatDiceBearLabel,
-  parseDiceBearUrl,
-  randomDiceBearSeed,
-  randomDiceBearStyleId,
-  type DiceBearBackgroundMode,
-  type DiceBearConfig,
-  type DiceBearStyle,
-  type DiceBearTraitOption,
+  ACCESSORIES_OPTIONS,
+  AVATAR_BACKGROUND_MODES,
+  BACKGROUND_SWATCHES,
+  CLOTHING_OPTIONS,
+  EYEBROWS_OPTIONS,
+  EYES_OPTIONS,
+  FABRIC_SWATCHES,
+  FACIAL_HAIR_OPTIONS,
+  GRAPHIC_OPTIONS,
+  HAIR_SWATCHES,
+  MOUTH_OPTIONS,
+  SKIN_SWATCHES,
+  TOP_CATEGORIES,
+  TOP_OPTIONS,
+  accessoriesPreviewUrl,
+  buildAvataaarsUrl,
+  clothingPreviewUrl,
+  defaultAvataaarsConfig,
+  eyebrowsPreviewUrl,
+  eyesPreviewUrl,
+  facialHairPreviewUrl,
+  graphicPreviewUrl,
+  isHeadwearTop,
+  mouthPreviewUrl,
+  parseAvataaarsUrl,
+  randomAvataaarsConfig,
+  skinPreviewUrl,
+  topPreviewUrl,
+  type AvataaarsConfig,
+  type AvatarSwatch,
+  type TopCategory,
 } from '../lib/dicebear';
 import { useApp } from '../state/AppContext';
 import './AvatarStudioScreen.css';
 
-type CreatorTab = 'style' | 'traits' | 'backdrop' | 'adjust';
+type BuilderTab =
+  | 'hair'
+  | 'skin'
+  | 'eyes'
+  | 'brows'
+  | 'mouth'
+  | 'beard'
+  | 'glasses'
+  | 'outfit'
+  | 'backdrop';
 
-const CREATOR_TABS: readonly SegmentedOption<CreatorTab>[] = [
-  { value: 'style', label: 'Style' },
-  { value: 'traits', label: 'Traits' },
-  { value: 'backdrop', label: 'Backdrop' },
-  { value: 'adjust', label: 'Adjust' },
-];
+const BUILDER_TABS: readonly { id: BuilderTab; label: string }[] = [
+  { id: 'hair', label: 'Hair' },
+  { id: 'skin', label: 'Skin' },
+  { id: 'eyes', label: 'Eyes' },
+  { id: 'brows', label: 'Brows' },
+  { id: 'mouth', label: 'Mouth' },
+  { id: 'beard', label: 'Beard' },
+  { id: 'glasses', label: 'Glasses' },
+  { id: 'outfit', label: 'Outfit' },
+  { id: 'backdrop', label: 'Backdrop' },
+] as const;
 
-const OPAQUE_BACKDROP_SWATCHES = DICEBEAR_BACKGROUND_SWATCHES.filter(
-  (s) => s.hex !== 'transparent'
-);
+interface VisualOptionItem {
+  key: string;
+  label: string;
+  previewUrl: string;
+  selected: boolean;
+  onSelect: () => void;
+}
 
-// Session-scoped caches for preview & style tile images
+// Session-scoped caches for preview & option tile images
 const loadedPreviewUrls = new Set<string>();
 const loadedTileUrls = new Set<string>();
 
-// Concurrency-limited paced loader for StyleTile SVGs to avoid DiceBear burst 429s
+// Concurrency-limited paced loader for option SVGs to avoid DiceBear burst 429s
 const MAX_CONCURRENT_TILES = 4;
-const TILE_PACE_MS = 40;
+const TILE_PACE_MS = 35;
 
 type TileListener = (ok: boolean) => void;
 const tileListeners = new Map<string, Set<TileListener>>();
 const tileQueue: string[] = [];
 const activeTiles = new Set<string>();
-
-function styleTileSvgUrl(styleId: string, seed: string): string {
-  const cleanStyle = styleId.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') || 'adventurer';
-  const cleanSeed = seed.trim() || 'Salawat';
-  return `${DICEBEAR_BASE_URL}/${cleanStyle}/svg?seed=${encodeURIComponent(cleanSeed)}`;
-}
 
 function drainTileQueue(): void {
   while (activeTiles.size < MAX_CONCURRENT_TILES && tileQueue.length > 0) {
@@ -133,23 +159,27 @@ function isLightHexColor(hex: string): boolean {
   const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
   const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
   if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return true;
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55;
+  return 0.2126 * r + 0.7152 * g + 0.722 * b > 0.55;
 }
 
 export const AvatarStudioScreen: React.FC = () => {
   const { currentUser, closeAvatarStudio, saveAvatar, savingAvatar, showToast } = useApp();
 
-  const fallbackSeed = currentUser?.display_name?.trim() || 'Salawat';
+  const starterConfig = useMemo<AvataaarsConfig>(
+    () => defaultAvataaarsConfig(currentUser?.display_name ?? 'Salawat'),
+    [currentUser?.display_name]
+  );
 
-  const initialConfig = useMemo<DiceBearConfig>(() => {
-    return parseDiceBearUrl(currentUser?.avatar_url) ?? defaultDiceBearConfig(fallbackSeed);
-  }, [currentUser?.avatar_url, fallbackSeed]);
+  const initialConfig = useMemo<AvataaarsConfig>(
+    () => parseAvataaarsUrl(currentUser?.avatar_url) ?? starterConfig,
+    [currentUser?.avatar_url, starterConfig]
+  );
 
-  const [config, setConfig] = useState<DiceBearConfig>(initialConfig);
-  const [selectedTab, setSelectedTab] = useState<CreatorTab>('style');
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [config, setConfig] = useState<AvataaarsConfig>(initialConfig);
+  const [selectedTab, setSelectedTab] = useState<BuilderTab>('hair');
+  const [topCategory, setTopCategory] = useState<TopCategory>('all');
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Escape key closes modal when not actively saving
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !savingAvatar) {
@@ -161,29 +191,22 @@ export const AvatarStudioScreen: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [closeAvatarStudio, savingAvatar]);
 
-  // Debounced live preview URL (180ms)
-  const targetPreviewUrl = useMemo(() => buildDiceBearUrl(config, 256), [config]);
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [selectedTab]);
+
+  // Debounced live preview URL
+  const targetPreviewUrl = useMemo(() => buildAvataaarsUrl(config, { size: 256, format: 'png' }), [config]);
   const [debouncedPreviewUrl, setDebouncedPreviewUrl] = useState<string>(targetPreviewUrl);
-  const [debouncedThumbSeed, setDebouncedThumbSeed] = useState<string>(
-    config.seed.trim() || fallbackSeed
-  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedPreviewUrl(targetPreviewUrl);
-    }, 180);
+    }, 120);
     return () => window.clearTimeout(timer);
   }, [targetPreviewUrl]);
 
-  useEffect(() => {
-    const nextSeed = config.seed.trim() || fallbackSeed;
-    const timer = window.setTimeout(() => {
-      setDebouncedThumbSeed(nextSeed);
-    }, 320);
-    return () => window.clearTimeout(timer);
-  }, [config.seed, fallbackSeed]);
-
-  // Zero-flicker image preloader: keep previous loaded image visible while next loads
+  // Zero-flicker preview image loader
   const [displayedUrl, setDisplayedUrl] = useState<string | null>(() =>
     loadedPreviewUrls.has(targetPreviewUrl) ? targetPreviewUrl : null
   );
@@ -226,42 +249,9 @@ export const AvatarStudioScreen: React.FC = () => {
     };
   }, [debouncedPreviewUrl, previewRetryTick]);
 
-  // Dynamically fetch style-specific traits from DiceBear schema.json
-  const [styleTraits, setStyleTraits] = useState<DiceBearTraitOption[]>([]);
-  const [loadingTraits, setLoadingTraits] = useState<boolean>(false);
-  const [traitsRetryTick, setTraitsRetryTick] = useState<number>(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoadingTraits(true);
-
-    fetchDiceBearStyleTraits(config.style)
-      .then((traits) => {
-        if (cancelled) return;
-        setStyleTraits(traits);
-        setLoadingTraits(false);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setStyleTraits([]);
-        setLoadingTraits(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [config.style, traitsRetryTick]);
-
-  const activeStyleLabel = useMemo(() => {
-    return (
-      DICEBEAR_STYLES.find((s) => s.id === config.style)?.label ??
-      formatDiceBearLabel(config.style)
-    );
-  }, [config.style]);
-
   const handleSave = useCallback(async () => {
     if (savingAvatar) return;
-    const finalUrl = buildDiceBearUrl(config, 256);
+    const finalUrl = buildAvataaarsUrl(config, { size: 256, format: 'png' });
     await saveAvatar(finalUrl);
   }, [config, saveAvatar, savingAvatar]);
 
@@ -274,46 +264,19 @@ export const AvatarStudioScreen: React.FC = () => {
   }, [saveAvatar, savingAvatar, showToast]);
 
   const handleRandomize = useCallback(() => {
-    setConfig((prev) => ({
-      ...prev,
-      seed: randomDiceBearSeed(),
-      styleOptions: {},
-    }));
-  }, []);
-
-  const handleSurprise = useCallback(() => {
-    setConfig((prev) => ({
-      ...prev,
-      style: randomDiceBearStyleId(),
-      seed: randomDiceBearSeed(),
-      styleOptions: {},
-    }));
+    setConfig(randomAvataaarsConfig());
   }, []);
 
   const handleReset = useCallback(() => {
-    setConfig((prev) => ({
-      ...defaultDiceBearConfig(fallbackSeed),
-      style: prev.style,
-    }));
-  }, [fallbackSeed]);
-
-  const handleSelectStyle = useCallback((styleId: string) => {
-    setConfig((prev) => {
-      if (prev.style === styleId) return prev;
-      return {
-        ...prev,
-        style: styleId,
-        styleOptions: {},
-      };
-    });
-  }, []);
+    setConfig(starterConfig);
+  }, [starterConfig]);
 
   return (
     <div
       className="avatar-studio"
       role="dialog"
       aria-modal="true"
-      aria-label="Avatar Studio"
+      aria-label="Customize Avatar"
     >
       {/* Top Bar */}
       <header className="avatar-studio-topbar">
@@ -328,10 +291,7 @@ export const AvatarStudioScreen: React.FC = () => {
             <X size={22} />
           </button>
           <div className="avatar-studio-title-wrap">
-            <h1 className="avatar-studio-title truncate">Avatar Studio</h1>
-            <p className="avatar-studio-subtitle truncate">
-              DiceBear • {activeStyleLabel}
-            </p>
+            <h1 className="avatar-studio-title truncate">Customize Avatar</h1>
           </div>
         </div>
 
@@ -361,7 +321,6 @@ export const AvatarStudioScreen: React.FC = () => {
         </button>
       </header>
 
-      {/* Main Responsive Body (Stacked on iPhone, Split-Pane on iPad/Desktop) */}
       <div className="avatar-studio-body">
         {/* Live Preview Stage */}
         <section className="avatar-studio-preview-col" aria-label="Avatar live preview">
@@ -387,10 +346,7 @@ export const AvatarStudioScreen: React.FC = () => {
               </div>
 
               {loadingPreview && displayedUrl && (
-                <div
-                  className="avatar-studio-orb-badge"
-                  aria-label="Updating preview"
-                >
+                <div className="avatar-studio-orb-badge" aria-label="Updating preview">
                   <span className="spinner spinner-sm" />
                 </div>
               )}
@@ -408,12 +364,6 @@ export const AvatarStudioScreen: React.FC = () => {
               )}
             </div>
 
-            <div className="avatar-studio-seed-pill" title={`Seed: ${config.seed || fallbackSeed}`}>
-              <span className="truncate">
-                <strong>{activeStyleLabel}</strong> · {config.seed.trim() || fallbackSeed}
-              </span>
-            </div>
-
             <div className="avatar-studio-actions">
               <button
                 type="button"
@@ -426,16 +376,7 @@ export const AvatarStudioScreen: React.FC = () => {
               </button>
               <button
                 type="button"
-                className="btn btn-secondary btn-pill"
-                onClick={handleSurprise}
-                disabled={savingAvatar}
-              >
-                <Sparkles size={16} />
-                Surprise
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-pill avatar-studio-reset-btn"
+                className="btn btn-ghost btn-pill"
                 onClick={handleReset}
                 disabled={savingAvatar}
               >
@@ -460,51 +401,68 @@ export const AvatarStudioScreen: React.FC = () => {
           )}
         </section>
 
-        {/* Customization Controls */}
+        {/* Memoji-style Category Bar + Visual Pickers */}
         <section className="avatar-studio-controls-col" aria-label="Avatar customization controls">
           <div className="avatar-studio-tabs-bar">
-            <SegmentedControl
-              options={CREATOR_TABS}
-              value={selectedTab}
-              onChange={setSelectedTab}
-              ariaLabel="Avatar studio sections"
-            />
+            <div className="avatar-studio-hscroll" role="tablist" aria-label="Avatar features">
+              {BUILDER_TABS.map((tab) => {
+                const active = selectedTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`chip avatar-studio-chip ${active ? 'chip-selected' : ''}`}
+                    onClick={() => setSelectedTab(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="avatar-studio-scroll">
-            {selectedTab === 'style' && (
-              <StylePickerSection
-                selectedStyleId={config.style}
-                seed={debouncedThumbSeed}
-                selectedCategory={selectedCategory}
-                onCategorySelected={setSelectedCategory}
-                onStyleSelected={handleSelectStyle}
+          <div ref={scrollRef} className="avatar-studio-scroll">
+            {selectedTab === 'hair' && (
+              <HairSection
+                config={config}
+                topCategory={topCategory}
+                onCategoryChange={setTopCategory}
+                onConfigChange={setConfig}
               />
             )}
 
-            {selectedTab === 'traits' && (
-              <TraitsSection
-                config={config}
-                styleLabel={activeStyleLabel}
-                traits={styleTraits}
-                loadingTraits={loadingTraits}
-                onSeedChange={(seed) => setConfig((prev) => ({ ...prev, seed }))}
-                onRandomSeed={() =>
-                  setConfig((prev) => ({ ...prev, seed: randomDiceBearSeed() }))
-                }
-                onStyleOptionsChange={(styleOptions) =>
-                  setConfig((prev) => ({ ...prev, styleOptions }))
-                }
-                onRetryTraits={() => setTraitsRetryTick((n) => n + 1)}
-              />
+            {selectedTab === 'skin' && (
+              <SkinSection config={config} onConfigChange={setConfig} />
+            )}
+
+            {selectedTab === 'eyes' && (
+              <EyesSection config={config} onConfigChange={setConfig} />
+            )}
+
+            {selectedTab === 'brows' && (
+              <BrowsSection config={config} onConfigChange={setConfig} />
+            )}
+
+            {selectedTab === 'mouth' && (
+              <MouthSection config={config} onConfigChange={setConfig} />
+            )}
+
+            {selectedTab === 'beard' && (
+              <BeardSection config={config} onConfigChange={setConfig} />
+            )}
+
+            {selectedTab === 'glasses' && (
+              <GlassesSection config={config} onConfigChange={setConfig} />
+            )}
+
+            {selectedTab === 'outfit' && (
+              <OutfitSection config={config} onConfigChange={setConfig} />
             )}
 
             {selectedTab === 'backdrop' && (
-              <BackdropSection config={config} onConfigChange={setConfig} />
-            )}
-
-            {selectedTab === 'adjust' && (
-              <AdjustSection
+              <BackdropSection
                 config={config}
                 onConfigChange={setConfig}
                 hasSavedAvatar={Boolean(currentUser?.avatar_url)}
@@ -519,452 +477,352 @@ export const AvatarStudioScreen: React.FC = () => {
   );
 };
 
-/* ---------- Tab 1: Style ---------- */
+/* ---------- Feature Sections ---------- */
 
-interface StylePickerSectionProps {
-  selectedStyleId: string;
-  seed: string;
-  selectedCategory: string;
-  onCategorySelected: (cat: string) => void;
-  onStyleSelected: (styleId: string) => void;
+interface SectionProps {
+  config: AvataaarsConfig;
+  onConfigChange: React.Dispatch<React.SetStateAction<AvataaarsConfig>>;
 }
 
-const StylePickerSection: React.FC<StylePickerSectionProps> = ({
-  selectedStyleId,
-  seed,
-  selectedCategory,
-  onCategorySelected,
-  onStyleSelected,
-}) => {
-  const filteredStyles = useMemo(() => {
-    if (selectedCategory === 'All') return DICEBEAR_STYLES;
-    return DICEBEAR_STYLES.filter((s) => s.category === selectedCategory);
-  }, [selectedCategory]);
+const HairSection: React.FC<
+  SectionProps & {
+    topCategory: TopCategory;
+    onCategoryChange: (cat: TopCategory) => void;
+  }
+> = ({ config, topCategory, onCategoryChange, onConfigChange }) => {
+  const showHeadwearColor =
+    topCategory === 'headwear' || (topCategory === 'all' && isHeadwearTop(config.top));
+
+  const filtered = useMemo(() => {
+    if (topCategory === 'all') return TOP_OPTIONS;
+    return TOP_OPTIONS.filter((o) => o.category === topCategory);
+  }, [topCategory]);
+
+  const items = useMemo<VisualOptionItem[]>(
+    () =>
+      filtered.map((opt) => ({
+        key: opt.id ?? 'none',
+        label: opt.label,
+        previewUrl: topPreviewUrl(config, opt.id),
+        selected: config.top === opt.id,
+        onSelect: () => onConfigChange((prev) => ({ ...prev, top: opt.id })),
+      })),
+    [filtered, config.skinColor, config.hairColor, config.hatColor, config.top, onConfigChange]
+  );
 
   return (
     <div className="avatar-studio-section">
-      <div className="avatar-studio-hscroll" role="group" aria-label="Style categories">
-        {DICEBEAR_STYLE_CATEGORIES.map((category) => {
-          const active = selectedCategory === category;
+      {(config.top !== null || topCategory === 'headwear') &&
+        (showHeadwearColor ? (
+          <ColorSwatchStrip
+            title="Headwear Color"
+            swatches={FABRIC_SWATCHES}
+            selectedHex={config.hatColor}
+            onSelect={(hex) => onConfigChange((prev) => ({ ...prev, hatColor: hex }))}
+          />
+        ) : (
+          <ColorSwatchStrip
+            title="Hair Color"
+            swatches={HAIR_SWATCHES}
+            selectedHex={config.hairColor}
+            onSelect={(hex) =>
+              onConfigChange((prev) => ({
+                ...prev,
+                hairColor: hex,
+                facialHairColor: prev.facialHair === null ? hex : prev.facialHairColor,
+              }))
+            }
+          />
+        ))}
+
+      <div className="avatar-studio-hscroll" role="group" aria-label="Hair and headwear categories">
+        {TOP_CATEGORIES.map((cat) => {
+          const active = topCategory === cat.value;
           return (
             <button
-              key={category}
+              key={cat.value}
               type="button"
               className={`chip avatar-studio-chip ${active ? 'chip-selected' : ''}`}
               aria-pressed={active}
-              onClick={() => onCategorySelected(category)}
+              onClick={() => onCategoryChange(cat.value)}
             >
               {active && <Check size={14} />}
-              {category}
+              {cat.label}
             </button>
           );
         })}
       </div>
 
-      <div className="avatar-studio-style-grid">
-        {filteredStyles.map((style) => (
-          <StyleTile
-            key={style.id}
-            style={style}
-            seed={seed}
-            selected={style.id === selectedStyleId}
-            onSelect={() => onStyleSelected(style.id)}
-          />
-        ))}
-      </div>
+      <VisualOptionGrid items={items} />
     </div>
   );
 };
 
-interface StyleTileProps {
-  style: DiceBearStyle;
-  seed: string;
-  selected: boolean;
-  onSelect: () => void;
-}
-
-const StyleTile: React.FC<StyleTileProps> = React.memo(({ style, seed, selected, onSelect }) => {
-  const thumbUrl = useMemo(() => styleTileSvgUrl(style.id, seed), [style.id, seed]);
-  const [loadedUrl, setLoadedUrl] = useState<string | null>(() =>
-    loadedTileUrls.has(thumbUrl) ? thumbUrl : null
+const SkinSection: React.FC<SectionProps> = ({ config, onConfigChange }) => {
+  const items = useMemo<VisualOptionItem[]>(
+    () =>
+      SKIN_SWATCHES.map((swatch) => ({
+        key: swatch.hex,
+        label: swatch.name,
+        previewUrl: skinPreviewUrl(config, swatch.hex),
+        selected: config.skinColor.toLowerCase() === swatch.hex.toLowerCase(),
+        onSelect: () => onConfigChange((prev) => ({ ...prev, skinColor: swatch.hex })),
+      })),
+    [config.top, config.hairColor, config.hatColor, config.skinColor, onConfigChange]
   );
 
-  useEffect(() => {
-    if (loadedTileUrls.has(thumbUrl)) {
-      setLoadedUrl(thumbUrl);
-      return;
-    }
-    let cancelled = false;
-    const cancel = enqueueTileLoad(thumbUrl, (ok) => {
-      if (cancelled) return;
-      if (ok) {
-        setLoadedUrl(thumbUrl);
-      }
-    });
-    return () => {
-      cancelled = true;
-      cancel();
-    };
-  }, [thumbUrl]);
-
-  return (
-    <button
-      type="button"
-      className={`avatar-studio-style-tile ${selected ? 'avatar-studio-style-tile-selected' : ''}`}
-      aria-pressed={selected}
-      onClick={onSelect}
-    >
-      {selected && (
-        <span className="avatar-studio-style-check" aria-hidden="true">
-          <Check size={12} strokeWidth={3} />
-        </span>
-      )}
-      <span className="avatar-studio-style-thumb">
-        {loadedUrl ? (
-          <img src={loadedUrl} alt={style.label} decoding="async" />
-        ) : (
-          <span className="avatar-studio-style-fallback">
-            {style.label.slice(0, 2).toUpperCase()}
-          </span>
-        )}
-      </span>
-      <span className="avatar-studio-style-label truncate">{style.label}</span>
-    </button>
-  );
-});
-
-StyleTile.displayName = 'StyleTile';
-
-/* ---------- Tab 2: Traits ---------- */
-
-interface TraitsSectionProps {
-  config: DiceBearConfig;
-  styleLabel: string;
-  traits: DiceBearTraitOption[];
-  loadingTraits: boolean;
-  onSeedChange: (seed: string) => void;
-  onRandomSeed: () => void;
-  onStyleOptionsChange: (options: Record<string, string>) => void;
-  onRetryTraits: () => void;
-}
-
-const TraitsSection: React.FC<TraitsSectionProps> = ({
-  config,
-  styleLabel,
-  traits,
-  loadingTraits,
-  onSeedChange,
-  onRandomSeed,
-  onStyleOptionsChange,
-  onRetryTraits,
-}) => {
   return (
     <div className="avatar-studio-section">
-      <div className="field">
-        <label htmlFor="avatar-seed-input" className="field-label">
-          Avatar Seed
-        </label>
-        <div className="avatar-studio-seed-row">
-          <input
-            id="avatar-seed-input"
-            type="text"
-            className="input"
-            value={config.seed}
-            onChange={(e) => onSeedChange(e.target.value)}
-            placeholder="Salawat"
-            autoComplete="off"
-          />
-          <button
-            type="button"
-            className="btn btn-tonal"
-            onClick={onRandomSeed}
-            aria-label="Generate random seed"
-            title="Random seed"
-            style={{ width: 44, padding: 0, flexShrink: 0 }}
-          >
-            <Dices size={18} />
-          </button>
-        </div>
-        <span className="field-hint">
-          Any word or name deterministically generates a unique avatar.
-        </span>
-      </div>
+      <h3 className="avatar-studio-trait-title">Skin Tone</h3>
+      <VisualOptionGrid items={items} />
+    </div>
+  );
+};
 
-      {loadingTraits ? (
-        <div className="card-subtle" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <span className="field-hint">
-            Loading {styleLabel} customization options…
-          </span>
-          <div className="avatar-studio-progress-track" role="progressbar" aria-busy="true">
-            <div className="avatar-studio-progress-bar" />
-          </div>
-        </div>
-      ) : traits.length === 0 ? (
-        <div className="card-subtle" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <p className="field-hint" style={{ margin: 0, fontSize: 13.5 }}>
-            Customize this style by changing the seed above, picking a backdrop, or adjusting zoom
-            and rotation.
-          </p>
-          <div>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={onRetryTraits}
-              style={{ paddingLeft: 0 }}
-            >
-              <RefreshCw size={15} />
-              Retry loading traits
-            </button>
-          </div>
-        </div>
-      ) : (
-        traits.map((trait) => {
-          if (trait.kind === 'color') {
-            const selectedHex = config.styleOptions[trait.key];
-            return (
-              <div key={trait.key} className="avatar-studio-trait-group">
-                <div className="avatar-studio-trait-header">
-                  <h3 className="avatar-studio-trait-title">{trait.label}</h3>
-                  <span className="avatar-studio-trait-meta font-mono">
-                    {selectedHex ? `#${selectedHex.toUpperCase()}` : 'Auto'}
-                  </span>
-                </div>
-                <div className="avatar-studio-hscroll">
-                  <button
-                    type="button"
-                    className={`chip avatar-studio-chip ${!selectedHex ? 'chip-selected' : ''}`}
-                    aria-pressed={!selectedHex}
-                    onClick={() => {
-                      const next = { ...config.styleOptions };
-                      delete next[trait.key];
-                      onStyleOptionsChange(next);
-                    }}
-                  >
-                    {!selectedHex && <Check size={14} />}
-                    Auto
-                  </button>
-                  {trait.swatches.map((hex) => (
-                    <ColorSwatchButton
-                      key={hex}
-                      hex={hex}
-                      label={`${trait.label} #${hex}`}
-                      selected={selectedHex?.toLowerCase() === hex.toLowerCase()}
-                      onClick={() =>
-                        onStyleOptionsChange({
-                          ...config.styleOptions,
-                          [trait.key]: hex,
-                        })
-                      }
-                    />
-                  ))}
-                </div>
-              </div>
-            );
-          }
+const EyesSection: React.FC<SectionProps> = ({ config, onConfigChange }) => {
+  const items = useMemo<VisualOptionItem[]>(
+    () =>
+      EYES_OPTIONS.map((opt) => {
+        const id = opt.id ?? 'default';
+        return {
+          key: id,
+          label: opt.label,
+          previewUrl: eyesPreviewUrl(config, id),
+          selected: config.eyes === id,
+          onSelect: () => onConfigChange((prev) => ({ ...prev, eyes: id })),
+        };
+      }),
+    [config.skinColor, config.top, config.hairColor, config.hatColor, config.eyes, onConfigChange]
+  );
 
-          // Variant trait
-          const currentValue = config.styleOptions[trait.key];
-          const currentProb = trait.probabilityKey
-            ? config.styleOptions[trait.probabilityKey]
-            : undefined;
-          const isExplicitNone = Boolean(
-            trait.probabilityKey && currentProb === '0' && !currentValue
-          );
-          const isAuto = !currentValue && !isExplicitNone;
+  return (
+    <div className="avatar-studio-section">
+      <h3 className="avatar-studio-trait-title">Eyes</h3>
+      <VisualOptionGrid items={items} />
+    </div>
+  );
+};
 
-          return (
-            <div key={trait.key} className="avatar-studio-trait-group">
-              <div className="avatar-studio-trait-header">
-                <h3 className="avatar-studio-trait-title">{trait.label}</h3>
-                <span className="avatar-studio-trait-meta">
-                  {isExplicitNone
-                    ? 'None'
-                    : currentValue
-                      ? formatDiceBearLabel(currentValue)
-                      : 'Auto'}
-                </span>
-              </div>
-              <div className="avatar-studio-hscroll">
-                <button
-                  type="button"
-                  className={`chip avatar-studio-chip ${isAuto ? 'chip-selected' : ''}`}
-                  aria-pressed={isAuto}
-                  onClick={() => {
-                    const next = { ...config.styleOptions };
-                    delete next[trait.key];
-                    if (trait.probabilityKey) delete next[trait.probabilityKey];
-                    onStyleOptionsChange(next);
-                  }}
-                >
-                  {isAuto && <Check size={14} />}
-                  Auto
-                </button>
+const BrowsSection: React.FC<SectionProps> = ({ config, onConfigChange }) => {
+  const items = useMemo<VisualOptionItem[]>(
+    () =>
+      EYEBROWS_OPTIONS.map((opt) => {
+        const id = opt.id ?? 'defaultNatural';
+        return {
+          key: id,
+          label: opt.label,
+          previewUrl: eyebrowsPreviewUrl(config, id),
+          selected: config.eyebrows === id,
+          onSelect: () => onConfigChange((prev) => ({ ...prev, eyebrows: id })),
+        };
+      }),
+    [config.skinColor, config.top, config.hairColor, config.hatColor, config.eyebrows, onConfigChange]
+  );
 
-                {trait.probabilityKey && (
-                  <button
-                    type="button"
-                    className={`chip avatar-studio-chip ${isExplicitNone ? 'chip-selected' : ''}`}
-                    aria-pressed={isExplicitNone}
-                    onClick={() => {
-                      const next = { ...config.styleOptions };
-                      delete next[trait.key];
-                      next[trait.probabilityKey!] = '0';
-                      onStyleOptionsChange(next);
-                    }}
-                  >
-                    {isExplicitNone && <Check size={14} />}
-                    None
-                  </button>
-                )}
+  return (
+    <div className="avatar-studio-section">
+      <h3 className="avatar-studio-trait-title">Eyebrows</h3>
+      <VisualOptionGrid items={items} />
+    </div>
+  );
+};
 
-                {trait.values.map((variant) => {
-                  const selected = currentValue === variant;
-                  return (
-                    <button
-                      key={variant}
-                      type="button"
-                      className={`chip avatar-studio-chip ${selected ? 'chip-selected' : ''}`}
-                      aria-pressed={selected}
-                      onClick={() => {
-                        const next = { ...config.styleOptions };
-                        next[trait.key] = variant;
-                        if (trait.probabilityKey) {
-                          next[trait.probabilityKey] = '100';
-                        }
-                        onStyleOptionsChange(next);
-                      }}
-                    >
-                      {selected && <Check size={14} />}
-                      {formatDiceBearLabel(variant)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })
+const MouthSection: React.FC<SectionProps> = ({ config, onConfigChange }) => {
+  const items = useMemo<VisualOptionItem[]>(
+    () =>
+      MOUTH_OPTIONS.map((opt) => {
+        const id = opt.id ?? 'smile';
+        return {
+          key: id,
+          label: opt.label,
+          previewUrl: mouthPreviewUrl(config, id),
+          selected: config.mouth === id,
+          onSelect: () => onConfigChange((prev) => ({ ...prev, mouth: id })),
+        };
+      }),
+    [config.skinColor, config.top, config.hairColor, config.hatColor, config.mouth, onConfigChange]
+  );
+
+  return (
+    <div className="avatar-studio-section">
+      <h3 className="avatar-studio-trait-title">Mouth</h3>
+      <VisualOptionGrid items={items} />
+    </div>
+  );
+};
+
+const BeardSection: React.FC<SectionProps> = ({ config, onConfigChange }) => {
+  const items = useMemo<VisualOptionItem[]>(
+    () =>
+      FACIAL_HAIR_OPTIONS.map((opt) => ({
+        key: opt.id ?? 'none',
+        label: opt.label,
+        previewUrl: facialHairPreviewUrl(config, opt.id),
+        selected: config.facialHair === opt.id,
+        onSelect: () =>
+          onConfigChange((prev) => ({
+            ...prev,
+            facialHair: opt.id,
+            facialHairColor:
+              prev.facialHair === null && opt.id !== null ? prev.hairColor : prev.facialHairColor,
+          })),
+      })),
+    [config.skinColor, config.hairColor, config.facialHairColor, config.facialHair, onConfigChange]
+  );
+
+  return (
+    <div className="avatar-studio-section">
+      {config.facialHair !== null && (
+        <ColorSwatchStrip
+          title="Beard Color"
+          swatches={HAIR_SWATCHES}
+          selectedHex={config.facialHairColor}
+          onSelect={(hex) => onConfigChange((prev) => ({ ...prev, facialHairColor: hex }))}
+        />
+      )}
+      <h3 className="avatar-studio-trait-title">Facial Hair</h3>
+      <VisualOptionGrid items={items} />
+    </div>
+  );
+};
+
+const GlassesSection: React.FC<SectionProps> = ({ config, onConfigChange }) => {
+  const items = useMemo<VisualOptionItem[]>(
+    () =>
+      ACCESSORIES_OPTIONS.map((opt) => ({
+        key: opt.id ?? 'none',
+        label: opt.label,
+        previewUrl: accessoriesPreviewUrl(config, opt.id),
+        selected: config.accessories === opt.id,
+        onSelect: () => onConfigChange((prev) => ({ ...prev, accessories: opt.id })),
+      })),
+    [
+      config.skinColor,
+      config.top,
+      config.hairColor,
+      config.hatColor,
+      config.accessoriesColor,
+      config.accessories,
+      onConfigChange,
+    ]
+  );
+
+  return (
+    <div className="avatar-studio-section">
+      {config.accessories !== null && (
+        <ColorSwatchStrip
+          title="Frame Color"
+          swatches={FABRIC_SWATCHES}
+          selectedHex={config.accessoriesColor}
+          onSelect={(hex) => onConfigChange((prev) => ({ ...prev, accessoriesColor: hex }))}
+        />
+      )}
+      <h3 className="avatar-studio-trait-title">Glasses & Eyewear</h3>
+      <VisualOptionGrid items={items} />
+    </div>
+  );
+};
+
+const OutfitSection: React.FC<SectionProps> = ({ config, onConfigChange }) => {
+  const outfitItems = useMemo<VisualOptionItem[]>(
+    () =>
+      CLOTHING_OPTIONS.map((opt) => {
+        const id = opt.id ?? 'hoodie';
+        return {
+          key: id,
+          label: opt.label,
+          previewUrl: clothingPreviewUrl(config, id),
+          selected: config.clothing === id,
+          onSelect: () => onConfigChange((prev) => ({ ...prev, clothing: id })),
+        };
+      }),
+    [config.skinColor, config.clothesColor, config.clothingGraphic, config.clothing, onConfigChange]
+  );
+
+  const graphicItems = useMemo<VisualOptionItem[]>(
+    () =>
+      GRAPHIC_OPTIONS.map((opt) => {
+        const id = opt.id ?? 'diamond';
+        return {
+          key: id,
+          label: opt.label,
+          previewUrl: graphicPreviewUrl(config, id),
+          selected: config.clothingGraphic === id,
+          onSelect: () => onConfigChange((prev) => ({ ...prev, clothingGraphic: id })),
+        };
+      }),
+    [config.skinColor, config.clothesColor, config.clothingGraphic, onConfigChange]
+  );
+
+  return (
+    <div className="avatar-studio-section">
+      <ColorSwatchStrip
+        title="Outfit Color"
+        swatches={FABRIC_SWATCHES}
+        selectedHex={config.clothesColor}
+        onSelect={(hex) => onConfigChange((prev) => ({ ...prev, clothesColor: hex }))}
+      />
+
+      <h3 className="avatar-studio-trait-title">Outfit Style</h3>
+      <VisualOptionGrid items={outfitItems} />
+
+      {config.clothing === 'graphicShirt' && (
+        <>
+          <h3 className="avatar-studio-trait-title">Shirt Graphic</h3>
+          <VisualOptionGrid items={graphicItems} />
+        </>
       )}
     </div>
   );
 };
 
-/* ---------- Tab 3: Backdrop ---------- */
-
-interface BackdropSectionProps {
-  config: DiceBearConfig;
-  onConfigChange: React.Dispatch<React.SetStateAction<DiceBearConfig>>;
-}
-
-const BackdropSection: React.FC<BackdropSectionProps> = ({ config, onConfigChange }) => {
-  const handleModeChange = (mode: DiceBearBackgroundMode) => {
-    onConfigChange((prev) => ({
-      ...prev,
-      backgroundMode: mode,
-      backgroundColor:
-        mode === 'gradient' && prev.backgroundColor === 'transparent'
-          ? 'a7f2d9'
-          : prev.backgroundColor,
-      backgroundColor2:
-        mode === 'gradient' && prev.backgroundColor2 === 'transparent'
-          ? 'ffe5b4'
-          : prev.backgroundColor2,
-    }));
-  };
-
-  const activeSolidName =
-    DICEBEAR_BACKGROUND_SWATCHES.find(
-      (s) => s.hex.toLowerCase() === config.backgroundColor.toLowerCase()
-    )?.name ?? `#${config.backgroundColor}`;
-
-  const startColorName =
-    OPAQUE_BACKDROP_SWATCHES.find(
-      (s) => s.hex.toLowerCase() === config.backgroundColor.toLowerCase()
-    )?.name ?? `#${config.backgroundColor}`;
-
-  const endColorName =
-    OPAQUE_BACKDROP_SWATCHES.find(
-      (s) => s.hex.toLowerCase() === config.backgroundColor2.toLowerCase()
-    )?.name ?? `#${config.backgroundColor2}`;
-
+const BackdropSection: React.FC<
+  SectionProps & {
+    hasSavedAvatar: boolean;
+    savingAvatar: boolean;
+    onClearAvatar: () => void;
+  }
+> = ({ config, onConfigChange, hasSavedAvatar, savingAvatar, onClearAvatar }) => {
   return (
     <div className="avatar-studio-section">
-      <div className="field">
-        <span className="field-label">Background Style</span>
+      <div className="avatar-studio-trait-group">
+        <h3 className="avatar-studio-trait-title">Background Style</h3>
         <SegmentedControl
-          options={DICEBEAR_BACKGROUND_MODES}
+          options={AVATAR_BACKGROUND_MODES}
           value={config.backgroundMode}
-          onChange={handleModeChange}
+          onChange={(mode) => onConfigChange((prev) => ({ ...prev, backgroundMode: mode }))}
           ariaLabel="Background style"
         />
       </div>
 
-      {config.backgroundMode === 'auto' && (
-        <div className="card-subtle">
-          <p className="field-hint" style={{ margin: 0, fontSize: 13.5 }}>
-            Uses each DiceBear style&apos;s default background.
-          </p>
-        </div>
-      )}
-
-      {config.backgroundMode === 'solid' && (
+      {config.backgroundMode === 'solid' ? (
         <div className="avatar-studio-trait-group">
-          <div className="avatar-studio-trait-header">
-            <span className="field-label">Solid Color</span>
-            <span className="avatar-studio-trait-meta">{activeSolidName}</span>
-          </div>
+          <h3 className="avatar-studio-trait-title">Color</h3>
           <div className="avatar-studio-swatch-grid">
-            {DICEBEAR_BACKGROUND_SWATCHES.map((swatch) => (
+            {BACKGROUND_SWATCHES.map((swatch) => (
               <ColorSwatchButton
                 key={swatch.hex}
                 hex={swatch.hex}
                 label={swatch.name}
                 selected={config.backgroundColor.toLowerCase() === swatch.hex.toLowerCase()}
-                onClick={() =>
-                  onConfigChange((prev) => ({ ...prev, backgroundColor: swatch.hex }))
-                }
+                onClick={() => onConfigChange((prev) => ({ ...prev, backgroundColor: swatch.hex }))}
               />
             ))}
           </div>
         </div>
-      )}
-
-      {config.backgroundMode === 'gradient' && (
+      ) : (
         <>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="avatar-studio-trait-header">
-              <span className="field-label">Gradient Preview</span>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() =>
-                  onConfigChange((prev) => ({
-                    ...prev,
-                    backgroundColor: prev.backgroundColor2,
-                    backgroundColor2: prev.backgroundColor,
-                  }))
-                }
-                style={{ padding: '0 10px' }}
-              >
-                <ArrowLeftRight size={15} />
-                Swap
-              </button>
-            </div>
-            <div
-              className="avatar-studio-gradient-bar"
-              style={{
-                background: `linear-gradient(90deg, #${config.backgroundColor}, #${config.backgroundColor2})`,
-              }}
-              aria-label={`Gradient from ${startColorName} to ${endColorName}`}
-            />
-          </div>
-
+          <div
+            className="avatar-studio-gradient-bar"
+            style={{
+              background: `linear-gradient(90deg, #${config.backgroundColor}, #${config.backgroundColor2})`,
+            }}
+            aria-label="Gradient preview"
+          />
           <div className="avatar-studio-trait-group">
-            <div className="avatar-studio-trait-header">
-              <span className="field-label">Start Color</span>
-              <span className="avatar-studio-trait-meta">{startColorName}</span>
-            </div>
+            <h3 className="avatar-studio-trait-title">Start Color</h3>
             <div className="avatar-studio-swatch-grid">
-              {OPAQUE_BACKDROP_SWATCHES.map((swatch) => (
+              {BACKGROUND_SWATCHES.map((swatch) => (
                 <ColorSwatchButton
                   key={swatch.hex}
                   hex={swatch.hex}
@@ -977,14 +835,10 @@ const BackdropSection: React.FC<BackdropSectionProps> = ({ config, onConfigChang
               ))}
             </div>
           </div>
-
           <div className="avatar-studio-trait-group">
-            <div className="avatar-studio-trait-header">
-              <span className="field-label">End Color</span>
-              <span className="avatar-studio-trait-meta">{endColorName}</span>
-            </div>
+            <h3 className="avatar-studio-trait-title">End Color</h3>
             <div className="avatar-studio-swatch-grid">
-              {OPAQUE_BACKDROP_SWATCHES.map((swatch) => (
+              {BACKGROUND_SWATCHES.map((swatch) => (
                 <ColorSwatchButton
                   key={swatch.hex}
                   hex={swatch.hex}
@@ -999,41 +853,21 @@ const BackdropSection: React.FC<BackdropSectionProps> = ({ config, onConfigChang
           </div>
         </>
       )}
-    </div>
-  );
-};
 
-/* ---------- Tab 4: Adjust ---------- */
-
-interface AdjustSectionProps {
-  config: DiceBearConfig;
-  onConfigChange: React.Dispatch<React.SetStateAction<DiceBearConfig>>;
-  hasSavedAvatar: boolean;
-  savingAvatar: boolean;
-  onClearAvatar: () => void;
-}
-
-const AdjustSection: React.FC<AdjustSectionProps> = ({
-  config,
-  onConfigChange,
-  hasSavedAvatar,
-  savingAvatar,
-  onClearAvatar,
-}) => {
-  return (
-    <div className="avatar-studio-section">
-      {/* Flip Horizontally */}
       <div className="card">
         <div className="avatar-studio-switch-row">
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>Flip Horizontally</div>
-            <div className="field-hint">Mirror the avatar left-to-right</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <ArrowLeftRight size={18} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 650, fontSize: 15 }}>Flip Horizontally</div>
+              <div className="field-hint">Mirror your avatar left-to-right</div>
+            </div>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={config.flip}
-            aria-label="Flip Horizontally"
+            aria-label="Flip horizontally"
             className="avatar-studio-ios-switch"
             onClick={() => onConfigChange((prev) => ({ ...prev, flip: !prev.flip }))}
           >
@@ -1044,73 +878,12 @@ const AdjustSection: React.FC<AdjustSectionProps> = ({
         </div>
       </div>
 
-      {/* Zoom / Scale */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div className="avatar-studio-slider-header">
-          <label htmlFor="avatar-scale-slider" style={{ fontWeight: 700, fontSize: 15 }}>
-            Zoom / Scale
-          </label>
-          <span className="badge badge-primary font-mono">{config.scale}%</span>
-        </div>
-        <input
-          id="avatar-scale-slider"
-          type="range"
-          min={50}
-          max={150}
-          step={5}
-          value={config.scale}
-          onChange={(e) =>
-            onConfigChange((prev) => ({
-              ...prev,
-              scale: Number.parseInt(e.target.value, 10),
-            }))
-          }
-          className="avatar-studio-slider"
-        />
-        <div className="avatar-studio-slider-ticks font-mono">
-          <span>50%</span>
-          <span>100%</span>
-          <span>150%</span>
-        </div>
-      </div>
-
-      {/* Rotation */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div className="avatar-studio-slider-header">
-          <label htmlFor="avatar-rotate-slider" style={{ fontWeight: 700, fontSize: 15 }}>
-            Rotation
-          </label>
-          <span className="badge badge-primary font-mono">{config.rotate}°</span>
-        </div>
-        <input
-          id="avatar-rotate-slider"
-          type="range"
-          min={0}
-          max={345}
-          step={15}
-          value={config.rotate}
-          onChange={(e) =>
-            onConfigChange((prev) => ({
-              ...prev,
-              rotate: Number.parseInt(e.target.value, 10),
-            }))
-          }
-          className="avatar-studio-slider"
-        />
-        <div className="avatar-studio-slider-ticks font-mono">
-          <span>0°</span>
-          <span>90°</span>
-          <span>180°</span>
-          <span>270°</span>
-          <span>345°</span>
-        </div>
-      </div>
-
       {hasSavedAvatar && (
         <div className="avatar-studio-clear-mobile">
           <button
             type="button"
-            className="btn btn-danger-ghost btn-full"
+            className="btn btn-danger-ghost btn-pill"
+            style={{ width: '100%' }}
             onClick={onClearAvatar}
             disabled={savingAvatar}
           >
@@ -1123,49 +896,118 @@ const AdjustSection: React.FC<AdjustSectionProps> = ({
   );
 };
 
-/* ---------- Shared Color Swatch ---------- */
+/* ---------- Shared Visual Components ---------- */
 
-interface ColorSwatchButtonProps {
+const ColorSwatchStrip: React.FC<{
+  title: string;
+  swatches: readonly AvatarSwatch[];
+  selectedHex: string;
+  onSelect: (hex: string) => void;
+}> = ({ title, swatches, selectedHex, onSelect }) => {
+  const activeName =
+    swatches.find((s) => s.hex.toLowerCase() === selectedHex.toLowerCase())?.name ??
+    `#${selectedHex.toUpperCase()}`;
+
+  return (
+    <div className="avatar-studio-trait-group">
+      <div className="avatar-studio-trait-header">
+        <h3 className="avatar-studio-trait-title">{title}</h3>
+        <span className="avatar-studio-trait-meta">{activeName}</span>
+      </div>
+      <div className="avatar-studio-hscroll">
+        {swatches.map((swatch) => (
+          <ColorSwatchButton
+            key={swatch.hex}
+            hex={swatch.hex}
+            label={`${title}: ${swatch.name}`}
+            selected={selectedHex.toLowerCase() === swatch.hex.toLowerCase()}
+            onClick={() => onSelect(swatch.hex)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const VisualOptionGrid: React.FC<{ items: readonly VisualOptionItem[] }> = ({ items }) => (
+  <div className="avatar-studio-style-grid">
+    {items.map((item) => (
+      <VisualOptionTile key={item.key} item={item} />
+    ))}
+  </div>
+);
+
+const VisualOptionTile: React.FC<{ item: VisualOptionItem }> = React.memo(({ item }) => {
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(() =>
+    loadedTileUrls.has(item.previewUrl) ? item.previewUrl : null
+  );
+
+  useEffect(() => {
+    if (loadedTileUrls.has(item.previewUrl)) {
+      setLoadedUrl(item.previewUrl);
+      return;
+    }
+    let cancelled = false;
+    const cancel = enqueueTileLoad(item.previewUrl, (ok) => {
+      if (cancelled) return;
+      if (ok) {
+        setLoadedUrl(item.previewUrl);
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancel();
+    };
+  }, [item.previewUrl]);
+
+  return (
+    <button
+      type="button"
+      className={`avatar-studio-style-tile ${item.selected ? 'avatar-studio-style-tile-selected' : ''}`}
+      aria-pressed={item.selected}
+      onClick={item.onSelect}
+    >
+      {item.selected && (
+        <span className="avatar-studio-style-check" aria-hidden="true">
+          <Check size={12} strokeWidth={3} />
+        </span>
+      )}
+      <span className="avatar-studio-option-thumb">
+        {loadedUrl ? (
+          <img src={loadedUrl} alt={item.label} decoding="async" />
+        ) : (
+          <span className="avatar-studio-option-shimmer" aria-hidden="true" />
+        )}
+      </span>
+      <span className="avatar-studio-style-label truncate">{item.label}</span>
+    </button>
+  );
+});
+
+VisualOptionTile.displayName = 'VisualOptionTile';
+
+const ColorSwatchButton: React.FC<{
   hex: string;
   label: string;
   selected: boolean;
   onClick: () => void;
-}
-
-const ColorSwatchButton: React.FC<ColorSwatchButtonProps> = ({
-  hex,
-  label,
-  selected,
-  onClick,
-}) => {
-  const isTransparent = hex.toLowerCase() === 'transparent';
-  const checkColor = isTransparent || isLightHexColor(hex) ? '#141E1B' : '#FFFFFF';
+}> = ({ hex, label, selected, onClick }) => {
+  const checkColor = isLightHexColor(hex) ? '#141e1b' : '#ffffff';
 
   return (
     <button
       type="button"
       className="avatar-studio-swatch-btn"
       aria-label={label}
-      aria-pressed={selected}
       title={label}
+      aria-pressed={selected}
       onClick={onClick}
     >
       <span
-        className={`avatar-studio-swatch-circle ${
-          isTransparent ? 'avatar-studio-swatch-clear' : ''
-        }`}
-        style={isTransparent ? undefined : { backgroundColor: `#${hex}` }}
+        className="avatar-studio-swatch-circle"
+        style={{ backgroundColor: `#${hex}` }}
       >
-        {selected ? (
-          <Check size={18} strokeWidth={2.75} style={{ color: checkColor }} />
-        ) : isTransparent ? (
-          <span
-            aria-hidden="true"
-            style={{ fontSize: 15, fontWeight: 700, lineHeight: 1 }}
-          >
-            ∅
-          </span>
-        ) : null}
+        {selected && <Check size={17} strokeWidth={3} color={checkColor} />}
       </span>
     </button>
   );

@@ -1,86 +1,99 @@
-export interface DiceBearStyle {
-  id: string;
-  label: string;
-  category: string;
-}
+export type AvatarBackgroundMode = 'solid' | 'gradient';
 
-export type DiceBearBackgroundMode = 'auto' | 'solid' | 'gradient';
+export type TopCategory = 'all' | 'headwear' | 'short' | 'long';
 
-export const DICEBEAR_BACKGROUND_MODES: readonly { value: DiceBearBackgroundMode; label: string }[] = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'solid', label: 'Solid' },
-  { value: 'gradient', label: 'Gradient' },
-] as const;
-
-export interface DiceBearSwatch {
+export interface AvatarSwatch {
   hex: string;
   name: string;
 }
 
-export interface DiceBearConfig {
-  style: string;
-  seed: string;
-  flip: boolean;
-  scale: number;
-  rotate: number;
-  backgroundMode: DiceBearBackgroundMode;
-  backgroundColor: string;
-  backgroundColor2: string;
-  styleOptions: Record<string, string>;
+export interface AvatarOption {
+  id: string | null;
+  label: string;
+  category?: TopCategory;
 }
 
-export type DiceBearTraitOption =
-  | {
-      kind: 'variant';
-      key: string;
-      label: string;
-      values: string[];
-      probabilityKey: string | null;
-    }
-  | {
-      kind: 'color';
-      key: string;
-      label: string;
-      swatches: string[];
-    };
+export interface AvataaarsConfig {
+  skinColor: string;
+  top: string | null;
+  hairColor: string;
+  hatColor: string;
+  eyes: string;
+  eyebrows: string;
+  mouth: string;
+  facialHair: string | null;
+  facialHairColor: string;
+  accessories: string | null;
+  accessoriesColor: string;
+  clothing: string;
+  clothesColor: string;
+  clothingGraphic: string;
+  backgroundMode: AvatarBackgroundMode;
+  backgroundColor: string;
+  backgroundColor2: string;
+  flip: boolean;
+}
 
 export const DICEBEAR_API_VERSION = '9.x';
-export const DICEBEAR_BASE_URL = `https://api.dicebear.com/${DICEBEAR_API_VERSION}`;
+export const DICEBEAR_STYLE = 'avataaars';
+export const DICEBEAR_BASE_URL = `https://api.dicebear.com/${DICEBEAR_API_VERSION}/${DICEBEAR_STYLE}`;
 
-export const DICEBEAR_STYLES: readonly DiceBearStyle[] = [
-  { id: 'adventurer', label: 'Adventurer', category: 'Characters' },
-  { id: 'avataaars', label: 'Avataaars', category: 'Characters' },
-  { id: 'lorelei', label: 'Lorelei', category: 'Characters' },
-  { id: 'micah', label: 'Micah', category: 'Characters' },
-  { id: 'notionists', label: 'Notionists', category: 'Characters' },
-  { id: 'open-peeps', label: 'Open Peeps', category: 'Characters' },
-  { id: 'personas', label: 'Personas', category: 'Characters' },
-  { id: 'big-smile', label: 'Big Smile', category: 'Characters' },
-  { id: 'big-ears', label: 'Big Ears', category: 'Characters' },
-  { id: 'miniavs', label: 'Miniavs', category: 'Characters' },
-  { id: 'dylan', label: 'Dylan', category: 'Characters' },
-  { id: 'pixel-art', label: 'Pixel Art', category: 'Retro' },
-  { id: 'bottts', label: 'Bottts', category: 'Fun' },
-  { id: 'bottts-neutral', label: 'Bottts Face', category: 'Fun' },
-  { id: 'fun-emoji', label: 'Fun Emoji', category: 'Fun' },
-  { id: 'thumbs', label: 'Thumbs', category: 'Fun' },
-  { id: 'croodles', label: 'Croodles', category: 'Fun' },
-  { id: 'adventurer-neutral', label: 'Simple Face', category: 'Minimal' },
-  { id: 'lorelei-neutral', label: 'Line Face', category: 'Minimal' },
-  { id: 'initials', label: 'Initials', category: 'Minimal' },
-  { id: 'shapes', label: 'Shapes', category: 'Abstract' },
-  { id: 'rings', label: 'Rings', category: 'Abstract' },
-  { id: 'glass', label: 'Glass', category: 'Abstract' },
-  { id: 'icons', label: 'Icons', category: 'Abstract' },
-  { id: 'identicon', label: 'Identicon', category: 'Abstract' },
+const PREVIEW_NEUTRAL_BG = 'f1f5f9';
+
+export const AVATAR_BACKGROUND_MODES: readonly { value: AvatarBackgroundMode; label: string }[] = [
+  { value: 'solid', label: 'Solid' },
+  { value: 'gradient', label: 'Gradient' },
 ] as const;
 
-export const DICEBEAR_STYLE_CATEGORIES: readonly string[] = [
-  'All',
-  ...Array.from(new Set(DICEBEAR_STYLES.map((s) => s.category))),
-];
+export const TOP_CATEGORIES: readonly { value: TopCategory; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'headwear', label: 'Headwear' },
+  { value: 'short', label: 'Short' },
+  { value: 'long', label: 'Long' },
+] as const;
 
-export const DICEBEAR_BACKGROUND_SWATCHES: readonly DiceBearSwatch[] = [
+export const SKIN_SWATCHES: readonly AvatarSwatch[] = [
+  { hex: 'ffdbb4', name: 'Light' },
+  { hex: 'edb98a', name: 'Fair' },
+  { hex: 'd08b5b', name: 'Warm Tan' },
+  { hex: 'ae5d29', name: 'Brown' },
+  { hex: '614335', name: 'Deep' },
+  { hex: 'fd9841', name: 'Golden' },
+  { hex: 'f8d25c', name: 'Warm Yellow' },
+] as const;
+
+export const HAIR_SWATCHES: readonly AvatarSwatch[] = [
+  { hex: '2c1b18', name: 'Black' },
+  { hex: '4a312c', name: 'Espresso' },
+  { hex: '724133', name: 'Dark Brown' },
+  { hex: 'a55728', name: 'Auburn' },
+  { hex: 'b58143', name: 'Light Brown' },
+  { hex: 'd6b370', name: 'Blonde' },
+  { hex: 'ecdcbf', name: 'Platinum' },
+  { hex: 'c93305', name: 'Copper' },
+  { hex: 'e8e1e1', name: 'Silver' },
+  { hex: 'f59797', name: 'Rose' },
+] as const;
+
+export const FABRIC_SWATCHES: readonly AvatarSwatch[] = [
+  { hex: '0f6b56', name: 'Emerald' },
+  { hex: '262e33', name: 'Charcoal' },
+  { hex: '3c4f5c', name: 'Slate' },
+  { hex: '25557c', name: 'Navy' },
+  { hex: '5199e4', name: 'Cobalt' },
+  { hex: '65c9ff', name: 'Sky' },
+  { hex: 'a7ffc4', name: 'Mint' },
+  { hex: 'c5932c', name: 'Gold' },
+  { hex: 'ffdeb5', name: 'Cream' },
+  { hex: 'ffafb9', name: 'Blush' },
+  { hex: 'ff5c5c', name: 'Coral' },
+  { hex: 'ff488e', name: 'Berry' },
+  { hex: '929598', name: 'Gray' },
+  { hex: 'e6e6e6', name: 'Silver' },
+  { hex: 'ffffff', name: 'White' },
+] as const;
+
+export const BACKGROUND_SWATCHES: readonly AvatarSwatch[] = [
   { hex: 'a7f2d9', name: 'Mint' },
   { hex: '0f6b56', name: 'Emerald' },
   { hex: 'ffe5b4', name: 'Sand Gold' },
@@ -92,30 +105,148 @@ export const DICEBEAR_BACKGROUND_SWATCHES: readonly DiceBearSwatch[] = [
   { hex: 'ffdfbf', name: 'Peach' },
   { hex: 'c7f9cc', name: 'Sage' },
   { hex: 'fde68a', name: 'Sunbeam' },
-  { hex: 'fbcfe8', name: 'Rose' },
   { hex: 'e2e8f0', name: 'Mist' },
   { hex: '1e293b', name: 'Night' },
   { hex: '312e81', name: 'Indigo' },
-  { hex: 'transparent', name: 'Clear' },
 ] as const;
 
-export const DICEBEAR_SEED_WORDS: readonly string[] = [
-  'Fajr',
-  'Noor',
-  'Qamar',
-  'Sabr',
-  'Barakah',
-  'Huda',
-  'Salam',
-  'Safa',
-  'Marwa',
-  'Hilal',
-  'Najm',
-  'Rayan',
-  'Zayd',
-  'Ameen',
-  'Kareem',
-  'Sadiq',
+const HEADWEAR_IDS = new Set([
+  'hijab',
+  'turban',
+  'hat',
+  'winterHat1',
+  'winterHat02',
+  'winterHat03',
+  'winterHat04',
+]);
+
+export const TOP_OPTIONS: readonly AvatarOption[] = [
+  { id: null, label: 'None', category: 'short' },
+  // Headwear
+  { id: 'hijab', label: 'Hijab', category: 'headwear' },
+  { id: 'turban', label: 'Turban', category: 'headwear' },
+  { id: 'hat', label: 'Classic Hat', category: 'headwear' },
+  { id: 'winterHat1', label: 'Beanie', category: 'headwear' },
+  { id: 'winterHat02', label: 'Knit Cap', category: 'headwear' },
+  { id: 'winterHat03', label: 'Pom Beanie', category: 'headwear' },
+  { id: 'winterHat04', label: 'Earflap', category: 'headwear' },
+  // Short Hair
+  { id: 'shortFlat', label: 'Short Flat', category: 'short' },
+  { id: 'shortRound', label: 'Short Round', category: 'short' },
+  { id: 'shortWaved', label: 'Short Waved', category: 'short' },
+  { id: 'shortCurly', label: 'Short Curly', category: 'short' },
+  { id: 'theCaesar', label: 'Caesar', category: 'short' },
+  { id: 'theCaesarAndSidePart', label: 'Side Part', category: 'short' },
+  { id: 'shaggy', label: 'Shaggy', category: 'short' },
+  { id: 'frizzle', label: 'Frizzle', category: 'short' },
+  { id: 'dreads01', label: 'Short Locs', category: 'short' },
+  { id: 'dreads02', label: 'Medium Locs', category: 'short' },
+  { id: 'sides', label: 'Classic Sides', category: 'short' },
+  { id: 'shaggyMullet', label: 'Mullet', category: 'short' },
+  // Long & Medium Hair
+  { id: 'straight01', label: 'Straight', category: 'long' },
+  { id: 'straight02', label: 'Long Straight', category: 'long' },
+  { id: 'straightAndStrand', label: 'Parted', category: 'long' },
+  { id: 'bob', label: 'Bob', category: 'long' },
+  { id: 'bun', label: 'Bun', category: 'long' },
+  { id: 'curly', label: 'Curly', category: 'long' },
+  { id: 'curvy', label: 'Curvy', category: 'long' },
+  { id: 'bigHair', label: 'Voluminous', category: 'long' },
+  { id: 'longButNotTooLong', label: 'Shoulder', category: 'long' },
+  { id: 'miaWallace', label: 'Bangs Bob', category: 'long' },
+  { id: 'fro', label: 'Afro', category: 'long' },
+  { id: 'froBand', label: 'Afro Band', category: 'long' },
+  { id: 'dreads', label: 'Long Locs', category: 'long' },
+  { id: 'frida', label: 'Crown Braid', category: 'long' },
+  { id: 'shavedSides', label: 'Undercut', category: 'long' },
+] as const;
+
+export const EYES_OPTIONS: readonly AvatarOption[] = [
+  { id: 'default', label: 'Default' },
+  { id: 'happy', label: 'Happy' },
+  { id: 'wink', label: 'Wink' },
+  { id: 'winkWacky', label: 'Playful' },
+  { id: 'side', label: 'Side Look' },
+  { id: 'surprised', label: 'Surprised' },
+  { id: 'closed', label: 'Peaceful' },
+  { id: 'squint', label: 'Squint' },
+  { id: 'hearts', label: 'Hearts' },
+  { id: 'eyeRoll', label: 'Eye Roll' },
+  { id: 'cry', label: 'Teary' },
+  { id: 'xDizzy', label: 'Dizzy' },
+] as const;
+
+export const EYEBROWS_OPTIONS: readonly AvatarOption[] = [
+  { id: 'defaultNatural', label: 'Natural' },
+  { id: 'default', label: 'Classic' },
+  { id: 'raisedExcitedNatural', label: 'Raised' },
+  { id: 'flatNatural', label: 'Flat' },
+  { id: 'upDownNatural', label: 'Curious' },
+  { id: 'sadConcernedNatural', label: 'Soft' },
+  { id: 'frownNatural', label: 'Focused' },
+  { id: 'angryNatural', label: 'Stern' },
+  { id: 'unibrowNatural', label: 'Unibrow' },
+  { id: 'raisedExcited', label: 'Bold Raised' },
+  { id: 'upDown', label: 'Bold Curious' },
+  { id: 'sadConcerned', label: 'Bold Soft' },
+  { id: 'angry', label: 'Bold Stern' },
+] as const;
+
+export const MOUTH_OPTIONS: readonly AvatarOption[] = [
+  { id: 'smile', label: 'Smile' },
+  { id: 'default', label: 'Calm' },
+  { id: 'twinkle', label: 'Grin' },
+  { id: 'serious', label: 'Serious' },
+  { id: 'eating', label: 'Cheeky' },
+  { id: 'tongue', label: 'Playful' },
+  { id: 'concerned', label: 'Concerned' },
+  { id: 'disbelief', label: 'Surprised' },
+  { id: 'sad', label: 'Sad' },
+  { id: 'grimace', label: 'Grimace' },
+  { id: 'screamOpen', label: 'Whoa' },
+] as const;
+
+export const FACIAL_HAIR_OPTIONS: readonly AvatarOption[] = [
+  { id: null, label: 'None' },
+  { id: 'beardLight', label: 'Light Beard' },
+  { id: 'beardMedium', label: 'Medium Beard' },
+  { id: 'beardMajestic', label: 'Full Beard' },
+  { id: 'moustacheFancy', label: 'Fancy Stache' },
+  { id: 'moustacheMagnum', label: 'Thick Stache' },
+] as const;
+
+export const ACCESSORIES_OPTIONS: readonly AvatarOption[] = [
+  { id: null, label: 'None' },
+  { id: 'round', label: 'Round' },
+  { id: 'prescription01', label: 'Classic' },
+  { id: 'prescription02', label: 'Modern' },
+  { id: 'wayfarers', label: 'Wayfarers' },
+  { id: 'sunglasses', label: 'Sunglasses' },
+  { id: 'kurt', label: 'Retro' },
+  { id: 'eyepatch', label: 'Eyepatch' },
+] as const;
+
+export const CLOTHING_OPTIONS: readonly AvatarOption[] = [
+  { id: 'hoodie', label: 'Hoodie' },
+  { id: 'collarAndSweater', label: 'Sweater' },
+  { id: 'blazerAndShirt', label: 'Blazer' },
+  { id: 'blazerAndSweater', label: 'Blazer Knit' },
+  { id: 'shirtCrewNeck', label: 'Crew Neck' },
+  { id: 'shirtVNeck', label: 'V-Neck' },
+  { id: 'shirtScoopNeck', label: 'Scoop Neck' },
+  { id: 'graphicShirt', label: 'Graphic Tee' },
+  { id: 'overall', label: 'Overalls' },
+] as const;
+
+export const GRAPHIC_OPTIONS: readonly AvatarOption[] = [
+  { id: 'diamond', label: 'Diamond' },
+  { id: 'bear', label: 'Bear' },
+  { id: 'deer', label: 'Deer' },
+  { id: 'pizza', label: 'Pizza' },
+  { id: 'hola', label: 'Hola' },
+  { id: 'cumbia', label: 'Cumbia' },
+  { id: 'bat', label: 'Bat' },
+  { id: 'resist', label: 'Star' },
 ] as const;
 
 export const AVATAR_FALLBACK_COLORS: readonly string[] = [
@@ -127,47 +258,37 @@ export const AVATAR_FALLBACK_COLORS: readonly string[] = [
   '#2E6F40',
 ] as const;
 
-const URL_REGEX = /^https?:\/\/api\.dicebear\.com\/9\.x\/([a-z0-9-]+)\/(png|svg|webp|jpg)(?:\?(.*))?$/i;
+const VALID_TOPS = new Set(TOP_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)));
+const VALID_EYES = new Set(EYES_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)));
+const VALID_EYEBROWS = new Set(EYEBROWS_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)));
+const VALID_MOUTHS = new Set([...MOUTH_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)), 'vomit']);
+const VALID_FACIAL_HAIRS = new Set(FACIAL_HAIR_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)));
+const VALID_ACCESSORIES = new Set(ACCESSORIES_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)));
+const VALID_CLOTHING = new Set(CLOTHING_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)));
+const VALID_GRAPHICS = new Set([
+  ...GRAPHIC_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)),
+  'skull',
+  'skullOutline',
+]);
+
+const AVATAAARS_URL_REGEX = /^https?:\/\/api\.dicebear\.com\/9\.x\/avataaars\/(png|svg|webp|jpg)(?:\?(.*))?$/i;
 const HEX_6_REGEX = /^[a-fA-F0-9]{6}$/;
 
-export function defaultDiceBearConfig(seed = 'Salawat'): DiceBearConfig {
-  return {
-    style: 'adventurer',
-    seed: seed.trim() || 'Salawat',
-    flip: false,
-    scale: 100,
-    rotate: 0,
-    backgroundMode: 'auto',
-    backgroundColor: 'a7f2d9',
-    backgroundColor2: 'ffe5b4',
-    styleOptions: {},
-  };
+export function isHeadwearTop(topId: string | null | undefined): boolean {
+  return Boolean(topId && HEADWEAR_IDS.has(topId));
 }
 
-export function randomDiceBearSeed(): string {
-  const word = DICEBEAR_SEED_WORDS[Math.floor(Math.random() * DICEBEAR_SEED_WORDS.length)];
-  const suffix = 100 + Math.floor(Math.random() * 899);
-  return `${word}-${suffix}`;
+function javaHashCode(input: string): number {
+  let hash = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash = (Math.imul(31, hash) + input.charCodeAt(i)) | 0;
+  }
+  return hash;
 }
 
-export function randomDiceBearStyleId(): string {
-  return DICEBEAR_STYLES[Math.floor(Math.random() * DICEBEAR_STYLES.length)].id;
-}
-
-function sanitizeStyle(styleId: string): string {
-  const clean = styleId.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
-  return clean || 'adventurer';
-}
-
-function sanitizeColor(color: string, fallback = 'a7f2d9'): string {
-  const clean = color.trim().replace(/^#/, '').toLowerCase();
-  if (clean === 'transparent') return 'transparent';
-  if (HEX_6_REGEX.test(clean)) return clean;
-  return fallback;
-}
-
-function encodeParam(value: string): string {
-  return encodeURIComponent(value);
+function sanitizeHex(color: string | undefined, fallback: string): string {
+  const clean = (color ?? '').trim().replace(/^#/, '').toLowerCase();
+  return HEX_6_REGEX.test(clean) ? clean : fallback;
 }
 
 function decodeParam(value: string): string {
@@ -178,308 +299,414 @@ function decodeParam(value: string): string {
   }
 }
 
-export function diceBearSchemaUrl(styleId: string): string {
-  return `${DICEBEAR_BASE_URL}/${sanitizeStyle(styleId)}/schema.json`;
+export function defaultAvataaarsConfig(displayName = 'Salawat'): AvataaarsConfig {
+  const normalized = displayName.trim().toLowerCase() || 'salawat';
+  const seed = Math.abs(javaHashCode(normalized));
+  const starterSkins = ['ffdbb4', 'edb98a', 'd08b5b', 'ae5d29', '614335'];
+  const starterTops = ['shortFlat', 'shortWaved', 'shortRound', 'theCaesar', 'hijab', 'curly', 'bob'];
+  const starterHair = ['2c1b18', '4a312c', '724133', 'a55728'];
+  const starterClothes = ['hoodie', 'collarAndSweater', 'shirtCrewNeck', 'blazerAndShirt'];
+  const starterClothColors = ['0f6b56', '25557c', '3c4f5c', '262e33', '5199e4'];
+  const starterBgs = ['a7f2d9', 'ffe5b4', 'b6e3f4', 'c0aede', 'c7f9cc', 'ffdfbf'];
+
+  const hair = starterHair[seed % starterHair.length];
+  return {
+    skinColor: starterSkins[seed % starterSkins.length],
+    top: starterTops[Math.floor(seed / 3) % starterTops.length],
+    hairColor: hair,
+    hatColor: starterClothColors[Math.floor(seed / 5) % starterClothColors.length],
+    eyes: 'default',
+    eyebrows: 'defaultNatural',
+    mouth: 'smile',
+    facialHair: null,
+    facialHairColor: hair,
+    accessories: null,
+    accessoriesColor: '262e33',
+    clothing: starterClothes[Math.floor(seed / 7) % starterClothes.length],
+    clothesColor: starterClothColors[Math.floor(seed / 11) % starterClothColors.length],
+    clothingGraphic: 'diamond',
+    backgroundMode: 'solid',
+    backgroundColor: starterBgs[Math.floor(seed / 13) % starterBgs.length],
+    backgroundColor2: 'ffe5b4',
+    flip: false,
+  };
 }
 
-export function diceBearStylePreviewUrl(styleId: string, seed: string, size = 96): string {
-  const cleanSeed = seed.trim() || 'Salawat';
-  const clampedSize = Math.min(256, Math.max(32, Math.round(size)));
-  return `${DICEBEAR_BASE_URL}/${sanitizeStyle(styleId)}/png?seed=${encodeParam(cleanSeed)}&size=${clampedSize}`;
+export function randomAvataaarsConfig(): AvataaarsConfig {
+  const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
+  const naturalSkins = SKIN_SWATCHES.slice(0, 5);
+  const naturalHair = HAIR_SWATCHES.slice(0, 6);
+  const friendlyEyes = ['default', 'happy', 'wink', 'side', 'surprised'];
+  const friendlyBrows = ['defaultNatural', 'default', 'raisedExcitedNatural', 'flatNatural', 'upDownNatural'];
+  const friendlyMouths = ['smile', 'default', 'twinkle', 'serious'];
+
+  const skin = pick(naturalSkins).hex;
+  const hair = pick(naturalHair).hex;
+  const topChoice = pick(TOP_OPTIONS).id;
+  const hat = pick(FABRIC_SWATCHES).hex;
+  const hasBeard = topChoice !== 'hijab' && Math.random() < 0.3;
+  const beard = hasBeard
+    ? pick(FACIAL_HAIR_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id)))
+    : null;
+  const hasGlasses = Math.random() < 0.3;
+  const glasses = hasGlasses
+    ? pick(ACCESSORIES_OPTIONS.map((o) => o.id).filter((id): id is string => Boolean(id) && id !== 'eyepatch'))
+    : null;
+  const bgMode: AvatarBackgroundMode = Math.random() < 0.35 ? 'gradient' : 'solid';
+  const bg1 = pick(BACKGROUND_SWATCHES).hex;
+  const bg2 = pick(BACKGROUND_SWATCHES.filter((s) => s.hex !== bg1)).hex;
+
+  return {
+    skinColor: skin,
+    top: topChoice,
+    hairColor: hair,
+    hatColor: hat,
+    eyes: pick(friendlyEyes),
+    eyebrows: pick(friendlyBrows),
+    mouth: pick(friendlyMouths),
+    facialHair: beard,
+    facialHairColor: hair,
+    accessories: glasses,
+    accessoriesColor: pick(FABRIC_SWATCHES.slice(0, 5)).hex,
+    clothing: pick(CLOTHING_OPTIONS).id ?? 'hoodie',
+    clothesColor: pick(FABRIC_SWATCHES).hex,
+    clothingGraphic: pick(GRAPHIC_OPTIONS).id ?? 'diamond',
+    backgroundMode: bgMode,
+    backgroundColor: bg1,
+    backgroundColor2: bg2,
+    flip: false,
+  };
 }
 
-export function buildDiceBearUrl(config: DiceBearConfig, size = 256): string {
-  const style = sanitizeStyle(config.style);
+export interface BuildAvatarUrlOptions {
+  size?: number;
+  format?: 'png' | 'svg';
+  scaleOverride?: number;
+  translateYOverride?: number;
+}
+
+export function buildAvataaarsUrl(config: AvataaarsConfig, opts: BuildAvatarUrlOptions = {}): string {
+  const format = opts.format ?? 'png';
+  const size = Math.min(512, Math.max(32, Math.round(opts.size ?? 256)));
   const params: Array<[string, string]> = [];
 
-  params.push(['seed', config.seed.trim() || 'Salawat']);
-  params.push(['size', String(Math.min(512, Math.max(32, Math.round(size))))]);
+  if (format === 'png') {
+    params.push(['size', String(size)]);
+  }
 
   if (config.flip) {
     params.push(['flip', 'true']);
   }
 
-  const clampedScale = Math.min(150, Math.max(50, Math.round(config.scale)));
-  if (clampedScale !== 100) {
-    params.push(['scale', String(clampedScale)]);
+  if (opts.scaleOverride != null && opts.scaleOverride !== 100) {
+    params.push(['scale', String(Math.min(160, Math.max(50, Math.round(opts.scaleOverride))))]);
   }
 
-  const normalizedRotate = ((Math.round(config.rotate) % 360) + 360) % 360;
-  if (normalizedRotate !== 0) {
-    params.push(['rotate', String(normalizedRotate)]);
+  if (opts.translateYOverride != null && opts.translateYOverride !== 0) {
+    params.push(['translateY', String(Math.min(40, Math.max(-40, Math.round(opts.translateYOverride))))]);
   }
 
-  if (config.backgroundMode === 'solid') {
-    params.push(['backgroundType', 'solid']);
-    params.push(['backgroundColor', sanitizeColor(config.backgroundColor)]);
-  } else if (config.backgroundMode === 'gradient') {
-    const c1 = sanitizeColor(config.backgroundColor, 'a7f2d9');
-    const c2 = sanitizeColor(config.backgroundColor2, 'ffe5b4');
+  if (config.backgroundMode === 'gradient') {
+    const c1 = sanitizeHex(config.backgroundColor, 'a7f2d9');
+    const c2 = sanitizeHex(config.backgroundColor2, 'ffe5b4');
     params.push(['backgroundType', 'gradientLinear']);
     params.push(['backgroundColor', `${c1},${c2}`]);
+  } else {
+    params.push(['backgroundType', 'solid']);
+    params.push(['backgroundColor', sanitizeHex(config.backgroundColor, 'a7f2d9')]);
   }
 
-  const sortedOptionKeys = Object.keys(config.styleOptions).sort((a, b) => a.localeCompare(b));
-  for (const key of sortedOptionKeys) {
-    const cleanKey = key.trim();
-    const cleanVal = (config.styleOptions[key] ?? '').trim();
-    if (cleanKey && cleanVal) {
-      params.push([cleanKey, cleanVal]);
+  params.push(['skinColor', sanitizeHex(config.skinColor, 'edb98a')]);
+
+  if (config.top && VALID_TOPS.has(config.top)) {
+    params.push(['top', config.top]);
+    params.push(['topProbability', '100']);
+    if (isHeadwearTop(config.top)) {
+      params.push(['hatColor', sanitizeHex(config.hatColor, '25557c')]);
+    } else {
+      params.push(['hairColor', sanitizeHex(config.hairColor, '2c1b18')]);
     }
+  } else {
+    params.push(['topProbability', '0']);
   }
 
-  const query = params.map(([k, v]) => `${encodeParam(k)}=${encodeParam(v)}`).join('&');
-  return `${DICEBEAR_BASE_URL}/${style}/png?${query}`;
+  params.push(['eyes', VALID_EYES.has(config.eyes) ? config.eyes : 'default']);
+  params.push(['eyebrows', VALID_EYEBROWS.has(config.eyebrows) ? config.eyebrows : 'defaultNatural']);
+  params.push(['mouth', VALID_MOUTHS.has(config.mouth) ? config.mouth : 'smile']);
+
+  if (config.facialHair && VALID_FACIAL_HAIRS.has(config.facialHair)) {
+    params.push(['facialHair', config.facialHair]);
+    params.push(['facialHairProbability', '100']);
+    params.push(['facialHairColor', sanitizeHex(config.facialHairColor, config.hairColor)]);
+  } else {
+    params.push(['facialHairProbability', '0']);
+  }
+
+  if (config.accessories && VALID_ACCESSORIES.has(config.accessories)) {
+    params.push(['accessories', config.accessories]);
+    params.push(['accessoriesProbability', '100']);
+    params.push(['accessoriesColor', sanitizeHex(config.accessoriesColor, '262e33')]);
+  } else {
+    params.push(['accessoriesProbability', '0']);
+  }
+
+  const cloth = VALID_CLOTHING.has(config.clothing) ? config.clothing : 'hoodie';
+  params.push(['clothing', cloth]);
+  params.push(['clothesColor', sanitizeHex(config.clothesColor, '0f6b56')]);
+  if (cloth === 'graphicShirt') {
+    params.push([
+      'clothingGraphic',
+      VALID_GRAPHICS.has(config.clothingGraphic) ? config.clothingGraphic : 'diamond',
+    ]);
+  }
+
+  const query = params.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+  return `${DICEBEAR_BASE_URL}/${format}?${query}`;
 }
 
-export function parseDiceBearUrl(url: string | null | undefined): DiceBearConfig | null {
+function previewBase(overrides: Partial<AvataaarsConfig>): AvataaarsConfig {
+  return {
+    skinColor: 'edb98a',
+    top: 'shortFlat',
+    hairColor: '2c1b18',
+    hatColor: '25557c',
+    eyes: 'default',
+    eyebrows: 'defaultNatural',
+    mouth: 'smile',
+    facialHair: null,
+    facialHairColor: '2c1b18',
+    accessories: null,
+    accessoriesColor: '262e33',
+    clothing: 'shirtCrewNeck',
+    clothesColor: '3c4f5c',
+    clothingGraphic: 'diamond',
+    backgroundMode: 'solid',
+    backgroundColor: PREVIEW_NEUTRAL_BG,
+    backgroundColor2: PREVIEW_NEUTRAL_BG,
+    flip: false,
+    ...overrides,
+  };
+}
+
+export function skinPreviewUrl(base: AvataaarsConfig, skinHex: string): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: skinHex,
+      top: base.top,
+      hairColor: base.hairColor,
+      hatColor: base.hatColor,
+    }),
+    { format: 'svg', scaleOverride: 110 }
+  );
+}
+
+export function topPreviewUrl(base: AvataaarsConfig, topId: string | null): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: base.skinColor,
+      top: topId,
+      hairColor: base.hairColor,
+      hatColor: base.hatColor,
+    }),
+    { format: 'svg', scaleOverride: 100 }
+  );
+}
+
+export function eyesPreviewUrl(base: AvataaarsConfig, eyesId: string): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: base.skinColor,
+      top: base.top,
+      hairColor: base.hairColor,
+      hatColor: base.hatColor,
+      eyes: eyesId,
+      mouth: 'default',
+    }),
+    { format: 'svg', scaleOverride: 128, translateYOverride: 8 }
+  );
+}
+
+export function eyebrowsPreviewUrl(base: AvataaarsConfig, browsId: string): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: base.skinColor,
+      top: base.top,
+      hairColor: base.hairColor,
+      hatColor: base.hatColor,
+      eyebrows: browsId,
+      mouth: 'default',
+    }),
+    { format: 'svg', scaleOverride: 128, translateYOverride: 10 }
+  );
+}
+
+export function mouthPreviewUrl(base: AvataaarsConfig, mouthId: string): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: base.skinColor,
+      top: base.top,
+      hairColor: base.hairColor,
+      hatColor: base.hatColor,
+      mouth: mouthId,
+    }),
+    { format: 'svg', scaleOverride: 128, translateYOverride: -8 }
+  );
+}
+
+export function facialHairPreviewUrl(base: AvataaarsConfig, facialHairId: string | null): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: base.skinColor,
+      top: 'shortFlat',
+      hairColor: base.hairColor,
+      facialHair: facialHairId,
+      facialHairColor: base.facialHairColor,
+    }),
+    { format: 'svg', scaleOverride: 122, translateYOverride: -8 }
+  );
+}
+
+export function accessoriesPreviewUrl(base: AvataaarsConfig, accessoriesId: string | null): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: base.skinColor,
+      top: base.top,
+      hairColor: base.hairColor,
+      hatColor: base.hatColor,
+      accessories: accessoriesId,
+      accessoriesColor: base.accessoriesColor,
+    }),
+    { format: 'svg', scaleOverride: 126, translateYOverride: 6 }
+  );
+}
+
+export function clothingPreviewUrl(base: AvataaarsConfig, clothingId: string): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: base.skinColor,
+      top: null,
+      clothing: clothingId,
+      clothesColor: base.clothesColor,
+      clothingGraphic: base.clothingGraphic,
+    }),
+    { format: 'svg', scaleOverride: 108, translateYOverride: -20 }
+  );
+}
+
+export function graphicPreviewUrl(base: AvataaarsConfig, graphicId: string): string {
+  return buildAvataaarsUrl(
+    previewBase({
+      skinColor: base.skinColor,
+      top: null,
+      clothing: 'graphicShirt',
+      clothesColor: base.clothesColor,
+      clothingGraphic: graphicId,
+    }),
+    { format: 'svg', scaleOverride: 115, translateYOverride: -26 }
+  );
+}
+
+export function parseAvataaarsUrl(url: string | null | undefined): AvataaarsConfig | null {
   if (!url || !url.trim()) return null;
-  const match = URL_REGEX.exec(url.trim());
+  const match = AVATAAARS_URL_REGEX.exec(url.trim());
   if (!match) return null;
 
-  const style = match[1].toLowerCase();
-  const rawQuery = match[3] ?? '';
-
-  let seed = 'Salawat';
-  let flip = false;
-  let scale = 100;
-  let rotate = 0;
-  let bgType: string | null = null;
-  let bgColors: string[] = [];
-  const styleOptions: Record<string, string> = {};
-
+  const rawQuery = match[2] ?? '';
+  const map = new Map<string, string>();
   if (rawQuery) {
     for (const pair of rawQuery.split('&')) {
       if (!pair) continue;
       const idx = pair.indexOf('=');
-      const rawKey = idx >= 0 ? pair.slice(0, idx) : pair;
-      const rawVal = idx >= 0 ? pair.slice(idx + 1) : '';
-      const key = decodeParam(rawKey);
-      const value = decodeParam(rawVal);
-
-      switch (key) {
-        case 'seed':
-          if (value.trim()) seed = value;
-          break;
-        case 'size':
-        case 'radius':
-          break;
-        case 'flip':
-          flip = value.toLowerCase() === 'true';
-          break;
-        case 'scale': {
-          const parsed = Number.parseInt(value, 10);
-          scale = Number.isNaN(parsed) ? 100 : Math.min(150, Math.max(50, parsed));
-          break;
-        }
-        case 'rotate': {
-          const parsed = Number.parseInt(value, 10);
-          rotate = Number.isNaN(parsed) ? 0 : ((parsed % 360) + 360) % 360;
-          break;
-        }
-        case 'backgroundType':
-          bgType = value;
-          break;
-        case 'backgroundColor':
-          bgColors = value
-            .split(',')
-            .map((part) => part.trim().replace(/^#/, '').toLowerCase())
-            .filter((clean) => clean === 'transparent' || HEX_6_REGEX.test(clean));
-          break;
-        default:
-          if (key.trim() && value.trim()) {
-            styleOptions[key] = value;
-          }
-          break;
-      }
+      const k = decodeParam(idx >= 0 ? pair.slice(0, idx) : pair);
+      const v = decodeParam(idx >= 0 ? pair.slice(idx + 1) : '');
+      if (k) map.set(k, v);
     }
   }
 
-  let backgroundMode: DiceBearBackgroundMode = 'auto';
-  if (bgType?.toLowerCase() === 'gradientlinear' && bgColors.length >= 2) {
-    backgroundMode = 'gradient';
-  } else if (bgColors.length >= 2) {
-    backgroundMode = 'gradient';
-  } else if (bgColors.length === 1) {
-    backgroundMode = 'solid';
-  }
+  const defaults: AvataaarsConfig = {
+    skinColor: 'edb98a',
+    top: 'shortFlat',
+    hairColor: '2c1b18',
+    hatColor: '25557c',
+    eyes: 'default',
+    eyebrows: 'defaultNatural',
+    mouth: 'smile',
+    facialHair: null,
+    facialHairColor: '2c1b18',
+    accessories: null,
+    accessoriesColor: '262e33',
+    clothing: 'hoodie',
+    clothesColor: '0f6b56',
+    clothingGraphic: 'diamond',
+    backgroundMode: 'solid',
+    backgroundColor: 'a7f2d9',
+    backgroundColor2: 'ffe5b4',
+    flip: false,
+  };
+
+  const topProb = map.get('topProbability');
+  const topVal = map.get('top');
+  const top =
+    topProb === '0' ? null : topVal && VALID_TOPS.has(topVal) ? topVal : defaults.top;
+
+  const facialProb = map.get('facialHairProbability');
+  const facialVal = map.get('facialHair');
+  const facialHair =
+    facialProb === '0'
+      ? null
+      : facialVal && VALID_FACIAL_HAIRS.has(facialVal)
+        ? facialVal
+        : null;
+
+  const accProb = map.get('accessoriesProbability');
+  const accVal = map.get('accessories');
+  const accessories =
+    accProb === '0'
+      ? null
+      : accVal && VALID_ACCESSORIES.has(accVal)
+        ? accVal
+        : null;
+
+  const bgColors = (map.get('backgroundColor') ?? '')
+    .split(',')
+    .map((part) => part.trim().replace(/^#/, '').toLowerCase())
+    .filter((clean) => HEX_6_REGEX.test(clean));
+
+  const bgType = map.get('backgroundType');
+  const backgroundMode: AvatarBackgroundMode =
+    bgType?.toLowerCase() === 'gradientlinear' || bgColors.length >= 2 ? 'gradient' : 'solid';
+
+  const hairColor = sanitizeHex(map.get('hairColor'), defaults.hairColor);
 
   return {
-    style,
-    seed,
-    flip,
-    scale,
-    rotate,
+    skinColor: sanitizeHex(map.get('skinColor'), defaults.skinColor),
+    top,
+    hairColor,
+    hatColor: sanitizeHex(map.get('hatColor'), defaults.hatColor),
+    eyes: map.get('eyes') && VALID_EYES.has(map.get('eyes')!) ? map.get('eyes')! : defaults.eyes,
+    eyebrows:
+      map.get('eyebrows') && VALID_EYEBROWS.has(map.get('eyebrows')!)
+        ? map.get('eyebrows')!
+        : defaults.eyebrows,
+    mouth: map.get('mouth') && VALID_MOUTHS.has(map.get('mouth')!) ? map.get('mouth')! : defaults.mouth,
+    facialHair,
+    facialHairColor: sanitizeHex(map.get('facialHairColor'), hairColor),
+    accessories,
+    accessoriesColor: sanitizeHex(map.get('accessoriesColor'), defaults.accessoriesColor),
+    clothing:
+      map.get('clothing') && VALID_CLOTHING.has(map.get('clothing')!)
+        ? map.get('clothing')!
+        : defaults.clothing,
+    clothesColor: sanitizeHex(map.get('clothesColor'), defaults.clothesColor),
+    clothingGraphic:
+      map.get('clothingGraphic') && VALID_GRAPHICS.has(map.get('clothingGraphic')!)
+        ? map.get('clothingGraphic')!
+        : defaults.clothingGraphic,
     backgroundMode,
-    backgroundColor: bgColors[0] ?? 'a7f2d9',
-    backgroundColor2: bgColors[1] ?? 'ffe5b4',
-    styleOptions,
+    backgroundColor: bgColors[0] ?? defaults.backgroundColor,
+    backgroundColor2: bgColors[1] ?? defaults.backgroundColor2,
+    flip: (map.get('flip') ?? '').toLowerCase() === 'true',
   };
-}
-
-export function formatDiceBearLabel(raw: string): string {
-  if (!raw.trim()) return raw;
-  const spaced = raw
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/([a-zA-Z])(\d+)/g, '$1 $2')
-    .replace(/_/g, ' ')
-    .replace(/-/g, ' ')
-    .trim();
-
-  return spaced
-    .split(/\s+/)
-    .map((word) => {
-      if (/^\d+$/.test(word)) {
-        return String(Number.parseInt(word, 10));
-      }
-      return word.charAt(0).toUpperCase() + word.slice(1);
-    })
-    .join(' ');
-}
-
-const IGNORED_SCHEMA_KEYS = new Set([
-  'seed',
-  'flip',
-  'rotate',
-  'scale',
-  'radius',
-  'size',
-  'backgroundColor',
-  'backgroundType',
-  'backgroundRotation',
-  'translateX',
-  'translateY',
-  'clip',
-  'randomizeIds',
-]);
-
-const SCHEMA_PRIORITY_ORDER: readonly string[] = [
-  'skinColor',
-  'hair',
-  'hairColor',
-  'top',
-  'eyes',
-  'eyebrows',
-  'mouth',
-  'nose',
-  'glasses',
-  'accessories',
-  'facialHair',
-  'facialHairColor',
-  'clothing',
-  'clothesColor',
-  'hat',
-  'earrings',
-  'features',
-  'head',
-  'face',
-  'baseColor',
-];
-
-interface RawSchemaProperty {
-  items?: {
-    enum?: unknown[];
-    pattern?: string;
-  };
-  default?: unknown[];
-}
-
-export function parseDiceBearSchema(schemaInput: string | Record<string, unknown>): DiceBearTraitOption[] {
-  let root: Record<string, unknown>;
-  try {
-    root = typeof schemaInput === 'string' ? (JSON.parse(schemaInput) as Record<string, unknown>) : schemaInput;
-  } catch {
-    return [];
-  }
-
-  const props = root?.properties as Record<string, RawSchemaProperty> | undefined;
-  if (!props || typeof props !== 'object') return [];
-
-  const allKeys = Object.keys(props);
-  const probabilityKeys = new Set(allKeys.filter((k) => k.endsWith('Probability')));
-  const result: DiceBearTraitOption[] = [];
-
-  for (const key of allKeys) {
-    if (IGNORED_SCHEMA_KEYS.has(key) || key.endsWith('Probability')) continue;
-    const def = props[key];
-    const items = def?.items;
-    if (!items || typeof items !== 'object') continue;
-
-    if (Array.isArray(items.enum) && items.enum.length > 0) {
-      const values = items.enum
-        .map((v) => String(v ?? '').trim())
-        .filter((v) => v.length > 0);
-      if (values.length > 0) {
-        const probKey = probabilityKeys.has(`${key}Probability`) ? `${key}Probability` : null;
-        result.push({
-          kind: 'variant',
-          key,
-          label: formatDiceBearLabel(key),
-          values,
-          probabilityKey: probKey,
-        });
-      }
-      continue;
-    }
-
-    const pattern = typeof items.pattern === 'string' ? items.pattern : '';
-    const isColor =
-      pattern.includes('[a-fA-F0-9]{6}') ||
-      key.toLowerCase().endsWith('color') ||
-      key.toLowerCase() === 'color';
-
-    if (isColor) {
-      const defaultArr = Array.isArray(def.default) ? def.default : [];
-      const swatches: string[] = [];
-      for (const entry of defaultArr) {
-        const clean = String(entry ?? '')
-          .trim()
-          .replace(/^#/, '')
-          .toLowerCase();
-        if (HEX_6_REGEX.test(clean) && !swatches.includes(clean)) {
-          swatches.push(clean);
-        }
-      }
-      if (swatches.length > 0) {
-        result.push({
-          kind: 'color',
-          key,
-          label: formatDiceBearLabel(key),
-          swatches,
-        });
-      }
-    }
-  }
-
-  return result.sort((a, b) => {
-    const idxA = SCHEMA_PRIORITY_ORDER.indexOf(a.key);
-    const idxB = SCHEMA_PRIORITY_ORDER.indexOf(b.key);
-    const rankA = idxA >= 0 ? idxA : SCHEMA_PRIORITY_ORDER.length;
-    const rankB = idxB >= 0 ? idxB : SCHEMA_PRIORITY_ORDER.length;
-    if (rankA !== rankB) return rankA - rankB;
-    return a.label.localeCompare(b.label);
-  });
-}
-
-const schemaCache = new Map<string, DiceBearTraitOption[]>();
-
-export async function fetchDiceBearStyleTraits(styleId: string): Promise<DiceBearTraitOption[]> {
-  const clean = sanitizeStyle(styleId);
-  const cached = schemaCache.get(clean);
-  if (cached) return cached;
-
-  try {
-    const resp = await fetch(diceBearSchemaUrl(clean));
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as Record<string, unknown>;
-    const parsed = parseDiceBearSchema(data);
-    if (parsed.length > 0) {
-      schemaCache.set(clean, parsed);
-    }
-    return parsed;
-  } catch {
-    return [];
-  }
 }
 
 export function computeAvatarInitials(displayName: string): string {
@@ -498,10 +725,6 @@ export function computeAvatarInitials(displayName: string): string {
  */
 export function getAvatarFallbackColor(displayName: string): string {
   const normalized = displayName.trim().toLowerCase();
-  let hash = 0;
-  for (let i = 0; i < normalized.length; i += 1) {
-    hash = (Math.imul(31, hash) + normalized.charCodeAt(i)) | 0;
-  }
-  const idx = Math.abs(hash % AVATAR_FALLBACK_COLORS.length);
+  const idx = Math.abs(javaHashCode(normalized) % AVATAR_FALLBACK_COLORS.length);
   return AVATAR_FALLBACK_COLORS[idx];
 }

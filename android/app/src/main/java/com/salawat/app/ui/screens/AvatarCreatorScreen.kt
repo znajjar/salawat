@@ -39,18 +39,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -73,22 +68,34 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.salawat.app.data.AvataaarsConfig
+import com.salawat.app.data.AvatarBackgroundMode
 import com.salawat.app.data.AvatarLoader
+import com.salawat.app.data.AvatarSwatch
 import com.salawat.app.data.DiceBear
-import com.salawat.app.data.DiceBearBackgroundMode
-import com.salawat.app.data.DiceBearConfig
-import com.salawat.app.data.DiceBearStyle
-import com.salawat.app.data.DiceBearTraitOption
+import com.salawat.app.data.TopCategory
 import com.salawat.app.data.User
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
-private enum class CreatorTab(val label: String) {
-    STYLE("Style"),
-    TRAITS("Traits"),
-    BACKDROP("Backdrop"),
-    ADJUST("Adjust")
+private enum class BuilderTab(val label: String) {
+    HAIR("Hair"),
+    SKIN("Skin"),
+    EYES("Eyes"),
+    BROWS("Brows"),
+    MOUTH("Mouth"),
+    BEARD("Beard"),
+    GLASSES("Glasses"),
+    OUTFIT("Outfit"),
+    BACKDROP("Backdrop")
 }
+
+private data class VisualOptionItem(
+    val key: String,
+    val label: String,
+    val previewUrl: String,
+    val selected: Boolean,
+    val onSelect: () -> Unit
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,26 +110,25 @@ fun AvatarCreatorScreen(
     }
 
     val context = LocalContext.current
-    val initialConfig = remember(currentUser.id, currentUser.avatarUrl) {
-        DiceBear.parseUrl(currentUser.avatarUrl)
-            ?: DiceBearConfig(
-                style = "adventurer",
-                seed = currentUser.displayName.trim().ifEmpty { "Salawat" }
-            )
+    val starterConfig = remember(currentUser.id, currentUser.displayName) {
+        DiceBear.defaultConfigForName(currentUser.displayName)
+    }
+    val initialConfig = remember(currentUser.id, currentUser.avatarUrl, starterConfig) {
+        DiceBear.parseUrl(currentUser.avatarUrl) ?: starterConfig
     }
 
     var config by remember(initialConfig) { mutableStateOf(initialConfig) }
-    var selectedTab by remember { mutableStateOf(CreatorTab.STYLE) }
-    var selectedCategory by remember { mutableStateOf("All") }
+    var selectedTab by remember { mutableStateOf(BuilderTab.HAIR) }
+    var topCategory by remember { mutableStateOf(TopCategory.ALL) }
 
     // Debounced live preview URL
     var previewUrl by remember { mutableStateOf(DiceBear.buildUrl(initialConfig, size = 256)) }
     LaunchedEffect(config) {
-        delay(180)
+        delay(120)
         previewUrl = DiceBear.buildUrl(config, size = 256)
     }
 
-    // Keep previous bitmap visible while loading the next one to avoid flicker
+    // Zero-flicker preview loader: keep previous bitmap visible while loading next
     var previewBitmap by remember { mutableStateOf<Bitmap?>(AvatarLoader.getCachedBitmap(previewUrl)) }
     var loadingPreview by remember { mutableStateOf(false) }
     var previewFailed by remember { mutableStateOf(false) }
@@ -146,36 +152,15 @@ fun AvatarCreatorScreen(
         }
     }
 
-    // Dynamically load style-specific customization traits from DiceBear schema.json
-    var styleTraits by remember { mutableStateOf<List<DiceBearTraitOption>>(emptyList()) }
-    var loadingTraits by remember { mutableStateOf(false) }
-
-    LaunchedEffect(config.style) {
-        loadingTraits = true
-        styleTraits = AvatarLoader.loadStyleTraits(context, config.style)
-        loadingTraits = false
-    }
-
-    val activeStyleLabel = remember(config.style) {
-        DiceBear.STYLES.firstOrNull { it.id == config.style }?.label ?: DiceBear.formatLabel(config.style)
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "Avatar Studio",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "DiceBear • $activeStyleLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Customize Avatar",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onClose, enabled = !isSaving) {
@@ -215,24 +200,24 @@ fun AvatarCreatorScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Live Preview Stage
+            // Compact Live Preview Stage
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                 )
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 14.dp, horizontal = 12.dp),
+                        .padding(vertical = 12.dp, horizontal = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(136.dp),
+                        modifier = Modifier.size(132.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
@@ -271,14 +256,14 @@ fun AvatarCreatorScreen(
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .size(30.dp),
+                                    .size(28.dp),
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface,
                                 shadowElevation = 2.dp
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp
                                     )
                                 }
@@ -291,31 +276,9 @@ fun AvatarCreatorScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilledTonalButton(
-                            onClick = {
-                                config = config.copy(
-                                    seed = DiceBear.randomSeed(),
-                                    styleOptions = emptyMap()
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Randomize")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                config = config.copy(
-                                    style = DiceBear.randomStyleId(),
-                                    seed = DiceBear.randomSeed(),
-                                    styleOptions = emptyMap()
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            onClick = { config = DiceBear.randomConfig() },
+                            enabled = !isSaving,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Star,
@@ -323,77 +286,97 @@ fun AvatarCreatorScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Surprise")
+                            Text("Randomize")
                         }
                         TextButton(
-                            onClick = {
-                                config = DiceBearConfig(
-                                    style = config.style,
-                                    seed = currentUser.displayName.trim().ifEmpty { "Salawat" }
-                                )
-                            }
+                            onClick = { config = starterConfig },
+                            enabled = !isSaving
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text("Reset")
                         }
                     }
                 }
             }
 
-            // Tab Strip
-            PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
-                CreatorTab.entries.forEach { tab ->
-                    Tab(
+            // Memoji-style Scrollable Category Bar
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 6.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(BuilderTab.entries) { tab ->
+                    FilterChip(
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
-                        text = { Text(tab.label) }
+                        label = {
+                            Text(
+                                text = tab.label,
+                                fontWeight = if (selectedTab == tab) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
                     )
                 }
             }
+            HorizontalDivider()
 
-            // Tab Body
+            // Category Body
+            val scrollState = rememberScrollState()
+            LaunchedEffect(selectedTab) {
+                scrollState.scrollTo(0)
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (selectedTab) {
-                    CreatorTab.STYLE -> StylePickerSection(
-                        selectedStyleId = config.style,
-                        seed = config.seed,
-                        selectedCategory = selectedCategory,
-                        onCategorySelected = { selectedCategory = it },
-                        onStyleSelected = { styleId ->
-                            if (styleId != config.style) {
-                                config = config.copy(
-                                    style = styleId,
-                                    styleOptions = emptyMap()
-                                )
-                            }
-                        }
-                    )
-                    CreatorTab.TRAITS -> TraitsSection(
+                    BuilderTab.HAIR -> HairSection(
                         config = config,
-                        styleLabel = activeStyleLabel,
-                        traits = styleTraits,
-                        loadingTraits = loadingTraits,
-                        onSeedChanged = { newSeed ->
-                            config = config.copy(seed = newSeed)
-                        },
-                        onRandomSeed = {
-                            config = config.copy(seed = DiceBear.randomSeed())
-                        },
-                        onStyleOptionsChanged = { newOptions ->
-                            config = config.copy(styleOptions = newOptions)
-                        }
+                        topCategory = topCategory,
+                        onCategoryChange = { topCategory = it },
+                        onConfigChange = { config = it }
                     )
-                    CreatorTab.BACKDROP -> BackdropSection(
+                    BuilderTab.SKIN -> SkinSection(
                         config = config,
                         onConfigChange = { config = it }
                     )
-                    CreatorTab.ADJUST -> AdjustSection(
+                    BuilderTab.EYES -> EyesSection(
+                        config = config,
+                        onConfigChange = { config = it }
+                    )
+                    BuilderTab.BROWS -> BrowsSection(
+                        config = config,
+                        onConfigChange = { config = it }
+                    )
+                    BuilderTab.MOUTH -> MouthSection(
+                        config = config,
+                        onConfigChange = { config = it }
+                    )
+                    BuilderTab.BEARD -> BeardSection(
+                        config = config,
+                        onConfigChange = { config = it }
+                    )
+                    BuilderTab.GLASSES -> GlassesSection(
+                        config = config,
+                        onConfigChange = { config = it }
+                    )
+                    BuilderTab.OUTFIT -> OutfitSection(
+                        config = config,
+                        onConfigChange = { config = it }
+                    )
+                    BuilderTab.BACKDROP -> BackdropSection(
                         config = config,
                         onConfigChange = { config = it }
                     )
@@ -405,282 +388,308 @@ fun AvatarCreatorScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StylePickerSection(
-    selectedStyleId: String,
-    seed: String,
-    selectedCategory: String,
-    onCategorySelected: (String) -> Unit,
-    onStyleSelected: (String) -> Unit
+private fun HairSection(
+    config: AvataaarsConfig,
+    topCategory: TopCategory,
+    onCategoryChange: (TopCategory) -> Unit,
+    onConfigChange: (AvataaarsConfig) -> Unit
 ) {
-    val categories = remember {
-        listOf("All") + DiceBear.STYLES.map { it.category }.distinct()
-    }
-    val filteredStyles = remember(selectedCategory) {
-        if (selectedCategory == "All") DiceBear.STYLES
-        else DiceBear.STYLES.filter { it.category == selectedCategory }
+    val showHeadwearColor = topCategory == TopCategory.HEADWEAR ||
+        (topCategory == TopCategory.ALL && config.isHeadwearTop)
+
+    if (config.top != null || topCategory == TopCategory.HEADWEAR) {
+        if (showHeadwearColor) {
+            ColorSwatchStrip(
+                title = "Headwear Color",
+                swatches = DiceBear.FABRIC_SWATCHES,
+                selectedHex = config.hatColor,
+                onSelect = { hex -> onConfigChange(config.copy(hatColor = hex)) }
+            )
+        } else {
+            ColorSwatchStrip(
+                title = "Hair Color",
+                swatches = DiceBear.HAIR_SWATCHES,
+                selectedHex = config.hairColor,
+                onSelect = { hex ->
+                    onConfigChange(
+                        config.copy(
+                            hairColor = hex,
+                            facialHairColor = if (config.facialHair == null) hex else config.facialHairColor
+                        )
+                    )
+                }
+            )
+        }
     }
 
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(categories) { cat ->
+        items(TopCategory.entries) { cat ->
             FilterChip(
-                selected = selectedCategory == cat,
-                onClick = { onCategorySelected(cat) },
-                label = { Text(cat) }
+                selected = topCategory == cat,
+                onClick = { onCategoryChange(cat) },
+                label = { Text(cat.label) }
             )
         }
     }
 
-    val rows = remember(filteredStyles) { filteredStyles.chunked(3) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        rows.forEach { rowStyles ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rowStyles.forEach { style ->
-                    StyleTile(
-                        style = style,
-                        seed = seed,
-                        selected = style.id == selectedStyleId,
-                        onClick = { onStyleSelected(style.id) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                repeat(3 - rowStyles.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
+    val filtered = remember(topCategory) {
+        if (topCategory == TopCategory.ALL) DiceBear.TOP_OPTIONS
+        else DiceBear.TOP_OPTIONS.filter { it.category == topCategory }
+    }
+
+    val items = remember(filtered, config.skinColor, config.hairColor, config.hatColor, config.top) {
+        filtered.map { opt ->
+            VisualOptionItem(
+                key = opt.id ?: "none",
+                label = opt.label,
+                previewUrl = DiceBear.topPreviewUrl(config, opt.id),
+                selected = config.top == opt.id,
+                onSelect = { onConfigChange(config.copy(top = opt.id)) }
+            )
         }
     }
+
+    VisualOptionGrid(items = items)
 }
 
 @Composable
-private fun StyleTile(
-    style: DiceBearStyle,
-    seed: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun SkinSection(
+    config: AvataaarsConfig,
+    onConfigChange: (AvataaarsConfig) -> Unit
 ) {
-    val context = LocalContext.current
-    val thumbUrl = remember(style.id, seed) {
-        DiceBear.stylePreviewUrl(style.id, seed, size = 96)
-    }
-    var bmp by remember(thumbUrl) { mutableStateOf(AvatarLoader.getCachedBitmap(thumbUrl)) }
-
-    LaunchedEffect(thumbUrl) {
-        if (bmp == null) {
-            bmp = AvatarLoader.loadBitmap(context, thumbUrl)
+    Text(
+        text = "Skin Tone",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    val items = remember(config.top, config.hairColor, config.hatColor, config.skinColor) {
+        DiceBear.SKIN_SWATCHES.map { swatch ->
+            VisualOptionItem(
+                key = swatch.hex,
+                label = swatch.name,
+                previewUrl = DiceBear.skinPreviewUrl(config, swatch.hex),
+                selected = config.skinColor.equals(swatch.hex, ignoreCase = true),
+                onSelect = { onConfigChange(config.copy(skinColor = swatch.hex)) }
+            )
         }
     }
+    VisualOptionGrid(items = items)
+}
 
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        border = if (selected) {
-            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        },
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
+@Composable
+private fun EyesSection(
+    config: AvataaarsConfig,
+    onConfigChange: (AvataaarsConfig) -> Unit
+) {
+    Text(
+        text = "Eyes",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    val items = remember(config.skinColor, config.top, config.hairColor, config.hatColor, config.eyes) {
+        DiceBear.EYES_OPTIONS.map { opt ->
+            val id = opt.id ?: "default"
+            VisualOptionItem(
+                key = id,
+                label = opt.label,
+                previewUrl = DiceBear.eyesPreviewUrl(config, id),
+                selected = config.eyes == id,
+                onSelect = { onConfigChange(config.copy(eyes = id)) }
+            )
+        }
+    }
+    VisualOptionGrid(items = items)
+}
+
+@Composable
+private fun BrowsSection(
+    config: AvataaarsConfig,
+    onConfigChange: (AvataaarsConfig) -> Unit
+) {
+    Text(
+        text = "Eyebrows",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    val items = remember(config.skinColor, config.top, config.hairColor, config.hatColor, config.eyebrows) {
+        DiceBear.EYEBROWS_OPTIONS.map { opt ->
+            val id = opt.id ?: "defaultNatural"
+            VisualOptionItem(
+                key = id,
+                label = opt.label,
+                previewUrl = DiceBear.eyebrowsPreviewUrl(config, id),
+                selected = config.eyebrows == id,
+                onSelect = { onConfigChange(config.copy(eyebrows = id)) }
+            )
+        }
+    }
+    VisualOptionGrid(items = items)
+}
+
+@Composable
+private fun MouthSection(
+    config: AvataaarsConfig,
+    onConfigChange: (AvataaarsConfig) -> Unit
+) {
+    Text(
+        text = "Mouth",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    val items = remember(config.skinColor, config.top, config.hairColor, config.hatColor, config.mouth) {
+        DiceBear.MOUTH_OPTIONS.map { opt ->
+            val id = opt.id ?: "smile"
+            VisualOptionItem(
+                key = id,
+                label = opt.label,
+                previewUrl = DiceBear.mouthPreviewUrl(config, id),
+                selected = config.mouth == id,
+                onSelect = { onConfigChange(config.copy(mouth = id)) }
+            )
+        }
+    }
+    VisualOptionGrid(items = items)
+}
+
+@Composable
+private fun BeardSection(
+    config: AvataaarsConfig,
+    onConfigChange: (AvataaarsConfig) -> Unit
+) {
+    if (config.facialHair != null) {
+        ColorSwatchStrip(
+            title = "Beard Color",
+            swatches = DiceBear.HAIR_SWATCHES,
+            selectedHex = config.facialHairColor,
+            onSelect = { hex -> onConfigChange(config.copy(facialHairColor = hex)) }
         )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                val loaded = bmp
-                if (loaded != null) {
-                    Image(
-                        bitmap = loaded.asImageBitmap(),
-                        contentDescription = style.label,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = style.label.take(2).uppercase(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+    }
+
+    Text(
+        text = "Facial Hair",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    val items = remember(config.skinColor, config.hairColor, config.facialHairColor, config.facialHair) {
+        DiceBear.FACIAL_HAIR_OPTIONS.map { opt ->
+            VisualOptionItem(
+                key = opt.id ?: "none",
+                label = opt.label,
+                previewUrl = DiceBear.facialHairPreviewUrl(config, opt.id),
+                selected = config.facialHair == opt.id,
+                onSelect = {
+                    val nextColor = if (config.facialHair == null && opt.id != null) {
+                        config.hairColor
+                    } else {
+                        config.facialHairColor
+                    }
+                    onConfigChange(config.copy(facialHair = opt.id, facialHairColor = nextColor))
                 }
-            }
-            Text(
-                text = style.label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
             )
         }
     }
+    VisualOptionGrid(items = items)
 }
 
 @Composable
-private fun TraitsSection(
-    config: DiceBearConfig,
-    styleLabel: String,
-    traits: List<DiceBearTraitOption>,
-    loadingTraits: Boolean,
-    onSeedChanged: (String) -> Unit,
-    onRandomSeed: () -> Unit,
-    onStyleOptionsChanged: (Map<String, String>) -> Unit
+private fun GlassesSection(
+    config: AvataaarsConfig,
+    onConfigChange: (AvataaarsConfig) -> Unit
 ) {
-    OutlinedTextField(
-        value = config.seed,
-        onValueChange = onSeedChanged,
-        label = { Text("Avatar Seed") },
-        supportingText = { Text("Any word or name deterministically generates a unique avatar.") },
-        singleLine = true,
-        trailingIcon = {
-            IconButton(onClick = onRandomSeed) {
-                Icon(Icons.Default.Refresh, contentDescription = "Random seed")
-            }
-        },
-        modifier = Modifier.fillMaxWidth()
+    if (config.accessories != null) {
+        ColorSwatchStrip(
+            title = "Frame Color",
+            swatches = DiceBear.FABRIC_SWATCHES,
+            selectedHex = config.accessoriesColor,
+            onSelect = { hex -> onConfigChange(config.copy(accessoriesColor = hex)) }
+        )
+    }
+
+    Text(
+        text = "Glasses & Eyewear",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    val items = remember(
+        config.skinColor,
+        config.top,
+        config.hairColor,
+        config.hatColor,
+        config.accessoriesColor,
+        config.accessories
+    ) {
+        DiceBear.ACCESSORIES_OPTIONS.map { opt ->
+            VisualOptionItem(
+                key = opt.id ?: "none",
+                label = opt.label,
+                previewUrl = DiceBear.accessoriesPreviewUrl(config, opt.id),
+                selected = config.accessories == opt.id,
+                onSelect = { onConfigChange(config.copy(accessories = opt.id)) }
+            )
+        }
+    }
+    VisualOptionGrid(items = items)
+}
+
+@Composable
+private fun OutfitSection(
+    config: AvataaarsConfig,
+    onConfigChange: (AvataaarsConfig) -> Unit
+) {
+    ColorSwatchStrip(
+        title = "Outfit Color",
+        swatches = DiceBear.FABRIC_SWATCHES,
+        selectedHex = config.clothesColor,
+        onSelect = { hex -> onConfigChange(config.copy(clothesColor = hex)) }
     )
 
-    if (loadingTraits) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = "Loading $styleLabel customization options...",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-    } else if (traits.isEmpty()) {
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "Customize this style by changing the seed above, picking a backdrop, or adjusting zoom and rotation.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(12.dp)
+    Text(
+        text = "Outfit Style",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    val outfitItems = remember(config.skinColor, config.clothesColor, config.clothingGraphic, config.clothing) {
+        DiceBear.CLOTHING_OPTIONS.map { opt ->
+            val id = opt.id ?: "hoodie"
+            VisualOptionItem(
+                key = id,
+                label = opt.label,
+                previewUrl = DiceBear.clothingPreviewUrl(config, id),
+                selected = config.clothing == id,
+                onSelect = { onConfigChange(config.copy(clothing = id)) }
             )
         }
-    } else {
-        traits.forEach { trait ->
-            when (trait) {
-                is DiceBearTraitOption.Color -> {
-                    val selectedHex = config.styleOptions[trait.key]
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = trait.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            item {
-                                FilterChip(
-                                    selected = selectedHex == null,
-                                    onClick = {
-                                        onStyleOptionsChanged(config.styleOptions - trait.key)
-                                    },
-                                    label = { Text("Auto") }
-                                )
-                            }
-                            items(trait.swatches) { hex ->
-                                ColorSwatchCircle(
-                                    hex = hex,
-                                    selected = selectedHex.equals(hex, ignoreCase = true),
-                                    onClick = {
-                                        onStyleOptionsChanged(config.styleOptions + (trait.key to hex))
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-                is DiceBearTraitOption.Variant -> {
-                    val currentValue = config.styleOptions[trait.key]
-                    val currentProb = trait.probabilityKey?.let { config.styleOptions[it] }
-                    val isExplicitNone = trait.probabilityKey != null && currentProb == "0" && currentValue == null
-                    val isAuto = currentValue == null && !isExplicitNone
+    }
+    VisualOptionGrid(items = outfitItems)
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = trait.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            item {
-                                FilterChip(
-                                    selected = isAuto,
-                                    onClick = {
-                                        val next = config.styleOptions.toMutableMap()
-                                        next.remove(trait.key)
-                                        trait.probabilityKey?.let { next.remove(it) }
-                                        onStyleOptionsChanged(next)
-                                    },
-                                    label = { Text("Auto") }
-                                )
-                            }
-                            if (trait.probabilityKey != null) {
-                                item {
-                                    FilterChip(
-                                        selected = isExplicitNone,
-                                        onClick = {
-                                            val next = config.styleOptions.toMutableMap()
-                                            next.remove(trait.key)
-                                            next[trait.probabilityKey] = "0"
-                                            onStyleOptionsChanged(next)
-                                        },
-                                        label = { Text("None") }
-                                    )
-                                }
-                            }
-                            items(trait.values) { variant ->
-                                FilterChip(
-                                    selected = currentValue == variant,
-                                    onClick = {
-                                        val next = config.styleOptions.toMutableMap()
-                                        next[trait.key] = variant
-                                        trait.probabilityKey?.let { next[it] = "100" }
-                                        onStyleOptionsChanged(next)
-                                    },
-                                    label = { Text(DiceBear.formatLabel(variant)) }
-                                )
-                            }
-                        }
-                    }
-                }
+    if (config.clothing == "graphicShirt") {
+        Text(
+            text = "Shirt Graphic",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        val graphicItems = remember(config.skinColor, config.clothesColor, config.clothingGraphic) {
+            DiceBear.GRAPHIC_OPTIONS.map { opt ->
+                val id = opt.id ?: "diamond"
+                VisualOptionItem(
+                    key = id,
+                    label = opt.label,
+                    previewUrl = DiceBear.graphicPreviewUrl(config, id),
+                    selected = config.clothingGraphic == id,
+                    onSelect = { onConfigChange(config.copy(clothingGraphic = id)) }
+                )
             }
         }
+        VisualOptionGrid(items = graphicItems)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BackdropSection(
-    config: DiceBearConfig,
-    onConfigChange: (DiceBearConfig) -> Unit
+    config: AvataaarsConfig,
+    onConfigChange: (AvataaarsConfig) -> Unit
 ) {
     Text(
         text = "Background Style",
@@ -688,40 +697,18 @@ private fun BackdropSection(
         fontWeight = FontWeight.SemiBold
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DiceBearBackgroundMode.entries.forEach { mode ->
+        AvatarBackgroundMode.entries.forEach { mode ->
             FilterChip(
                 selected = config.backgroundMode == mode,
-                onClick = {
-                    val safeC1 = if (mode == DiceBearBackgroundMode.GRADIENT && config.backgroundColor == "transparent") {
-                        "a7f2d9"
-                    } else {
-                        config.backgroundColor
-                    }
-                    onConfigChange(
-                        config.copy(
-                            backgroundMode = mode,
-                            backgroundColor = safeC1
-                        )
-                    )
-                },
+                onClick = { onConfigChange(config.copy(backgroundMode = mode)) },
                 label = { Text(mode.label) }
             )
         }
     }
 
     when (config.backgroundMode) {
-        DiceBearBackgroundMode.AUTO -> {
-            Text(
-                text = "Uses each DiceBear style's default background.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        DiceBearBackgroundMode.SOLID -> {
-            Text(
-                text = "Solid Color",
-                style = MaterialTheme.typography.labelLarge
-            )
+        AvatarBackgroundMode.SOLID -> {
+            Text("Color", style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -735,10 +722,7 @@ private fun BackdropSection(
                 }
             }
         }
-        DiceBearBackgroundMode.GRADIENT -> {
-            val solidSwatches = remember {
-                DiceBear.BACKGROUND_SWATCHES.filter { it.hex != "transparent" }
-            }
+        AvatarBackgroundMode.GRADIENT -> {
             val startColor = parseHexColor(config.backgroundColor) ?: Color(0xFFA7F2D9)
             val endColor = parseHexColor(config.backgroundColor2) ?: Color(0xFFFFE5B4)
 
@@ -756,7 +740,7 @@ private fun BackdropSection(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                solidSwatches.forEach { swatch ->
+                DiceBear.BACKGROUND_SWATCHES.forEach { swatch ->
                     ColorSwatchCircle(
                         hex = swatch.hex,
                         selected = config.backgroundColor.equals(swatch.hex, ignoreCase = true),
@@ -770,7 +754,7 @@ private fun BackdropSection(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                solidSwatches.forEach { swatch ->
+                DiceBear.BACKGROUND_SWATCHES.forEach { swatch ->
                     ColorSwatchCircle(
                         hex = swatch.hex,
                         selected = config.backgroundColor2.equals(swatch.hex, ignoreCase = true),
@@ -780,13 +764,7 @@ private fun BackdropSection(
             }
         }
     }
-}
 
-@Composable
-private fun AdjustSection(
-    config: DiceBearConfig,
-    onConfigChange: (DiceBearConfig) -> Unit
-) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -802,7 +780,7 @@ private fun AdjustSection(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Mirror the avatar left-to-right",
+                    text = "Mirror your avatar left-to-right",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -813,52 +791,141 @@ private fun AdjustSection(
             )
         }
     }
+}
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
+@Composable
+private fun ColorSwatchStrip(
+    title: String,
+    swatches: List<AvatarSwatch>,
+    selectedHex: String,
+    onSelect: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(swatches, key = { it.hex }) { swatch ->
+                ColorSwatchCircle(
+                    hex = swatch.hex,
+                    selected = selectedHex.equals(swatch.hex, ignoreCase = true),
+                    onClick = { onSelect(swatch.hex) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisualOptionGrid(items: List<VisualOptionItem>) {
+    val rows = remember(items) { items.chunked(3) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        rows.forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Zoom / Scale", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                Text("${config.scale}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                rowItems.forEach { item ->
+                    VisualOptionTile(
+                        item = item,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
-            Slider(
-                value = config.scale.toFloat(),
-                onValueChange = { raw ->
-                    val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(50, 150)
-                    onConfigChange(config.copy(scale = snapped))
-                },
-                valueRange = 50f..150f,
-                steps = 19
-            )
+        }
+    }
+}
+
+@Composable
+private fun VisualOptionTile(
+    item: VisualOptionItem,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var bmp by remember(item.previewUrl) {
+        mutableStateOf<Bitmap?>(AvatarLoader.getCachedBitmap(item.previewUrl))
+    }
+
+    LaunchedEffect(item.previewUrl) {
+        if (bmp == null) {
+            bmp = AvatarLoader.loadThumbnail(context, item.previewUrl)
         }
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Rotation", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                Text("${config.rotate}°", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Card(
+        modifier = modifier.clickable(onClick = item.onSelect),
+        shape = RoundedCornerShape(14.dp),
+        border = if (item.selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+        colors = CardDefaults.cardColors(
+            containerColor = if (item.selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surface
             }
-            Slider(
-                value = config.rotate.toFloat(),
-                onValueChange = { raw ->
-                    val snapped = ((raw / 15f).roundToInt() * 15).coerceIn(0, 360) % 360
-                    onConfigChange(config.copy(rotate = snapped))
-                },
-                valueRange = 0f..345f,
-                steps = 22
-            )
+        )
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(68.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFF1F5F9)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val loaded = bmp
+                    if (loaded != null) {
+                        Image(
+                            bitmap = loaded.asImageBitmap(),
+                            contentDescription = item.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                Text(
+                    text = item.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            if (item.selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -869,8 +936,7 @@ private fun ColorSwatchCircle(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val isTransparent = hex.equals("transparent", ignoreCase = true)
-    val swatchColor = if (isTransparent) Color.White else (parseHexColor(hex) ?: Color.LightGray)
+    val swatchColor = parseHexColor(hex) ?: Color.LightGray
     val checkTint = if (swatchColor.luminance() > 0.5f) Color.Black else Color.White
 
     Box(
@@ -892,12 +958,6 @@ private fun ColorSwatchCircle(
                 contentDescription = "Selected color",
                 tint = checkTint,
                 modifier = Modifier.size(20.dp)
-            )
-        } else if (isTransparent) {
-            Text(
-                text = "∅",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

@@ -5,17 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object AvatarLoader {
-    private const val DISK_CACHE_BYTES = 16L * 1024L * 1024L // 16 MB
-    private const val MEMORY_CACHE_KB = 12 * 1024 // 12 MB
+    private const val DISK_CACHE_BYTES = 32L * 1024L * 1024L // 32 MB
+    private const val MEMORY_CACHE_KB = 16 * 1024 // 16 MB
+    private const val THUMBNAIL_PACE_MS = 35L
 
     @Volatile
     private var httpClient: OkHttpClient? = null
@@ -25,7 +28,7 @@ object AvatarLoader {
             (value.byteCount / 1024).coerceAtLeast(1)
     }
 
-    private val schemaCache = ConcurrentHashMap<String, List<DiceBearTraitOption>>()
+    private val thumbnailSemaphore = Semaphore(4)
 
     private fun client(context: Context): OkHttpClient {
         return httpClient ?: synchronized(this) {
@@ -43,47 +46,40 @@ object AvatarLoader {
     suspend fun loadBitmap(context: Context, url: String): Bitmap? {
         if (url.isBlank()) return null
         bitmapCache.get(url)?.let { return it }
+        return fetchBitmap(context, url)
+    }
 
-        return withContext(Dispatchers.IO) {
-            try {
-                val request = Request.Builder()
-                    .url(url)
-                    .get()
-                    .build()
-                client(context).newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext null
-                    val bytes = resp.body?.bytes() ?: return@withContext null
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
-                    bitmapCache.put(url, bmp)
-                    bmp
-                }
-            } catch (_: Exception) {
-                null
-            }
+    /**
+     * Concurrency-limited paced loader for option preview thumbnails so scrolling a grid
+     * stays snappy while avoiding burst 429 rate-limits from DiceBear CDN.
+     */
+    suspend fun loadThumbnail(context: Context, url: String): Bitmap? {
+        if (url.isBlank()) return null
+        bitmapCache.get(url)?.let { return it }
+
+        return thumbnailSemaphore.withPermit {
+            bitmapCache.get(url)?.let { return@withPermit it }
+            val result = fetchBitmap(context, url)
+            delay(THUMBNAIL_PACE_MS)
+            result
         }
     }
 
-    suspend fun loadStyleTraits(context: Context, styleId: String): List<DiceBearTraitOption> {
-        schemaCache[styleId]?.let { return it }
-
-        return withContext(Dispatchers.IO) {
-            try {
-                val request = Request.Builder()
-                    .url(DiceBear.schemaUrl(styleId))
-                    .get()
-                    .build()
-                client(context).newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext emptyList()
-                    val raw = resp.body?.string() ?: return@withContext emptyList()
-                    val parsed = DiceBearSchemaParser.parse(raw)
-                    if (parsed.isNotEmpty()) {
-                        schemaCache[styleId] = parsed
-                    }
-                    parsed
-                }
-            } catch (_: Exception) {
-                emptyList()
+    private suspend fun fetchBitmap(context: Context, url: String): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .build()
+            client(context).newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val bytes = resp.body?.bytes() ?: return@withContext null
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+                bitmapCache.put(url, bmp)
+                bmp
             }
+        } catch (_: Exception) {
+            null
         }
     }
 }
