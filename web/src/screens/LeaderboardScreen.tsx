@@ -1,13 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowLeftRight,
-  ChevronLeft,
-  ChevronRight,
+  ArrowRight,
   Crown,
   Globe,
   Plus,
   RefreshCw,
-  Settings,
   Trophy,
   UserPlus,
   Users,
@@ -235,128 +234,56 @@ export const LeaderboardScreen: React.FC = () => {
 
   return (
     <div className="ss-screen">
-      {/* Screen Header with Switch Group & Group Settings controls */}
+      {/* Compact Single-Row Screen Header */}
       <header className="lb-header">
-        <div className="lb-header-top">
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <h1 className="ss-title truncate">
+        <div className="lb-header-title-wrap">
+          <div className="lb-title-row">
+            <h1
+              className="ss-title lb-group-title truncate"
+              onClick={() => {
+                if (!isLoading) setSwitcherOpen(true);
+              }}
+              title="Switch group"
+            >
               {activeGroup?.name ?? groups[0]?.name ?? 'Leaderboard'}
             </h1>
-            <p className="ss-subtitle">Monthly Leaderboard</p>
-          </div>
-
-          <div className="lb-header-actions-desktop">
             <button
               type="button"
-              className="btn btn-tonal btn-sm btn-pill"
+              className="lb-group-switch-btn"
               onClick={() => setSwitcherOpen(true)}
               disabled={isLoading}
+              aria-label="Switch group"
+              title="Switch group"
             >
-              <ArrowLeftRight size={15} />
-              Switch Group
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm btn-pill"
-              onClick={openGroupSettings}
-              disabled={!activeGroup}
-              aria-label="Group Settings"
-            >
-              <Settings size={15} />
-              Group Settings
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => void refreshLeaderboard()}
-              disabled={isLoading || !activeGroup}
-              aria-label="Refresh leaderboard"
-              title="Refresh leaderboard"
-            >
-              <RefreshCw size={20} className={isLoading ? 'ss-spin' : ''} />
+              <ArrowLeftRight size={16} aria-hidden="true" />
             </button>
           </div>
-
-          <div className="lb-header-refresh-mobile">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => void refreshLeaderboard()}
-              disabled={isLoading || !activeGroup}
-              aria-label="Refresh leaderboard"
-              title="Refresh leaderboard"
-            >
-              <RefreshCw size={20} className={isLoading ? 'ss-spin' : ''} />
-            </button>
-          </div>
+          <p className="ss-subtitle">Monthly Leaderboard</p>
         </div>
 
-        <div className="lb-header-actions-mobile">
+        <div className="lb-header-actions">
           <button
             type="button"
-            className="btn btn-tonal btn-sm btn-pill"
-            style={{ flex: 1 }}
-            onClick={() => setSwitcherOpen(true)}
-            disabled={isLoading}
+            className="icon-btn"
+            onClick={openGroupSettings}
+            disabled={!activeGroup}
+            aria-label="Group settings"
+            title="Group settings"
           >
-            <ArrowLeftRight size={15} />
-            Switch Group
+            <Users size={20} />
           </button>
           <button
             type="button"
-            className="btn btn-secondary btn-sm btn-pill"
-            style={{ flex: 1 }}
-            onClick={openGroupSettings}
-            disabled={!activeGroup}
+            className="icon-btn"
+            onClick={() => void refreshLeaderboard()}
+            disabled={isLoading || !activeGroup}
+            aria-label="Refresh leaderboard"
+            title="Refresh leaderboard"
           >
-            <Settings size={15} />
-            Group Settings
+            <RefreshCw size={20} className={isLoading ? 'ss-spin' : ''} />
           </button>
         </div>
       </header>
-
-      {/* Month Switcher */}
-      <div className="card lb-month-bar">
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => changeMonth(-1)}
-          aria-label="Previous month"
-        >
-          <ChevronLeft size={18} />
-          <span>Prev</span>
-        </button>
-
-        <div className="lb-month-center">
-          <span className="lb-month-label">{formatMonthHeading(selectedMonth)}</span>
-          <div className="lb-month-meta">
-            {leaderboard?.is_month_complete && (
-              <span className="badge badge-secondary" style={{ fontSize: 11.5, padding: '2px 8px' }}>
-                Final
-              </span>
-            )}
-            {!isViewingCurrentMonth && (
-              <button
-                type="button"
-                className="lb-this-month-btn"
-                onClick={handleJumpToThisMonth}
-              >
-                This Month
-              </button>
-            )}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => changeMonth(1)}
-          aria-label="Next month"
-        >
-          <span>Next</span>
-          <ChevronRight size={18} />
-        </button>
-      </div>
 
       {/* Body */}
       {leaderboard === null ? (
@@ -501,6 +428,51 @@ export const LeaderboardScreen: React.FC = () => {
         </div>
       )}
 
+      {/* Floating Bottom Month Selector (shown only in active group leaderboard view) */}
+      <div className="lb-month-dock">
+        <nav className="lb-month-bar" aria-label="Month selector">
+          <button
+            type="button"
+            className="lb-month-nav-btn"
+            onClick={() => changeMonth(-1)}
+            aria-label="Previous month"
+            title="Previous month ([)"
+          >
+            <ArrowLeft size={19} aria-hidden="true" />
+          </button>
+
+          <div className="lb-month-center">
+            <div className="lb-month-label truncate">{formatMonthHeading(selectedMonth)}</div>
+            {(leaderboard?.is_month_complete || !isViewingCurrentMonth) && (
+              <div className="lb-month-meta">
+                {leaderboard?.is_month_complete && (
+                  <span className="badge badge-secondary lb-final-badge">Final</span>
+                )}
+                {!isViewingCurrentMonth && (
+                  <button
+                    type="button"
+                    className="btn btn-tonal btn-pill lb-this-month-btn"
+                    onClick={handleJumpToThisMonth}
+                  >
+                    This Month
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="lb-month-nav-btn"
+            onClick={() => changeMonth(1)}
+            aria-label="Next month"
+            title="Next month (])"
+          >
+            <ArrowRight size={19} aria-hidden="true" />
+          </button>
+        </nav>
+      </div>
+
       {/* Switch Group Modal / Sheet */}
       <GroupSwitcherSheet
         open={switcherOpen}
@@ -564,7 +536,6 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
                 {entry.display_name}
                 {isMe ? ' (You)' : ''}
               </span>
-              {entry.role === 'admin' && <span className="lb-role-tag">Admin</span>}
             </div>
             <div className="lb-entry-sub ss-tabular">
               {entry.prayers_logged} logged • {entry.on_time_count} on-time • {entry.late_count}{' '}

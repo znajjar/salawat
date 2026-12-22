@@ -3,10 +3,10 @@ package com.salawat.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,11 +24,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomSheetDefaults
@@ -55,10 +56,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.salawat.app.R
 import com.salawat.app.data.GroupSummary
 import com.salawat.app.data.LeaderboardEntry
 import com.salawat.app.data.PrayerName
@@ -66,8 +69,10 @@ import com.salawat.app.data.formatZoneSummary
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.TimezonePickerSheet
 import com.salawat.app.ui.components.UserAvatar
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 @Composable
 fun LeaderboardScreen(
@@ -250,138 +255,265 @@ private fun ActiveGroupLeaderboardContent(
     val lb = state.leaderboard
     val myId = state.currentUser?.id
     val displayGroupName = group?.name ?: state.groups.firstOrNull()?.name ?: "Leaderboard"
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = displayGroupName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                TextButton(
-                    onClick = onOpenSwitcher,
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
-                ) {
-                    Text("Switch Group")
-                    Icon(
-                        imageVector = Icons.Default.ArrowDropDown,
-                        contentDescription = "Switch group",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onOpenGroupSettings,
-                    enabled = group != null
-                ) {
-                    Icon(Icons.Default.Settings, contentDescription = "Group settings")
-                }
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh leaderboard")
-                }
-            }
+    val effectiveTimezone = lb?.timezone ?: group?.timezone ?: state.userLocation?.timezone ?: ZoneId.systemDefault().id
+    val zoneId = remember(effectiveTimezone) {
+        try {
+            ZoneId.of(effectiveTimezone)
+        } catch (_: Exception) {
+            ZoneId.systemDefault()
         }
+    }
+    val currentMonth = remember(zoneId) { YearMonth.now(zoneId) }
+    val isCurrentMonth = state.selectedMonth == currentMonth
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { onChangeMonth(-1) }) {
-                    Text("< Prev")
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = state.selectedMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    group?.timezone?.let { tz ->
-                        Text(
-                            text = tz,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                TextButton(onClick = { onChangeMonth(1) }) {
-                    Text("Next >")
-                }
-            }
-        }
-
-        if (lb == null) {
-            Text(
-                text = "Loading leaderboard...",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            val winner = lb.entries.firstOrNull { it.userId == lb.winnerUserId }
-            if (winner != null) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                onClickLabel = "Switch group",
+                                onClick = onOpenSwitcher
+                            )
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        UserAvatar(
-                            displayName = winner.displayName,
-                            avatarUrl = winner.avatarUrl,
-                            size = 52.dp,
-                            borderColor = MaterialTheme.colorScheme.secondary
+                        Text(
+                            text = displayGroupName,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        Column {
-                            Text(
-                                text = if (lb.isMonthComplete) "Month Winner" else "Current Leader",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                        Icon(
+                            painter = painterResource(R.drawable.ic_switch_group),
+                            contentDescription = "Switch group",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenGroupSettings,
+                        enabled = group != null
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_group_settings),
+                            contentDescription = "Group settings"
+                        )
+                    }
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh leaderboard")
+                    }
+                }
+            }
+
+            if (lb == null) {
+                Text(
+                    text = "Loading leaderboard...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                val winner = lb.entries.firstOrNull { it.userId == lb.winnerUserId }
+                if (winner != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            UserAvatar(
+                                displayName = winner.displayName,
+                                avatarUrl = winner.avatarUrl,
+                                size = 52.dp,
+                                borderColor = MaterialTheme.colorScheme.secondary
                             )
+                            Column {
+                                Text(
+                                    text = if (lb.isMonthComplete) "Month Winner" else "Current Leader",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "${winner.displayName} — ${winner.totalPoints} pts",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (lb.entries.isEmpty()) {
+                    Text("No members in this group yet.")
+                } else {
+                    lb.entries.forEach { entry ->
+                        LeaderboardRow(entry = entry, isMe = entry.userId == myId)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(84.dp))
+        }
+
+        FloatingMonthSelector(
+            selectedMonth = state.selectedMonth,
+            isCurrentMonth = isCurrentMonth,
+            isMonthComplete = lb?.isMonthComplete == true,
+            timezone = lb?.timezone ?: group?.timezone,
+            onPreviousMonth = { onChangeMonth(-1) },
+            onNextMonth = { onChangeMonth(1) },
+            onJumpToThisMonth = {
+                val delta = ChronoUnit.MONTHS.between(state.selectedMonth, currentMonth)
+                if (delta != 0L) onChangeMonth(delta)
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
+    }
+}
+
+@Composable
+private fun FloatingMonthSelector(
+    selectedMonth: YearMonth,
+    isCurrentMonth: Boolean,
+    isMonthComplete: Boolean,
+    timezone: String?,
+    onPreviousMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onJumpToThisMonth: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onPreviousMonth) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Previous month",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .then(
+                        if (!isCurrentMonth) {
+                            Modifier.clickable(
+                                onClickLabel = "Jump to this month",
+                                onClick = onJumpToThisMonth
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = selectedMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isMonthComplete || !timezone.isNullOrBlank() || !isCurrentMonth) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isMonthComplete) {
                             Text(
-                                text = "${winner.displayName} — ${winner.totalPoints} pts",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                text = "Final",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.secondary,
+                                maxLines = 1
+                            )
+                        }
+                        if (!timezone.isNullOrBlank()) {
+                            Text(
+                                text = if (isMonthComplete) "\u00B7 $timezone" else timezone,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        if (!isCurrentMonth) {
+                            Text(
+                                text = if (isMonthComplete || !timezone.isNullOrBlank()) {
+                                    "\u00B7 This Month"
+                                } else {
+                                    "This Month"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
 
-            if (lb.entries.isEmpty()) {
-                Text("No members in this group yet.")
-            } else {
-                lb.entries.forEach { entry ->
-                    LeaderboardRow(entry = entry, isMe = entry.userId == myId)
-                }
+            IconButton(onClick = onNextMonth) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Next month",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
@@ -675,20 +807,11 @@ private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
                         borderColor = if (isMe) MaterialTheme.colorScheme.primary else null
                     )
                     Column {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = entry.displayName + if (isMe) " (You)" else "",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (entry.role == "admin") {
-                                Text(
-                                    text = "Admin",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+                        Text(
+                            text = entry.displayName + if (isMe) " (You)" else "",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Text(
                             text = "${entry.prayersLogged} logged • ${entry.onTimeCount} on-time • ${entry.lateCount} late",
                             style = MaterialTheme.typography.bodySmall,
