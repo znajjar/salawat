@@ -12,24 +12,33 @@ import android.os.Bundle
 import android.text.format.DateFormat
 import android.view.View
 import android.widget.RemoteViews
+import android.widget.Toast
 import com.salawat.app.MainActivity
 import com.salawat.app.R
 import com.salawat.app.auth.TokenManager
 import com.salawat.app.data.ApiClient
+import com.salawat.app.data.PrayerName
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.UpcomingSchedule
 import com.salawat.app.notifications.PrayerReminderNotifications
+import com.salawat.app.notifications.PrayerReminderScheduler
+import com.salawat.app.notifications.stableReminderRequestCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 class DayLandscapeWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_WIDGET_REFRESH) {
-            refreshAllWithNetworkFallback(context)
+        when (intent.action) {
+            ACTION_WIDGET_REFRESH -> refreshAllWithNetworkFallback(context)
+            ACTION_LOG_ACTIVE_PRAYER -> handleLogActivePrayer(context, intent)
         }
     }
 
@@ -98,22 +107,163 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    private fun handleLogActivePrayer(context: Context, intent: Intent) {
+        val prayerKey = intent.getStringExtra(EXTRA_PRAYER)?.takeIf { it.isNotBlank() } ?: return
+        val prayerDate = intent.getStringExtra(EXTRA_PRAYER_DATE)?.takeIf { it.isNotBlank() } ?: return
+        val prayer = PrayerName.fromApi(prayerKey)
+
+        val appContext = context.applicationContext
+        val store = SessionStore(appContext)
+        val token = store.authToken
+        if (token.isNullOrBlank()) {
+            DayLandscapeWidgetUpdater.updateAll(appContext)
+            return
+        }
+
+        val inFlightKey = "$prayerDate|${prayer.apiKey}"
+        if (!inFlightLogs.add(inFlightKey)) return
+
+        val requestedWidgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val manager = AppWidgetManager.getInstance(appContext)
+                val activeIds = DayLandscapeWidgetUpdater.activeWidgetIds(appContext)
+                val targetIds = when {
+                    activeIds.isNotEmpty() -> activeIds
+                    requestedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID -> intArrayOf(requestedWidgetId)
+                    else -> intArrayOf()
+                }
+
+                // 1. Immediate visual press feedback: emerald confirmed check circle
+                if (targetIds.isNotEmpty()) {
+                    val pressViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
+                        setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
+                        setImageViewResource(
+                            R.id.landscape_log_check_btn,
+                            R.drawable.widget_landscape_check_btn_confirmed
+                        )
+                        setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
+                    }
+                    manager.partiallyUpdateAppWidget(targetIds, pressViews)
+                }
+
+                // 2. Log prayer as prayed now via API
+                val api = ApiClient(TokenManager.getInstance(appContext))
+                val logged = api.logPrayer(
+                    baseUrl = store.serverUrl,
+                    token = token,
+                    date = prayerDate,
+                    prayer = prayer,
+                    prayedAtIso = null
+                )
+
+                // Immediately patch local cache so widget state & count update without waiting
+                var updatedCompletedCount: Int? = null
+                store.cachedUpcomingScheduleJson?.let { raw ->
+                    try {
+                        val currentUpcoming = UpcomingSchedule.fromJson(JSONObject(raw))
+                        val patched = DayLandscapeWidgetStateResolver.applyLoggedPrayer(
+                            upcoming = currentUpcoming,
+                            prayerDate = prayerDate,
+                            log = logged
+                        )
+                        store.cachedUpcomingScheduleJson = patched.toJson().toString()
+                        updatedCompletedCount = patched.days
+                            .firstOrNull { it.date == prayerDate }
+                            ?.prayers
+                            ?.count { it.log != null }
+                    } catch (_: Exception) {
+                        // Best-effort local patch; network refresh below replaces it
+                    }
+                }
+
+                // Refresh 7-day cache concurrently while the confirmation fade plays
+                val syncJob = async {
+                    try {
+                        val freshUpcoming = api.getUpcomingSchedule(store.serverUrl, token, days = 7)
+                        store.cachedUpcomingScheduleJson = freshUpcoming.toJson().toString()
+                    } catch (_: Exception) {
+                        // Local patched cache already reflects the logged prayer
+                    }
+                }
+
+                // Dismiss any active reminder notification & notify in-app UI if running
+                PrayerReminderNotifications.dismiss(
+                    appContext,
+                    stableReminderRequestCode(prayerDate, prayer)
+                )
+                val uiRefreshIntent = Intent(PrayerReminderNotifications.ACTION_PRAYER_LOGGED_FROM_NOTIFICATION).apply {
+                    setPackage(appContext.packageName)
+                    putExtra(PrayerReminderNotifications.EXTRA_OPEN_PRAYER_DATE, prayerDate)
+                }
+                appContext.sendBroadcast(uiRefreshIntent)
+
+                // 3. Brief emerald confirmation hold + RemoteViews-safe stepped fade-out (~485ms)
+                if (targetIds.isNotEmpty()) {
+                    val loggedViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
+                        updatedCompletedCount?.let { count ->
+                            setTextViewText(R.id.landscape_progress_text, "$count / 5")
+                        }
+                        setViewVisibility(R.id.landscape_countdown_pill, View.GONE)
+                        setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
+                        setImageViewResource(
+                            R.id.landscape_log_check_btn,
+                            R.drawable.widget_landscape_check_btn_confirmed
+                        )
+                        setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
+                    }
+                    manager.partiallyUpdateAppWidget(targetIds, loggedViews)
+                    delay(160L)
+
+                    for (alpha in FADE_OUT_ALPHAS) {
+                        delay(65L)
+                        val fadeViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
+                            setInt(R.id.landscape_log_check_btn, "setImageAlpha", alpha)
+                        }
+                        manager.partiallyUpdateAppWidget(targetIds, fadeViews)
+                    }
+                }
+
+                syncJob.await()
+                if (store.remindersEnabled) {
+                    PrayerReminderScheduler.rescheduleFromCache(appContext)
+                }
+
+                // 4. Final full widget refresh (hides check button GONE, keeps countdown hidden & X / 5 fresh)
+                DayLandscapeWidgetUpdater.updateAll(appContext)
+                PrayerRowWidgetUpdater.updateAll(appContext)
+            } catch (e: Exception) {
+                // Restore unlogged check button on failure and surface a short Toast
+                DayLandscapeWidgetUpdater.updateAll(appContext)
+                val msg = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't log ${prayer.label}. Please check your connection."
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                inFlightLogs.remove(inFlightKey)
+                pendingResult.finish()
+            }
+        }
+    }
+
     companion object {
         const val ACTION_WIDGET_REFRESH = "com.salawat.app.widget.ACTION_LANDSCAPE_WIDGET_REFRESH"
+        const val ACTION_LOG_ACTIVE_PRAYER = "com.salawat.app.widget.ACTION_LOG_ACTIVE_PRAYER"
+        const val EXTRA_PRAYER = "extra_prayer"
+        const val EXTRA_PRAYER_DATE = "extra_prayer_date"
+        const val EXTRA_WIDGET_ID = "extra_widget_id"
+
+        private val FADE_OUT_ALPHAS = intArrayOf(205, 150, 95, 45, 0)
+        private val inFlightLogs: MutableSet<String> = ConcurrentHashMap.newKeySet()
     }
 }
 
 object DayLandscapeWidgetUpdater {
     private const val WIDGET_REFRESH_ALARM_REQUEST_CODE = 991_102
     private const val LAUNCH_PI_OFFSET = 500_000
-
-    private val segmentViewIds = intArrayOf(
-        R.id.landscape_seg_0,
-        R.id.landscape_seg_1,
-        R.id.landscape_seg_2,
-        R.id.landscape_seg_3,
-        R.id.landscape_seg_4
-    )
+    private const val LOG_PI_OFFSET = 600_000
 
     fun activeWidgetIds(context: Context): IntArray {
         val manager = AppWidgetManager.getInstance(context)
@@ -219,35 +369,92 @@ object DayLandscapeWidgetUpdater {
         if (model.emptyMessage != null) {
             views.setViewVisibility(R.id.landscape_content_container, View.GONE)
             views.setViewVisibility(R.id.landscape_empty_container, View.VISIBLE)
-            views.setTextViewText(R.id.landscape_empty_title, model.frame.phaseLabel)
+            views.setTextViewText(R.id.landscape_empty_title, "Salawat")
             views.setTextViewText(R.id.landscape_empty_message, model.emptyMessage)
         } else {
             views.setViewVisibility(R.id.landscape_content_container, View.VISIBLE)
             views.setViewVisibility(R.id.landscape_empty_container, View.GONE)
 
             val accentRgb = model.frame.palette.accentDot.toInt()
+            val bannerInfo = model.bannerInfo
             views.setTextViewText(R.id.landscape_progress_text, "${model.completedCount} / 5")
-            views.setTextViewText(R.id.landscape_summary_text, model.progressSummary)
-            views.setTextViewText(R.id.landscape_phase_text, model.frame.phaseLabel)
-            views.setTextViewText(R.id.landscape_clock_text, model.localClock)
-            views.setInt(R.id.landscape_phase_dot, "setColorFilter", accentRgb)
+            views.setTextViewText(R.id.landscape_prayer_title, bannerInfo.title)
+            views.setInt(R.id.landscape_prayer_dot, "setColorFilter", accentRgb)
 
-            if (!model.statusPillText.isNullOrBlank()) {
-                views.setViewVisibility(R.id.landscape_status_pill, View.VISIBLE)
-                views.setTextViewText(R.id.landscape_status_text, model.statusPillText)
-                views.setInt(R.id.landscape_pill_dot, "setColorFilter", accentRgb)
+            // Top-right: either stale sync pill OR quick-log check mark button (never "x on time")
+            val prayerToLog = model.loggableActivePrayer
+            if (!model.staleMessage.isNullOrBlank()) {
+                views.setViewVisibility(R.id.landscape_stale_pill, View.VISIBLE)
+                views.setTextViewText(R.id.landscape_stale_text, model.staleMessage)
+                views.setInt(R.id.landscape_stale_dot, "setColorFilter", accentRgb)
+                views.setViewVisibility(R.id.landscape_log_check_btn, View.GONE)
+            } else if (prayerToLog != null && !model.scheduleDate.isNullOrBlank()) {
+                views.setViewVisibility(R.id.landscape_stale_pill, View.GONE)
+                views.setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
+                views.setImageViewResource(
+                    R.id.landscape_log_check_btn,
+                    R.drawable.widget_landscape_check_btn_idle
+                )
+                views.setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
+                views.setContentDescription(
+                    R.id.landscape_log_check_btn,
+                    "Mark ${prayerToLog.label} as prayed now"
+                )
+                val logIntent = Intent(appContext, DayLandscapeWidgetProvider::class.java).apply {
+                    action = DayLandscapeWidgetProvider.ACTION_LOG_ACTIVE_PRAYER
+                    putExtra(DayLandscapeWidgetProvider.EXTRA_PRAYER, prayerToLog.apiKey)
+                    putExtra(DayLandscapeWidgetProvider.EXTRA_PRAYER_DATE, model.scheduleDate)
+                    putExtra(DayLandscapeWidgetProvider.EXTRA_WIDGET_ID, appWidgetId)
+                }
+                val logPi = PendingIntent.getBroadcast(
+                    appContext,
+                    LOG_PI_OFFSET + appWidgetId,
+                    logIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                views.setOnClickPendingIntent(R.id.landscape_log_check_btn, logPi)
             } else {
-                views.setViewVisibility(R.id.landscape_status_pill, View.GONE)
+                views.setViewVisibility(R.id.landscape_stale_pill, View.GONE)
+                views.setViewVisibility(R.id.landscape_log_check_btn, View.GONE)
             }
 
-            segmentViewIds.forEachIndexed { idx, viewId ->
+            // Bottom-right: prayer-name-free countdown pill stacked above start–end time range
+            if (!bannerInfo.countdownText.isNullOrBlank()) {
+                views.setViewVisibility(R.id.landscape_countdown_pill, View.VISIBLE)
+                views.setTextViewText(R.id.landscape_countdown_text, bannerInfo.countdownText)
+                views.setInt(R.id.landscape_countdown_dot, "setColorFilter", accentRgb)
+            } else {
+                views.setViewVisibility(R.id.landscape_countdown_pill, View.GONE)
+            }
+
+            if (!bannerInfo.periodText.isNullOrBlank()) {
+                views.setViewVisibility(R.id.landscape_period_text, View.VISIBLE)
+                views.setTextViewText(R.id.landscape_period_text, bannerInfo.periodText)
+            } else {
+                views.setViewVisibility(R.id.landscape_period_text, View.GONE)
+            }
+
+            // Bottom 5-section live progress bar bitmap
+            val segDims = DayLandscapeBitmapRenderer.computeSegmentBarDimensions(
+                widthDp = widthDp,
+                density = density
+            )
+            val segBitmap = try {
+                DayLandscapeBitmapRenderer.renderSegmentProgressBar(
+                    segmentProgresses = bannerInfo.segmentProgresses,
+                    activeSegmentIndex = bannerInfo.activeSegmentIndex,
+                    accentColor = model.frame.palette.accentDot,
+                    dims = segDims
+                )
+            } catch (_: Throwable) {
+                null
+            }
+            if (segBitmap != null) {
+                views.setImageViewBitmap(R.id.landscape_segments_bitmap, segBitmap)
+            } else {
                 views.setImageViewResource(
-                    viewId,
-                    if (idx < model.completedCount) {
-                        R.drawable.widget_landscape_seg_filled
-                    } else {
-                        R.drawable.widget_landscape_seg_empty
-                    }
+                    R.id.landscape_segments_bitmap,
+                    R.drawable.widget_landscape_preview_segments
                 )
             }
         }

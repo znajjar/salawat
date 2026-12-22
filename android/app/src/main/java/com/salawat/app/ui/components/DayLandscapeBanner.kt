@@ -3,6 +3,7 @@ package com.salawat.app.ui.components
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -14,7 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +45,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +57,7 @@ import com.salawat.app.data.PrayerScheduleItem
 import com.salawat.app.util.DayLandscapeEngine
 import com.salawat.app.util.DayLandscapeFrame
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.PI
 import kotlin.math.cos
@@ -574,10 +579,11 @@ fun DayLandscapeBanner(
     zoneId: ZoneId,
     prayers: List<PrayerScheduleItem>?,
     completedCount: Int,
-    progressSummary: String,
-    statusPillText: String?,
     modifier: Modifier = Modifier,
-    use24Hour: Boolean = true
+    use24Hour: Boolean = true,
+    isToday: Boolean = true,
+    selectedDate: LocalDate? = null,
+    topRightContent: (@Composable () -> Unit)? = null
 ) {
     val anchors = remember(prayers, zoneId) {
         DayLandscapeEngine.extractPrayerAnchors(prayers, zoneId)
@@ -588,8 +594,18 @@ fun DayLandscapeBanner(
     val frame = remember(minutesOfDay, anchors) {
         DayLandscapeEngine.computeFrame(minutesOfDay, anchors)
     }
-    val localClock = remember(frame.minutesOfDay, use24Hour) {
-        DayLandscapeEngine.formatClock(frame.minutesOfDay, use24Hour)
+    val bannerInfo = remember(prayers, now, zoneId, use24Hour, isToday, selectedDate) {
+        DayLandscapeEngine.resolveCurrentPrayerBannerInfo(
+            prayers = prayers,
+            now = now,
+            zoneId = zoneId,
+            use24Hour = use24Hour,
+            isToday = isToday,
+            selectedDate = selectedDate
+        )
+    }
+    val overallProgress = remember(bannerInfo.segmentProgresses) {
+        (bannerInfo.segmentProgresses.sum() / 5f).coerceIn(0f, 1f)
     }
     val accentDotColor = Color(frame.palette.accentDot)
     val textShadow = Shadow(
@@ -601,7 +617,7 @@ fun DayLandscapeBanner(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(188.dp),
+            .height(196.dp),
         shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         shadowElevation = 4.dp
@@ -626,7 +642,7 @@ fun DayLandscapeBanner(
                 ) {
                     Column {
                         Text(
-                            text = "TODAY'S PRAYERS",
+                            text = if (isToday) "TODAY'S PRAYERS" else "DAILY PRAYERS",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.8.sp,
@@ -644,110 +660,159 @@ fun DayLandscapeBanner(
                         )
                     }
 
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = progressSummary,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                shadow = textShadow
-                            ),
-                            color = Color.White
-                        )
-                        if (!statusPillText.isNullOrBlank()) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xFF081613).copy(alpha = 0.44f))
-                                    .border(
-                                        width = 1.dp,
-                                        color = Color.White.copy(alpha = 0.22f),
-                                        shape = RoundedCornerShape(999.dp)
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(accentDotColor)
-                                )
-                                Text(
-                                    text = statusPillText,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    topRightContent?.invoke()
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Bottom
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(7.dp)
+                                    .size(8.dp)
                                     .clip(CircleShape)
                                     .background(accentDotColor)
                             )
                             Text(
-                                text = frame.phaseLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
+                                text = bannerInfo.title,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
                                     shadow = textShadow
                                 ),
-                                color = Color.White.copy(alpha = 0.92f)
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = localClock,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                                shadow = textShadow
-                            ),
-                            color = Color.White.copy(alpha = 0.92f)
-                        )
+
+                        if (!bannerInfo.countdownText.isNullOrBlank() || !bannerInfo.periodText.isNullOrBlank()) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                bannerInfo.countdownText?.let { countdown ->
+                                    BannerAccentPill(
+                                        text = countdown,
+                                        accentDotColor = accentDotColor
+                                    )
+                                }
+                                bannerInfo.periodText?.let { period ->
+                                    Text(
+                                        text = period,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                            shadow = textShadow
+                                        ),
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(
+                                    current = overallProgress,
+                                    range = 0f..1f
+                                )
+                            },
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         repeat(5) { idx ->
-                            Spacer(
+                            val targetFill = bannerInfo.segmentProgresses
+                                .getOrElse(idx) { 0f }
+                                .coerceIn(0f, 1f)
+                            val animatedFill by animateFloatAsState(
+                                targetValue = targetFill,
+                                animationSpec = tween(durationMillis = 450),
+                                label = "prayerSegmentProgress_$idx"
+                            )
+                            val isActiveSegment = bannerInfo.activeSegmentIndex == idx
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(5.dp)
+                                    .height(6.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (idx < completedCount) {
-                                            Color.White.copy(alpha = 0.95f)
-                                        } else {
-                                            Color.White.copy(alpha = 0.28f)
-                                        }
+                                    .background(Color.White.copy(alpha = 0.26f))
+                            ) {
+                                if (animatedFill > 0f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .fillMaxWidth(fraction = animatedFill)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(
+                                                if (isActiveSegment) {
+                                                    Brush.horizontalGradient(
+                                                        colors = listOf(
+                                                            accentDotColor.copy(alpha = 0.96f),
+                                                            Color.White.copy(alpha = 0.98f)
+                                                        )
+                                                    )
+                                                } else {
+                                                    Brush.horizontalGradient(
+                                                        colors = listOf(
+                                                            Color.White.copy(alpha = 0.92f),
+                                                            Color.White.copy(alpha = 0.92f)
+                                                        )
+                                                    )
+                                                }
+                                            )
                                     )
-                            )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BannerAccentPill(
+    text: String,
+    accentDotColor: Color
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xFF081613).copy(alpha = 0.44f))
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(999.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(accentDotColor)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

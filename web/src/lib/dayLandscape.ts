@@ -1,4 +1,15 @@
-import type { PrayerName, PrayerScheduleItemDto } from '../types/api';
+import {
+  PRAYER_LABELS,
+  PRAYER_NAMES,
+  type PrayerName,
+  type PrayerScheduleItemDto,
+} from '../types/api';
+import {
+  formatDurationShort,
+  formatTimeInTimezone,
+  getTodayInTimezone,
+  parseYyyyMmDd,
+} from './prayerTime';
 
 export interface PrayerAnchors {
   fajr: number;
@@ -52,6 +63,37 @@ export interface DayLandscapeFrame {
   phaseLabel: string;
   palette: LandscapePalette;
   celestial: CelestialPositions;
+}
+
+export type BannerPrayerStateKind =
+  | 'active'
+  | 'upcoming'
+  | 'all_passed'
+  | 'past_date'
+  | 'future_date'
+  | 'empty';
+
+export type FiveSegmentProgresses = [number, number, number, number, number];
+
+export interface BannerPrayerState {
+  kind: BannerPrayerStateKind;
+  title: string;
+  periodText: string | null;
+  countdownText: string | null;
+  isActivePrayerLogged: boolean;
+  progress: number;
+  segmentProgresses: FiveSegmentProgresses;
+  activeSegmentIndex: number | null;
+  prayer: PrayerName | null;
+}
+
+export interface ResolveBannerPrayerStateInput {
+  prayers?: readonly PrayerScheduleItemDto[] | null;
+  nowMs: number;
+  timezone: string;
+  use24Hour?: boolean;
+  isToday?: boolean;
+  selectedDate?: string | null;
 }
 
 export interface StarSpec {
@@ -509,6 +551,195 @@ export function getDayPhaseLabel(
   if (m < anchors.maghrib - 30) return 'Asr Golden';
   if (m < anchors.isha - 10) return 'Maghrib Dusk';
   return 'Isha Night';
+}
+
+export function formatPrayerPeriod(
+  startIso: string,
+  endIso: string,
+  timezone: string,
+  use24Hour = true
+): string {
+  const start = formatTimeInTimezone(startIso, timezone, use24Hour);
+  const end = formatTimeInTimezone(endIso, timezone, use24Hour);
+  return `${start} – ${end}`;
+}
+
+function formatShortDateLabel(dateStr: string | null | undefined): string | null {
+  if (!dateStr) return null;
+  const { year, month, day } = parseYyyyMmDd(dateStr);
+  if (!year || !month || !day) return null;
+  const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  if (Number.isNaN(dt.getTime())) return null;
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  }).format(dt);
+}
+
+function formatCountdownDuration(ms: number): string {
+  const clampedMs = Math.max(0, ms);
+  if (clampedMs < 60_000) return '< 1m';
+  return formatDurationShort(clampedMs);
+}
+
+/**
+ * Resolves the prominent current/next prayer heading, start–end period, countdown pill text,
+ * and 5-section segmented live progress (0..1 per prayer) displayed in `DayLandscapeBanner`
+ * with cross-platform parity.
+ */
+export function resolveBannerPrayerState(
+  input: ResolveBannerPrayerStateInput
+): BannerPrayerState {
+  const {
+    prayers,
+    nowMs,
+    timezone,
+    use24Hour = true,
+    isToday = true,
+    selectedDate = null,
+  } = input;
+
+  const validWindows: Array<{
+    item: PrayerScheduleItemDto;
+    startMs: number;
+    endMs: number;
+  }> = [];
+
+  if (prayers) {
+    for (const item of prayers) {
+      const startMs = Date.parse(item.window_start);
+      const endMs = Date.parse(item.window_end);
+      if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
+      validWindows.push({ item, startMs, endMs });
+    }
+  }
+
+  if (!isToday) {
+    const todayInTz = getTodayInTimezone(timezone, new Date(nowMs));
+    let isPast = false;
+    if (selectedDate && selectedDate !== todayInTz) {
+      isPast = selectedDate < todayInTz;
+    } else if (validWindows.length > 0) {
+      const lastEndMs = Math.max(...validWindows.map((w) => w.endMs));
+      isPast = nowMs >= lastEndMs;
+    }
+
+    return {
+      kind: isPast ? 'past_date' : 'future_date',
+      title: isPast ? 'Past Schedule' : 'Upcoming Schedule',
+      periodText: formatShortDateLabel(selectedDate),
+      countdownText: null,
+      isActivePrayerLogged: false,
+      progress: isPast ? 1 : 0,
+      segmentProgresses: isPast ? [1, 1, 1, 1, 1] : [0, 0, 0, 0, 0],
+      activeSegmentIndex: null,
+      prayer: null,
+    };
+  }
+
+  if (validWindows.length === 0) {
+    return {
+      kind: 'empty',
+      title: 'Prayer Schedule',
+      periodText: null,
+      countdownText: null,
+      isActivePrayerLogged: false,
+      progress: 0,
+      segmentProgresses: [0, 0, 0, 0, 0],
+      activeSegmentIndex: null,
+      prayer: null,
+    };
+  }
+
+  const byPrayer = new Map<
+    PrayerName,
+    { item: PrayerScheduleItemDto; startMs: number; endMs: number }
+  >();
+  for (const w of validWindows) {
+    byPrayer.set(w.item.prayer, w);
+  }
+
+  const segmentProgresses: FiveSegmentProgresses = [0, 0, 0, 0, 0];
+  let activeWindow: { item: PrayerScheduleItemDto; startMs: number; endMs: number } | null = null;
+  let activeSegmentIndex: number | null = null;
+  let nextWindow: { item: PrayerScheduleItemDto; startMs: number; endMs: number } | null = null;
+
+  for (let i = 0; i < PRAYER_NAMES.length; i++) {
+    const w = byPrayer.get(PRAYER_NAMES[i]);
+    if (!w) continue;
+
+    if (nowMs >= w.endMs) {
+      segmentProgresses[i] = 1;
+    } else if (nowMs >= w.startMs && nowMs < w.endMs) {
+      const duration = Math.max(1, w.endMs - w.startMs);
+      segmentProgresses[i] = clamp((nowMs - w.startMs) / duration, 0, 1);
+      if (!activeWindow) {
+        activeWindow = w;
+        activeSegmentIndex = i;
+      }
+    } else {
+      segmentProgresses[i] = 0;
+      if (!nextWindow || w.startMs < nextWindow.startMs) {
+        nextWindow = w;
+      }
+    }
+  }
+
+  if (activeWindow && activeSegmentIndex !== null) {
+    const remainingMs = Math.max(0, activeWindow.endMs - nowMs);
+    const isActivePrayerLogged = activeWindow.item.log !== null;
+    return {
+      kind: 'active',
+      title: PRAYER_LABELS[activeWindow.item.prayer],
+      periodText: formatPrayerPeriod(
+        activeWindow.item.window_start,
+        activeWindow.item.window_end,
+        timezone,
+        use24Hour
+      ),
+      countdownText: isActivePrayerLogged ? null : `${formatCountdownDuration(remainingMs)} left`,
+      isActivePrayerLogged,
+      progress: segmentProgresses[activeSegmentIndex],
+      segmentProgresses,
+      activeSegmentIndex,
+      prayer: activeWindow.item.prayer,
+    };
+  }
+
+  if (nextWindow) {
+    const remainingMs = Math.max(0, nextWindow.startMs - nowMs);
+    const isNextLogged = nextWindow.item.log !== null;
+    return {
+      kind: 'upcoming',
+      title: `Next: ${PRAYER_LABELS[nextWindow.item.prayer]}`,
+      periodText: formatPrayerPeriod(
+        nextWindow.item.window_start,
+        nextWindow.item.window_end,
+        timezone,
+        use24Hour
+      ),
+      countdownText: isNextLogged ? null : `in ${formatCountdownDuration(remainingMs)}`,
+      isActivePrayerLogged: false,
+      progress: 0,
+      segmentProgresses,
+      activeSegmentIndex: null,
+      prayer: nextWindow.item.prayer,
+    };
+  }
+
+  return {
+    kind: 'all_passed',
+    title: 'Day Complete',
+    periodText: null,
+    countdownText: null,
+    isActivePrayerLogged: false,
+    progress: 1,
+    segmentProgresses: [1, 1, 1, 1, 1],
+    activeSegmentIndex: null,
+    prayer: null,
+  };
 }
 
 export function computeDayLandscapeFrame(

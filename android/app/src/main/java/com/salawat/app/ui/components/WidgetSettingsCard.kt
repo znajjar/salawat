@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,10 +13,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -25,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -144,23 +151,46 @@ fun WidgetSettingsCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Live time-of-day landscape anchored to your prayer times, with daily prayer progress and active countdown.",
+                    text = "Live time-of-day landscape anchored to your prayer times, with 5-prayer live progress, active countdown, and one-tap prayer logging.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 val (nowInstant, previewZone, bannerModel) = bannerPreview
-                val todayIso = LocalDate.now(previewZone).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                val todayLocal = LocalDate.now(previewZone)
+                val todayIso = todayLocal.format(DateTimeFormatter.ISO_LOCAL_DATE)
                 val todayPrayers = cachedUpcoming?.days?.firstOrNull { it.date == todayIso }?.prayers
                     ?: cachedUpcoming?.days?.firstOrNull()?.prayers
+                val showPreviewCheck = bannerModel.emptyMessage != null || bannerModel.loggableActivePrayer != null
                 DayLandscapeBanner(
                     now = nowInstant,
                     zoneId = previewZone,
                     prayers = todayPrayers,
                     completedCount = if (bannerModel.emptyMessage == null) bannerModel.completedCount else 3,
-                    progressSummary = if (bannerModel.emptyMessage == null) bannerModel.progressSummary else "3 on time",
-                    statusPillText = bannerModel.statusPillText ?: "Live prayer horizon",
-                    use24Hour = use24Hour
+                    use24Hour = use24Hour,
+                    isToday = true,
+                    selectedDate = todayLocal,
+                    topRightContent = if (showPreviewCheck) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF081613).copy(alpha = 0.48f))
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Mark current prayer as prayed now",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    }
                 )
 
                 Button(

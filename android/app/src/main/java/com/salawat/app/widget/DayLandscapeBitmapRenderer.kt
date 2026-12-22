@@ -23,6 +23,13 @@ object DayLandscapeBitmapRenderer {
     private const val MAX_WIDTH_PX = 480
     private const val MAX_HEIGHT_PX = 256
 
+    data class SegmentBarDimensions(
+        val widthPx: Int,
+        val heightPx: Int,
+        val gapPx: Float,
+        val segmentWidthPx: Float
+    )
+
     fun computeBitmapDimensions(
         widthDp: Int,
         heightDp: Int,
@@ -40,6 +47,90 @@ object DayLandscapeBitmapRenderer {
         val outW = (rawW / downscale).roundToInt().coerceAtLeast(180)
         val outH = (rawH / downscale).roundToInt().coerceAtLeast(90)
         return outW to outH
+    }
+
+    fun computeSegmentBarDimensions(
+        widthDp: Int,
+        density: Float,
+        barHeightDp: Float = 6f,
+        gapDp: Float = 6f,
+        segmentCount: Int = 5
+    ): SegmentBarDimensions {
+        val safeCount = segmentCount.coerceAtLeast(1)
+        val safeDensity = density.coerceAtLeast(1f)
+        val innerWidthDp = (widthDp - 32).coerceIn(140, 520)
+        val rawW = (innerWidthDp * safeDensity).roundToInt().coerceAtLeast(180)
+        val downscale = max(1f, rawW.toFloat() / MAX_WIDTH_PX)
+        val widthPx = (rawW / downscale).roundToInt().coerceAtLeast(150)
+        val heightPx = (barHeightDp * safeDensity / downscale).roundToInt().coerceIn(8, 24)
+        val gapPx = (gapDp * safeDensity / downscale).coerceIn(3f, widthPx / (safeCount * 4f))
+        val segmentWidthPx = ((widthPx - gapPx * (safeCount - 1)) / safeCount.toFloat()).coerceAtLeast(8f)
+        return SegmentBarDimensions(
+            widthPx = widthPx,
+            heightPx = heightPx,
+            gapPx = gapPx,
+            segmentWidthPx = segmentWidthPx
+        )
+    }
+
+    fun renderSegmentProgressBar(
+        segmentProgresses: List<Float>,
+        activeSegmentIndex: Int?,
+        accentColor: Long,
+        dims: SegmentBarDimensions
+    ): Bitmap {
+        val count = 5
+        val w = dims.widthPx.coerceAtLeast(100)
+        val h = dims.heightPx.coerceAtLeast(6)
+        val gap = dims.gapPx.coerceIn(2f, w / 20f)
+        val segW = (w - gap * (count - 1)) / count.toFloat()
+        val radius = h / 2f
+
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(66, 255, 255, 255)
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+
+        for (i in 0 until count) {
+            val left = i * (segW + gap)
+            val right = left + segW
+            val trackRect = RectF(left, 0f, right, h.toFloat())
+            canvas.drawRoundRect(trackRect, radius, radius, trackPaint)
+
+            val progress = segmentProgresses.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+            if (progress > 0f) {
+                val clipPath = Path().apply {
+                    addRoundRect(trackRect, radius, radius, Path.Direction.CW)
+                }
+                val save = canvas.save()
+                canvas.clipPath(clipPath)
+                val fillRight = left + (segW * progress)
+                val fillRect = RectF(left, 0f, fillRight, h.toFloat())
+                if (activeSegmentIndex == i) {
+                    fillPaint.shader = LinearGradient(
+                        left,
+                        0f,
+                        max(left + 1f, fillRight),
+                        0f,
+                        withAlpha(accentColor, 0.96f),
+                        Color.argb(250, 255, 255, 255),
+                        Shader.TileMode.CLAMP
+                    )
+                } else {
+                    fillPaint.shader = null
+                    fillPaint.color = Color.argb(235, 255, 255, 255)
+                }
+                canvas.drawRoundRect(fillRect, radius, radius, fillPaint)
+                fillPaint.shader = null
+                canvas.restoreToCount(save)
+            }
+        }
+        return bitmap
     }
 
     fun render(

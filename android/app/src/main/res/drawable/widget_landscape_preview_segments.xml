@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="300dp"
+    android:height="6dp"
+    android:viewportWidth="300"
+    android:viewportHeight="6">
+    <!-- 5 tracks (each 55.2 wide, 6 gap) -->
+    <path
+        android:fillColor="#EBFFFFFF"
+        android:pathData="M3,0 L52.2,0 A3,3 0 0,1 55.2,3 A3,3 0 0,1 52.2,6 L3,6 A3,3 0 0,1 0,3 A3,3 0 0,1 3,0 Z" />
+    <path
+        android:fillColor="#EBFFFFFF"
+        android:pathData="M64.2,0 L113.4,0 A3,3 0 0,1 116.4,3 A3,3 0 0,1 113.4,6 L64.2,6 A3,3 0 0,1 61.2,3 A3,3 0 0,1 64.2,0 Z" />
+    <path
+        android:fillColor="#EBFFFFFF"
+        android:pathData="M125.4,0 L174.6,0 A3,3 0 0,1 177.6,3 A3,3 0 0,1 174.6,6 L125.4,6 A3,3 0 0,1 122.4,3 A3,3 0 0,1 125.4,0 Z" />
+    <!-- Segment 4 (Maghrib active ~55% live progress) -->
+    <path
+        android:fillColor="#42FFFFFF"
+        android:pathData="M186.6,0 L235.8,0 A3,3 0 0,1 238.8,3 A3,3 0 0,1 235.8,6 L186.6,6 A3,3 0 0,1 183.6,3 A3,3 0 0,1 186.6,0 Z" />
+    <path
+        android:fillColor="#F5F59E5B"
+        android:pathData="M186.6,0 L211,0 A3,3 0 0,1 214,3 A3,3 0 0,1 211,6 L186.6,6 A3,3 0 0,1 183.6,3 A3,3 0 0,1 186.6,0 Z" />
+    <!-- Segment 5 (Isha upcoming) -->
+    <path
+        android:fillColor="#42FFFFFF"
+        android:pathData="M247.8,0 L297,0 A3,3 0 0,1 300,3 A3,3 0 0,1 297,6 L247.8,6 A3,3 0 0,1 244.8,3 A3,3 0 0,1 247.8,0 Z" />
+</vector>

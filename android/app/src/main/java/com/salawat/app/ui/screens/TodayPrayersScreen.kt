@@ -1,7 +1,9 @@
 package com.salawat.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,8 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -37,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +63,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 @Composable
 fun TodayPrayersScreen(
@@ -94,7 +101,7 @@ fun TodayPrayersScreen(
 
     LaunchedEffect(Unit) {
         while (true) {
-            delay(30_000L)
+            delay(15_000L)
             now = Instant.now()
         }
     }
@@ -115,162 +122,114 @@ fun TodayPrayersScreen(
         onConsumePendingTimePicker()
     }
 
-    val isToday = state.selectedDate == LocalDate.now(zoneId)
+    val todayInZone = remember(now, zoneId) { now.atZone(zoneId).toLocalDate() }
+    val isToday = state.selectedDate == todayInZone
     val completedCount = schedule?.prayers?.count { it.log != null } ?: 0
-    val onTimeCount = schedule?.prayers?.count { it.log != null && !it.log.isLate } ?: 0
-    val lateCount = schedule?.prayers?.count { it.log != null && it.log.isLate } ?: 0
-    val progressSummary = remember(completedCount, onTimeCount, lateCount) {
-        DayLandscapeEngine.formatPrayerProgressSummary(completedCount, onTimeCount, lateCount)
-    }
-    val heroStatusPill = remember(isToday, state.selectedDate, schedule, now, completedCount) {
-        if (!isToday) {
-            state.selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
-        } else {
-            DayLandscapeEngine.resolveActivePrayerStatus(schedule?.prayers, now)
-                ?: if (completedCount == 5) "All 5 prayers logged" else null
-        }
-    }
-    val locationSubtitle = remember(location) {
-        if (location == null) {
-            "Set your prayer location to get started"
-        } else {
-            val matchedCity = WorldCities.findMatching(
-                location.latitude,
-                location.longitude,
-                location.timezone
-            )
-            val place = matchedCity?.displayName ?: location.timezone
-            "$place • ${location.calculationMethod.label} • ${location.madhab.label}"
-        }
-    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(enabled = locationConfigured, onClick = onOpenLocationSettings)
-            ) {
-                Text(
-                    text = "Today's Prayers",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = locationSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh schedule")
-                }
-                state.currentUser?.let { user ->
-                    UserAvatar(
-                        displayName = user.displayName,
-                        avatarUrl = user.avatarUrl,
-                        size = 42.dp,
-                        showEditBadge = true,
-                        borderColor = MaterialTheme.colorScheme.primary,
-                        onClick = onCustomizeAvatar
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = locationConfigured, onClick = onOpenLocationSettings)
+                        .padding(vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Today's Prayers",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-        }
-
-        if (schedule != null && !schedule.locationConfigured) {
-            InlineLocationSetupCard(
-                isSaving = state.savingLocation || state.isLoading,
-                onSaveLocation = onSaveMyLocation
-            )
-        } else {
-            // Date switcher
-            Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { onChangeDate(-1) }) {
-                        Text("< Prev")
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh schedule")
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = state.selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                    state.currentUser?.let { user ->
+                        UserAvatar(
+                            displayName = user.displayName,
+                            avatarUrl = user.avatarUrl,
+                            size = 42.dp,
+                            showEditBadge = true,
+                            borderColor = MaterialTheme.colorScheme.primary,
+                            onClick = onCustomizeAvatar
                         )
-                        if (isToday) {
-                            Text(
-                                text = "Today ($effectiveTimezone)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else {
-                            Text(
-                                text = effectiveTimezone,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    TextButton(onClick = { onChangeDate(1) }) {
-                        Text("Next >")
                     }
                 }
             }
 
-            // Dynamic Time-of-Day Landscape Hero Banner
-            DayLandscapeBanner(
-                now = now,
-                zoneId = zoneId,
-                prayers = schedule?.prayers,
-                completedCount = completedCount,
-                progressSummary = progressSummary,
-                statusPillText = heroStatusPill,
-                use24Hour = use24Hour
-            )
-
-            if (schedule == null) {
-                Text(
-                    text = "Loading prayer schedule...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (schedule != null && !schedule.locationConfigured) {
+                InlineLocationSetupCard(
+                    isSaving = state.savingLocation || state.isLoading,
+                    onSaveLocation = onSaveMyLocation
                 )
             } else {
-                schedule.prayers.forEach { item ->
-                    PrayerCard(
-                        item = item,
-                        zoneId = zoneId,
-                        use24Hour = use24Hour,
-                        isToday = isToday,
-                        isLoading = state.isLoading,
-                        onPrayedNow = { onPrayedNow(item.prayer) },
-                        onPickTime = { pickerTarget = item },
-                        onDeleteLog = { logId -> onDeleteLog(logId) }
+                // Dynamic Time-of-Day Landscape Hero Banner
+                DayLandscapeBanner(
+                    now = now,
+                    zoneId = zoneId,
+                    prayers = schedule?.prayers,
+                    completedCount = completedCount,
+                    use24Hour = use24Hour,
+                    isToday = isToday,
+                    selectedDate = state.selectedDate
+                )
+
+                if (schedule == null) {
+                    Text(
+                        text = "Loading prayer schedule...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                } else {
+                    schedule.prayers.forEach { item ->
+                        PrayerCard(
+                            item = item,
+                            zoneId = zoneId,
+                            use24Hour = use24Hour,
+                            isToday = isToday,
+                            isLoading = state.isLoading,
+                            onPrayedNow = { onPrayedNow(item.prayer) },
+                            onPickTime = { pickerTarget = item },
+                            onDeleteLog = { logId -> onDeleteLog(logId) }
+                        )
+                    }
                 }
             }
+            Spacer(modifier = Modifier.height(if (locationConfigured) 84.dp else 12.dp))
         }
-        Spacer(modifier = Modifier.height(12.dp))
+
+        if (locationConfigured) {
+            FloatingDaySelector(
+                selectedDate = state.selectedDate,
+                isToday = isToday,
+                effectiveTimezone = effectiveTimezone,
+                onPreviousDay = { onChangeDate(-1) },
+                onNextDay = { onChangeDate(1) },
+                onJumpToToday = {
+                    val delta = ChronoUnit.DAYS.between(state.selectedDate, todayInZone)
+                    if (delta != 0L) onChangeDate(delta)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        }
     }
 
     pickerTarget?.let { target ->
@@ -285,6 +244,106 @@ fun TodayPrayersScreen(
                     onLogAtTime(target.prayer, hour, minute)
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun FloatingDaySelector(
+    selectedDate: LocalDate,
+    isToday: Boolean,
+    effectiveTimezone: String,
+    onPreviousDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onJumpToToday: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onPreviousDay) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Previous day",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .then(
+                        if (!isToday) {
+                            Modifier.clickable(
+                                onClickLabel = "Jump to today",
+                                onClick = onJumpToToday
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isToday) "Today ($effectiveTimezone)" else effectiveTimezone,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isToday) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!isToday) {
+                        Text(
+                            text = "\u00B7 Today",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            IconButton(onClick = onNextDay) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Next day",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
     }
 }

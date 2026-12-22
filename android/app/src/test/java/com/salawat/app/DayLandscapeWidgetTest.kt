@@ -74,7 +74,7 @@ class DayLandscapeWidgetTest {
     }
 
     @Test
-    fun signedOutWidgetStillRendersLiveSkyWithSignInPrompt() {
+    fun signedOutWidgetStillRendersLiveSkyWithSignInPromptAndNoQuickLog() {
         val nowMs = Instant.parse("2026-12-20T18:10:00+03:00").toEpochMilli()
         val model = DayLandscapeWidgetStateResolver.resolve(
             upcoming = null,
@@ -85,7 +85,8 @@ class DayLandscapeWidgetTest {
 
         assertEquals("Tap to sign in to Salawat", model.emptyMessage)
         assertFalse(model.needsNetworkRefresh)
-        assertEquals("18:10", model.localClock)
+        assertNull(model.loggableActivePrayer)
+        assertNull(model.scheduleDate)
         assertEquals("Maghrib Dusk", model.frame.phaseLabel)
         assertTrue(model.nextRefreshAtMillis > nowMs)
     }
@@ -102,6 +103,7 @@ class DayLandscapeWidgetTest {
 
         assertNotNull(model.emptyMessage)
         assertTrue(model.needsNetworkRefresh)
+        assertNull(model.loggableActivePrayer)
         assertEquals("Dhuhr", model.frame.phaseLabel)
     }
 
@@ -122,34 +124,40 @@ class DayLandscapeWidgetTest {
 
         assertEquals("Tap to set your prayer location", model.emptyMessage)
         assertFalse(model.needsNetworkRefresh)
+        assertNull(model.loggableActivePrayer)
         assertEquals("Dhuhr", model.frame.phaseLabel)
     }
 
     @Test
-    fun resolvesDailyProgressSummaryAndActiveCountdown() {
+    fun resolvesUnloggedActivePrayerWithQuickLogButtonSegmentsAnd12h24hPeriod() {
         val upcoming = makeUpcoming(
             loggedPrayers = mapOf(
                 PrayerName.FAJR to false,
-                PrayerName.DHUHR to false,
-                PrayerName.ASR to true
+                PrayerName.DHUHR to false
             )
         )
-        val nowMs = Instant.parse("2026-12-20T16:15:00+03:00").toEpochMilli()
-        val model = DayLandscapeWidgetStateResolver.resolve(
+        val nowMs = Instant.parse("2026-12-20T16:45:00+03:00").toEpochMilli()
+        val model24 = DayLandscapeWidgetStateResolver.resolve(
             upcoming = upcoming,
             nowMillis = nowMs,
-            isSignedIn = true
+            isSignedIn = true,
+            use24Hour = true
         )
 
-        assertNull(model.emptyMessage)
-        assertFalse(model.needsNetworkRefresh)
-        assertEquals(3, model.completedCount)
-        assertEquals(2, model.onTimeCount)
-        assertEquals(1, model.lateCount)
-        assertEquals("2 on time · 1 late", model.progressSummary)
-        assertEquals("Asr • 1h 45m left", model.statusPillText)
-        assertEquals("Asr Golden", model.frame.phaseLabel)
-        assertEquals("16:15", model.localClock)
+        assertNull(model24.emptyMessage)
+        assertNull(model24.staleMessage)
+        assertFalse(model24.needsNetworkRefresh)
+        assertEquals("2026-12-20", model24.scheduleDate)
+        assertEquals(2, model24.completedCount)
+        assertEquals("Asr", model24.bannerInfo.title)
+        assertEquals("15:30 \u2013 18:00", model24.bannerInfo.periodText)
+        assertEquals("1h 15m left", model24.bannerInfo.countdownText)
+        assertFalse(model24.bannerInfo.countdownText!!.contains("Asr"))
+        assertEquals(2, model24.bannerInfo.activeSegmentIndex)
+        assertSegmentProgresses(listOf(1f, 1f, 0.5f, 0f, 0f), model24.bannerInfo.segmentProgresses)
+        assertFalse(model24.bannerInfo.isActivePrayerLogged)
+        assertEquals(PrayerName.ASR, model24.loggableActivePrayer)
+        assertEquals("Asr Golden", model24.frame.phaseLabel)
 
         val model12 = DayLandscapeWidgetStateResolver.resolve(
             upcoming = upcoming,
@@ -157,7 +165,104 @@ class DayLandscapeWidgetTest {
             isSignedIn = true,
             use24Hour = false
         )
-        assertEquals("4:15 PM", model12.localClock)
+        assertEquals("3:30 PM \u2013 6:00 PM", model12.bannerInfo.periodText)
+        assertEquals("1h 15m left", model12.bannerInfo.countdownText)
+        assertEquals(PrayerName.ASR, model12.loggableActivePrayer)
+    }
+
+    @Test
+    fun hidesQuickLogButtonAndCountdownOnceActivePrayerIsLogged() {
+        val upcoming = makeUpcoming(
+            loggedPrayers = mapOf(
+                PrayerName.FAJR to false,
+                PrayerName.DHUHR to false,
+                PrayerName.ASR to false
+            )
+        )
+        val nowMs = Instant.parse("2026-12-20T16:45:00+03:00").toEpochMilli()
+        val model = DayLandscapeWidgetStateResolver.resolve(
+            upcoming = upcoming,
+            nowMillis = nowMs,
+            isSignedIn = true,
+            use24Hour = true
+        )
+
+        assertNull(model.emptyMessage)
+        assertEquals(3, model.completedCount)
+        assertEquals("Asr", model.bannerInfo.title)
+        assertEquals("15:30 \u2013 18:00", model.bannerInfo.periodText)
+        assertNull(model.bannerInfo.countdownText)
+        assertTrue(model.bannerInfo.isActivePrayerLogged)
+        assertNull(model.loggableActivePrayer)
+        assertEquals(2, model.bannerInfo.activeSegmentIndex)
+        assertSegmentProgresses(listOf(1f, 1f, 0.5f, 0f, 0f), model.bannerInfo.segmentProgresses)
+    }
+
+    @Test
+    fun hidesQuickLogButtonBetweenPrayersDayCompleteAndStaleCache() {
+        val upcoming = makeUpcoming()
+
+        // Between Sunrise & Dhuhr
+        val gapMs = Instant.parse("2026-12-20T09:15:00+03:00").toEpochMilli()
+        val gapModel = DayLandscapeWidgetStateResolver.resolve(upcoming, gapMs, isSignedIn = true)
+        assertEquals("Next: Dhuhr", gapModel.bannerInfo.title)
+        assertEquals("12:30 \u2013 15:30", gapModel.bannerInfo.periodText)
+        assertEquals("in 3h 15m", gapModel.bannerInfo.countdownText)
+        assertNull(gapModel.loggableActivePrayer)
+        assertSegmentProgresses(listOf(1f, 0f, 0f, 0f, 0f), gapModel.bannerInfo.segmentProgresses)
+
+        // Day Complete (after Isha ends)
+        val afterIshaMs = Instant.parse("2026-12-20T23:59:30+03:00").toEpochMilli()
+        val doneModel = DayLandscapeWidgetStateResolver.resolve(upcoming, afterIshaMs, isSignedIn = true)
+        assertEquals("Day Complete", doneModel.bannerInfo.title)
+        assertNull(doneModel.bannerInfo.countdownText)
+        assertNull(doneModel.loggableActivePrayer)
+        assertSegmentProgresses(listOf(1f, 1f, 1f, 1f, 1f), doneModel.bannerInfo.segmentProgresses)
+
+        // Stale cache (cache only has 2026-12-20, now is 2026-12-21)
+        val staleMs = Instant.parse("2026-12-21T16:00:00+03:00").toEpochMilli()
+        val staleModel = DayLandscapeWidgetStateResolver.resolve(upcoming, staleMs, isSignedIn = true)
+        assertEquals("Tap to sync today", staleModel.staleMessage)
+        assertTrue(staleModel.needsNetworkRefresh)
+        assertNull(staleModel.scheduleDate)
+        assertNull(staleModel.loggableActivePrayer)
+        assertEquals("Past Schedule", staleModel.bannerInfo.title)
+    }
+
+    @Test
+    fun applyLoggedPrayerPatchesCachedUpcomingScheduleAndUpdatesWidgetModel() {
+        val upcoming = makeUpcoming(
+            loggedPrayers = mapOf(PrayerName.FAJR to false)
+        )
+        val nowMs = Instant.parse("2026-12-20T16:45:00+03:00").toEpochMilli()
+        val before = DayLandscapeWidgetStateResolver.resolve(upcoming, nowMs, isSignedIn = true)
+        assertEquals(1, before.completedCount)
+        assertEquals(PrayerName.ASR, before.loggableActivePrayer)
+        assertEquals("1h 15m left", before.bannerInfo.countdownText)
+
+        val newLog = PrayerLog(
+            id = "log-asr-now",
+            userId = "u1",
+            prayerDate = "2026-12-20",
+            prayer = PrayerName.ASR,
+            prayedAt = "2026-12-20T16:45:00+03:00",
+            loggedAt = "2026-12-20T16:45:00+03:00",
+            windowStart = "2026-12-20T15:30:00+03:00",
+            windowEnd = "2026-12-20T18:00:00+03:00",
+            isLate = false
+        )
+        val patched = DayLandscapeWidgetStateResolver.applyLoggedPrayer(
+            upcoming = upcoming,
+            prayerDate = "2026-12-20",
+            log = newLog
+        )
+        val after = DayLandscapeWidgetStateResolver.resolve(patched, nowMs, isSignedIn = true)
+        assertEquals(2, after.completedCount)
+        assertNull(after.loggableActivePrayer)
+        assertNull(after.bannerInfo.countdownText)
+        assertTrue(after.bannerInfo.isActivePrayerLogged)
+        assertEquals("Asr", after.bannerInfo.title)
+        assertEquals("15:30 \u2013 18:00", after.bannerInfo.periodText)
     }
 
     @Test
@@ -182,7 +287,7 @@ class DayLandscapeWidgetTest {
     }
 
     @Test
-    fun capsBitmapDimensionsSafelyForRemoteViewsBinderLimit() {
+    fun capsBitmapAndSegmentBarDimensionsSafelyForRemoteViewsBinderLimit() {
         val (w, h) = DayLandscapeBitmapRenderer.computeBitmapDimensions(
             widthDp = 420,
             heightDp = 220,
@@ -193,6 +298,19 @@ class DayLandscapeWidgetTest {
         assertTrue(w >= 180)
         assertTrue(h >= 90)
         assertTrue("Bitmap must stay well below 1MB Binder limit", w * h * 4 <= 512_000)
+
+        val segDims = DayLandscapeBitmapRenderer.computeSegmentBarDimensions(
+            widthDp = 420,
+            density = 3.5f
+        )
+        assertTrue(segDims.widthPx <= 480)
+        assertTrue(segDims.widthPx >= 150)
+        assertTrue(segDims.heightPx in 8..24)
+        assertTrue(segDims.segmentWidthPx > 0f)
+        assertTrue(
+            "Combined background + segment bar bitmaps must stay well below 1MB Binder limit",
+            (w * h + segDims.widthPx * segDims.heightPx) * 4 <= 600_000
+        )
     }
 
     @Test
@@ -227,6 +345,13 @@ class DayLandscapeWidgetTest {
                     tag in allowedTags
                 )
             }
+        }
+    }
+
+    private fun assertSegmentProgresses(expected: List<Float>, actual: List<Float>) {
+        assertEquals(5, actual.size)
+        expected.forEachIndexed { idx, value ->
+            assertEquals("Segment $idx mismatch", value, actual[idx], 0.0001f)
         }
     }
 }

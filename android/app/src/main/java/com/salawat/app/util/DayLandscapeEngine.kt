@@ -4,8 +4,12 @@ import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.max
@@ -69,6 +73,22 @@ data class DayLandscapeFrame(
     val palette: LandscapePalette,
     val celestial: CelestialPositions
 )
+
+data class CurrentPrayerBannerInfo(
+    val title: String,
+    val periodText: String?,
+    val progress: Float,
+    val prayer: PrayerName? = null,
+    val isActive: Boolean = false,
+    val segmentProgresses: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val activeSegmentIndex: Int? = null,
+    val countdownText: String? = null,
+    val activePrayer: PrayerName? = null,
+    val isActivePrayerLogged: Boolean = false
+) {
+    val loggableActivePrayer: PrayerName?
+        get() = if (activePrayer != null && !isActivePrayerLogged) activePrayer else null
+}
 
 data class StarSpec(
     val x: Float,
@@ -550,6 +570,187 @@ object DayLandscapeEngine {
             return "Next: ${nextItem.prayer.label} in ${formatDurationShort(remMs)}"
         }
         return null
+    }
+
+    private val BANNER_DATE_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
+
+    private val EMPTY_SEGMENTS: List<Float> = listOf(0f, 0f, 0f, 0f, 0f)
+    private val FULL_SEGMENTS: List<Float> = listOf(1f, 1f, 1f, 1f, 1f)
+
+    private fun parseInstantOrNull(iso: String): Instant? = try {
+        Instant.parse(iso)
+    } catch (_: Exception) {
+        try {
+            OffsetDateTime.parse(iso).toInstant()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun formatCountdownDuration(ms: Long): String {
+        val safeMs = ms.coerceAtLeast(0L)
+        return if (safeMs < 60_000L) "< 1m" else formatDurationShort(safeMs)
+    }
+
+    fun computeWindowProgress(start: Instant, end: Instant, now: Instant): Float {
+        val startMs = start.toEpochMilli()
+        val endMs = end.toEpochMilli()
+        val nowMs = now.toEpochMilli()
+        if (endMs <= startMs) return if (nowMs >= endMs) 1f else 0f
+        val raw = (nowMs - startMs).toDouble() / (endMs - startMs).toDouble()
+        return raw.coerceIn(0.0, 1.0).toFloat()
+    }
+
+    fun formatPrayerPeriod(
+        windowStartIso: String,
+        windowEndIso: String,
+        zoneId: ZoneId,
+        use24Hour: Boolean = true
+    ): String {
+        val start = formatInstantTime(windowStartIso, zoneId, use24Hour)
+        val end = formatInstantTime(windowEndIso, zoneId, use24Hour)
+        return "$start \u2013 $end"
+    }
+
+    fun resolveCurrentPrayerBannerInfo(
+        prayers: List<PrayerScheduleItem>?,
+        now: Instant,
+        zoneId: ZoneId,
+        use24Hour: Boolean = true,
+        isToday: Boolean = true,
+        selectedDate: LocalDate? = null
+    ): CurrentPrayerBannerInfo {
+        if (!isToday) {
+            val dateLabel = selectedDate?.format(BANNER_DATE_FORMATTER)
+            val isPast = when {
+                selectedDate != null -> selectedDate.isBefore(now.atZone(zoneId).toLocalDate())
+                else -> {
+                    val lastEnd = prayers
+                        ?.mapNotNull { parseInstantOrNull(it.windowEnd) }
+                        ?.maxOrNull()
+                        ?: return CurrentPrayerBannerInfo(
+                            title = "Prayer Schedule",
+                            periodText = null,
+                            progress = 0f,
+                            segmentProgresses = EMPTY_SEGMENTS
+                        )
+                    !now.isBefore(lastEnd)
+                }
+            }
+            return CurrentPrayerBannerInfo(
+                title = if (isPast) "Past Schedule" else "Upcoming Schedule",
+                periodText = dateLabel,
+                progress = if (isPast) 1f else 0f,
+                segmentProgresses = if (isPast) FULL_SEGMENTS else EMPTY_SEGMENTS
+            )
+        }
+
+        if (prayers.isNullOrEmpty()) {
+            return CurrentPrayerBannerInfo(
+                title = "Prayer Schedule",
+                periodText = null,
+                progress = 0f,
+                segmentProgresses = EMPTY_SEGMENTS
+            )
+        }
+
+        val byPrayer = prayers.associateBy { it.prayer }
+        val segments = MutableList(PrayerName.entries.size) { 0f }
+        var activeItem: PrayerScheduleItem? = null
+        var activeEnd: Instant? = null
+        var activeIdx: Int? = null
+        var activeProgress = 0f
+        var nextItem: PrayerScheduleItem? = null
+        var nextStart: Instant? = null
+        var validCount = 0
+
+        PrayerName.entries.forEachIndexed { idx, prayerName ->
+            val item = byPrayer[prayerName] ?: return@forEachIndexed
+            val start = parseInstantOrNull(item.windowStart) ?: return@forEachIndexed
+            val end = parseInstantOrNull(item.windowEnd) ?: return@forEachIndexed
+            validCount++
+
+            when {
+                !now.isBefore(end) -> {
+                    segments[idx] = 1f
+                }
+                !now.isBefore(start) -> {
+                    val p = computeWindowProgress(start, end, now)
+                    segments[idx] = p
+                    if (activeItem == null) {
+                        activeItem = item
+                        activeEnd = end
+                        activeIdx = idx
+                        activeProgress = p
+                    }
+                }
+                else -> {
+                    segments[idx] = 0f
+                    if (nextStart == null || start.isBefore(nextStart)) {
+                        nextItem = item
+                        nextStart = start
+                    }
+                }
+            }
+        }
+
+        if (validCount == 0) {
+            return CurrentPrayerBannerInfo(
+                title = "Prayer Schedule",
+                periodText = null,
+                progress = 0f,
+                segmentProgresses = EMPTY_SEGMENTS
+            )
+        }
+
+        val active = activeItem
+        val activeWindowEnd = activeEnd
+        if (active != null && activeWindowEnd != null) {
+            val isLogged = active.log != null
+            val remMs = Duration.between(now, activeWindowEnd).toMillis().coerceAtLeast(0L)
+            return CurrentPrayerBannerInfo(
+                title = active.prayer.label,
+                periodText = formatPrayerPeriod(active.windowStart, active.windowEnd, zoneId, use24Hour),
+                progress = activeProgress,
+                prayer = active.prayer,
+                isActive = true,
+                segmentProgresses = segments.toList(),
+                activeSegmentIndex = activeIdx,
+                countdownText = if (isLogged) null else "${formatCountdownDuration(remMs)} left",
+                activePrayer = active.prayer,
+                isActivePrayerLogged = isLogged
+            )
+        }
+
+        val upcoming = nextItem
+        val upcomingStart = nextStart
+        if (upcoming != null && upcomingStart != null) {
+            val remMs = Duration.between(now, upcomingStart).toMillis().coerceAtLeast(0L)
+            return CurrentPrayerBannerInfo(
+                title = "Next: ${upcoming.prayer.label}",
+                periodText = formatPrayerPeriod(upcoming.windowStart, upcoming.windowEnd, zoneId, use24Hour),
+                progress = 0f,
+                prayer = upcoming.prayer,
+                isActive = false,
+                segmentProgresses = segments.toList(),
+                activeSegmentIndex = null,
+                countdownText = if (upcoming.log != null) null else "in ${formatCountdownDuration(remMs)}",
+                activePrayer = null,
+                isActivePrayerLogged = false
+            )
+        }
+
+        return CurrentPrayerBannerInfo(
+            title = "Day Complete",
+            periodText = null,
+            progress = 1f,
+            prayer = null,
+            isActive = false,
+            segmentProgresses = FULL_SEGMENTS,
+            activeSegmentIndex = null,
+            countdownText = null
+        )
     }
 
     fun formatClock(minutesOfDay: Double, use24Hour: Boolean = true): String {

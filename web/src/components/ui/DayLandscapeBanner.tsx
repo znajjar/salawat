@@ -5,11 +5,11 @@ import {
   getMinutesOfDayInTimezone,
   LANDSCAPE_DIAMOND_STARS,
   LANDSCAPE_STARS,
+  resolveBannerPrayerState,
   WATER_SHIMMER_BARS,
   type DayLandscapeFrame,
 } from '../../lib/dayLandscape';
-import { formatHourMinute } from '../../lib/prayerTime';
-import type { PrayerScheduleItemDto } from '../../types/api';
+import { PRAYER_NAMES, type PrayerScheduleItemDto } from '../../types/api';
 import './DayLandscapeBanner.css';
 
 export interface DayLandscapeIllustrationProps {
@@ -353,18 +353,10 @@ export interface DayLandscapeBannerProps {
   timezone: string;
   prayers?: readonly PrayerScheduleItemDto[] | null;
   completedCount: number;
-  onTimeCount: number;
-  lateCount?: number;
-  statusPillText?: string | null;
   locationSubtitle?: string;
   use24Hour?: boolean;
-}
-
-function formatClock(minutes: number, use24Hour: boolean): string {
-  const wrapped = ((Math.floor(minutes) % 1440) + 1440) % 1440;
-  const h = Math.floor(wrapped / 60);
-  const m = wrapped % 60;
-  return formatHourMinute(h, m, use24Hour);
+  isToday?: boolean;
+  selectedDate?: string | null;
 }
 
 export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
@@ -372,11 +364,10 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
   timezone,
   prayers,
   completedCount,
-  onTimeCount,
-  lateCount = 0,
-  statusPillText,
   locationSubtitle,
   use24Hour = true,
+  isToday = true,
+  selectedDate = null,
 }) => {
   const anchors = useMemo(() => extractPrayerAnchors(prayers, timezone), [prayers, timezone]);
   const minutesOfDay = useMemo(() => getMinutesOfDayInTimezone(nowMs, timezone), [nowMs, timezone]);
@@ -384,19 +375,49 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
     () => computeDayLandscapeFrame(minutesOfDay, anchors),
     [minutesOfDay, anchors]
   );
+  const prayerState = useMemo(
+    () =>
+      resolveBannerPrayerState({
+        prayers,
+        nowMs,
+        timezone,
+        use24Hour,
+        isToday,
+        selectedDate,
+      }),
+    [prayers, nowMs, timezone, use24Hour, isToday, selectedDate]
+  );
 
-  const localClock = formatClock(frame.minutesOfDay, use24Hour);
-  const mobileBreakdown =
-    completedCount === 0
-      ? '0 logged'
-      : lateCount > 0
-        ? `${onTimeCount} on time · ${lateCount} late`
-        : `${onTimeCount} on time`;
+  const desktopKicker =
+    prayerState.kind === 'active'
+      ? 'Current Prayer'
+      : prayerState.kind === 'upcoming'
+        ? 'Next Prayer'
+        : 'Schedule';
+
+  const progressPercent =
+    prayerState.kind === 'active'
+      ? Math.round(prayerState.progress * 100)
+      : Math.round(
+          (prayerState.segmentProgresses.reduce((sum, seg) => sum + seg, 0) /
+            prayerState.segmentProgresses.length) *
+            100
+        );
+  const progressAriaLabel =
+    prayerState.kind === 'active'
+      ? `${prayerState.title} prayer window progress`
+      : prayerState.kind === 'upcoming'
+        ? `Daily schedule progress, ${prayerState.title}`
+        : `${prayerState.title} progress`;
 
   return (
     <section
       className="day-landscape-card"
-      aria-label={`Daily prayer progress, ${frame.phaseLabel} sky`}
+      aria-label={
+        prayerState.periodText
+          ? `${prayerState.title}, ${prayerState.periodText}`
+          : prayerState.title
+      }
     >
       <div className="day-landscape-art">
         <DayLandscapeIllustration frame={frame} showScrim />
@@ -406,55 +427,83 @@ export const DayLandscapeBanner: React.FC<DayLandscapeBannerProps> = ({
         <div className="day-landscape-top">
           {/* Mobile (<1024px): Daily Progress Hero */}
           <div className="day-landscape-mobile-only">
-            <div className="day-landscape-kicker">Today&apos;s Prayers</div>
+            <div className="day-landscape-kicker">
+              {isToday ? "Today's Prayers" : 'Daily Prayers'}
+            </div>
             <div className="day-landscape-headline">{completedCount} / 5</div>
           </div>
 
-          {/* Desktop/iPad Landscape (>=1024px): Sky Phase & Horizon Hero (Progress Ring lives in rail) */}
-          <div className="day-landscape-desktop-only">
-            <div className="day-landscape-kicker">Today&apos;s Horizon</div>
-            <div className="day-landscape-headline">{frame.phaseLabel}</div>
-          </div>
-
-          <div className="day-landscape-right">
-            <div className="day-landscape-logged day-landscape-mobile-only">
-              {mobileBreakdown}
-            </div>
-            {statusPillText && (
-              <div className="day-landscape-pill">
-                <span
-                  className="day-landscape-pill-dot"
-                  style={{ backgroundColor: frame.palette.accentDot }}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{statusPillText}</span>
-              </div>
-            )}
+          {/* Desktop/iPad Landscape (>=1024px): Current Prayer Hero (Progress Ring lives in rail) */}
+          <div className="day-landscape-desktop-only day-landscape-desktop-hero">
+            <div className="day-landscape-kicker">{desktopKicker}</div>
+            <div className="day-landscape-headline truncate">{prayerState.title}</div>
           </div>
         </div>
 
         <div className="day-landscape-bottom">
           <div className="day-landscape-meta-row">
-            <span className="day-landscape-phase-chip truncate">
+            {/* Mobile (<1024px): Prominent Current Prayer Name */}
+            <div className="day-landscape-prayer-heading">
+              <span
+                className="day-landscape-pill-dot day-landscape-prayer-dot"
+                style={{ backgroundColor: frame.palette.accentDot }}
+                aria-hidden="true"
+              />
+              <span className="day-landscape-prayer-name truncate">{prayerState.title}</span>
+            </div>
+
+            {/* Desktop/iPad Landscape (>=1024px): Location & Method Meta */}
+            <span className="day-landscape-location-chip truncate">
               <span
                 className="day-landscape-pill-dot"
                 style={{ backgroundColor: frame.palette.accentDot }}
                 aria-hidden="true"
               />
-              <span className="day-landscape-mobile-only truncate">{frame.phaseLabel}</span>
-              <span className="day-landscape-desktop-only truncate">
-                {locationSubtitle || timezone}
-              </span>
+              <span className="truncate">{locationSubtitle || timezone}</span>
             </span>
-            <span className="font-mono">{localClock}</span>
+
+            {/* Bottom-right (Mobile & Desktop): Countdown pill stacked directly above time range */}
+            {(prayerState.countdownText || prayerState.periodText) && (
+              <div className="day-landscape-right-meta">
+                {prayerState.countdownText && (
+                  <div className="day-landscape-pill">
+                    <span
+                      className="day-landscape-pill-dot"
+                      style={{ backgroundColor: frame.palette.accentDot }}
+                      aria-hidden="true"
+                    />
+                    <span>{prayerState.countdownText}</span>
+                  </div>
+                )}
+                {prayerState.periodText && (
+                  <span className="day-landscape-period font-mono">
+                    {prayerState.periodText}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="day-landscape-segments" aria-hidden="true">
-            {Array.from({ length: 5 }, (_, idx) => (
+          <div
+            className="day-landscape-segments"
+            role="progressbar"
+            aria-label={progressAriaLabel}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPercent}
+          >
+            {prayerState.segmentProgresses.map((fraction, idx) => (
               <div
-                key={idx}
-                className={`day-landscape-seg ${idx < completedCount ? 'filled' : ''}`}
-              />
+                key={PRAYER_NAMES[idx]}
+                className={`day-landscape-seg-track${
+                  prayerState.activeSegmentIndex === idx ? ' active' : ''
+                }`}
+              >
+                <div
+                  className="day-landscape-seg-fill"
+                  style={{ width: `${(fraction * 100).toFixed(2)}%` }}
+                />
+              </div>
             ))}
           </div>
         </div>

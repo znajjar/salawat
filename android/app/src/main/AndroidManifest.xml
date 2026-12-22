@@ -117,6 +117,7 @@
             android:label="@string/widget_day_landscape_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.salawat.app.widget.ACTION_LOG_ACTIVE_PRAYER" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

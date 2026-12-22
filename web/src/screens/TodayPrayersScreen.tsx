@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Calendar,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   MapPin,
   RefreshCw,
@@ -110,10 +110,10 @@ export const TodayPrayersScreen: React.FC = () => {
     consumePendingTimePickerRequest();
   }, [consumePendingTimePickerRequest, pendingTimePickerRequest, schedule]);
 
-  // Live 30s ticker for active prayer window & countdown
+  // Live 15s ticker for active prayer window, progress bar & countdown
   useEffect(() => {
     const tick = () => setNowMs(Date.now());
-    const id = window.setInterval(tick, 30_000);
+    const id = window.setInterval(tick, 15_000);
     const onVis = () => {
       if (!document.hidden) tick();
     };
@@ -182,17 +182,6 @@ export const TodayPrayersScreen: React.FC = () => {
     return getActivePrayerWindow(schedule.prayers, nowMs);
   }, [isToday, nowMs, schedule]);
 
-  const heroStatusPill = useMemo(() => {
-    if (!isToday) return formatDateHeading(selectedDate);
-    if (activeWindow.active && activeWindow.remainingLabel) {
-      return `${PRAYER_LABELS[activeWindow.active.prayer]} • ${activeWindow.remainingLabel} left`;
-    }
-    if (!activeWindow.active && activeWindow.next && activeWindow.remainingLabel) {
-      return `Next: ${PRAYER_LABELS[activeWindow.next.prayer]} in ${activeWindow.remainingLabel}`;
-    }
-    return completedCount === 5 ? 'All 5 prayers logged' : null;
-  }, [activeWindow, completedCount, isToday, selectedDate]);
-
   const matchedCity = useMemo(() => {
     if (!effectiveLocation) return null;
     return findMatchingCity(
@@ -206,12 +195,6 @@ export const TodayPrayersScreen: React.FC = () => {
     ? getCalculationMethodMeta(effectiveLocation.calculation_method)
     : null;
   const madhabMeta = effectiveLocation ? getMadhabMeta(effectiveLocation.madhab) : null;
-
-  const headerLocationLabel = effectiveLocation
-    ? matchedCity
-      ? `${getCityDisplayName(matchedCity)} · ${methodMeta?.label ?? ''}`
-      : `${effectiveTz} · ${methodMeta?.label ?? ''}`
-    : 'Set your prayer location to start tracking';
 
   // Progress ring geometry
   const ringRadius = 34;
@@ -232,8 +215,7 @@ export const TodayPrayersScreen: React.FC = () => {
       {/* Screen Header */}
       <header className="today-header">
         <div style={{ minWidth: 0, flex: 1 }}>
-          <h1 className="today-header-title truncate">Today</h1>
-          <p className="today-header-subtitle truncate">{headerLocationLabel}</p>
+          <h1 className="today-header-title truncate">Today&apos;s Prayers</h1>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -280,74 +262,18 @@ export const TodayPrayersScreen: React.FC = () => {
         <div className="today-layout">
           {/* Primary Column */}
           <div className="today-primary">
-            {/* Date Switcher Card */}
-            <div className="card date-switcher">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => changeDate(-1)}
-                aria-label="Previous day"
-              >
-                <ChevronLeft size={18} />
-                Prev
-              </button>
-
-              <div className="date-switcher-center">
-                <div style={{ fontWeight: 700, fontSize: 16 }}>
-                  {formatDateHeading(selectedDate)}
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexWrap: 'wrap',
-                    gap: 6,
-                  }}
-                >
-                  <span
-                    className={isToday ? 'text-primary' : 'text-muted'}
-                    style={{ fontSize: 12.5, fontWeight: isToday ? 600 : 400 }}
-                  >
-                    {isToday ? `Today (${effectiveTz})` : effectiveTz}
-                  </span>
-                  {!isToday && (
-                    <button
-                      type="button"
-                      className="btn btn-tonal btn-pill"
-                      onClick={() => setDate(todayInTz)}
-                      style={{ minHeight: 26, padding: '0 10px', fontSize: 12 }}
-                    >
-                      Jump to Today
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => changeDate(1)}
-                aria-label="Next day"
-              >
-                Next
-                <ChevronRight size={18} />
-              </button>
-            </div>
-
             {/* Dynamic Time-of-Day Landscape Hero Banner */}
             <DayLandscapeBanner
               nowMs={nowMs}
               timezone={effectiveTz}
               prayers={schedule?.prayers}
               completedCount={completedCount}
-              onTimeCount={onTimeCount}
-              lateCount={lateCount}
-              statusPillText={heroStatusPill}
               locationSubtitle={
                 methodMeta ? `${effectiveTz} · ${methodMeta.label}` : effectiveTz
               }
               use24Hour={use24Hour}
+              isToday={isToday}
+              selectedDate={selectedDate}
             />
 
             {/* Prayer Schedule List */}
@@ -619,6 +545,57 @@ export const TodayPrayersScreen: React.FC = () => {
               </div>
             )}
           </aside>
+        </div>
+      )}
+
+      {/* Floating Bottom Day Selector (shown only when location is configured) */}
+      {locationConfigured && (
+        <div className="date-switcher-dock">
+          <nav className="date-switcher" aria-label="Day selector">
+            <button
+              type="button"
+              className="date-switcher-nav-btn"
+              onClick={() => changeDate(-1)}
+              aria-label="Previous day"
+              title="Previous day ([)"
+            >
+              <ArrowLeft size={19} aria-hidden="true" />
+            </button>
+
+            <div className="date-switcher-center">
+              <div className="date-switcher-date truncate">
+                {formatDateHeading(selectedDate)}
+              </div>
+              <div className="date-switcher-meta">
+                <span
+                  className={`date-switcher-tz truncate ${
+                    isToday ? 'text-primary date-switcher-tz-today' : 'text-muted'
+                  }`}
+                >
+                  {isToday ? `Today (${effectiveTz})` : effectiveTz}
+                </span>
+                {!isToday && (
+                  <button
+                    type="button"
+                    className="btn btn-tonal btn-pill date-switcher-today-btn"
+                    onClick={() => setDate(todayInTz)}
+                  >
+                    Jump to Today
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="date-switcher-nav-btn"
+              onClick={() => changeDate(1)}
+              aria-label="Next day"
+              title="Next day (])"
+            >
+              <ArrowRight size={19} aria-hidden="true" />
+            </button>
+          </nav>
         </div>
       )}
 

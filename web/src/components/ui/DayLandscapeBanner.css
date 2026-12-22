@@ -3,7 +3,7 @@
 .day-landscape-card {
   position: relative;
   width: 100%;
-  min-height: 184px;
+  min-height: 194px;
   border-radius: var(--radius-xl);
   overflow: hidden;
   box-shadow: var(--shadow-md);
@@ -36,8 +36,8 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 24px;
-  min-height: 184px;
+  gap: 20px;
+  min-height: 194px;
   padding: 16px 18px 15px;
 }
 
@@ -68,23 +68,6 @@
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.34);
 }
 
-.day-landscape-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  text-align: right;
-  min-width: 0;
-}
-
-.day-landscape-logged {
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.2;
-  color: #ffffff;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.38);
-}
-
 .day-landscape-pill {
   display: inline-flex;
   align-items: center;
@@ -113,25 +96,71 @@
 .day-landscape-bottom {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .day-landscape-meta-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.94);
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.48);
 }
 
-.day-landscape-phase-chip {
+.day-landscape-prayer-heading {
   display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.day-landscape-prayer-dot {
+  width: 8px;
+  height: 8px;
+}
+
+.day-landscape-prayer-name {
+  font-family: var(--font-display);
+  font-size: clamp(20px, 5.8vw, 24px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.44);
+}
+
+.day-landscape-desktop-hero {
+  min-width: 0;
+}
+
+.day-landscape-location-chip {
+  display: none;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.day-landscape-right-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.day-landscape-period {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.94);
+  white-space: nowrap;
 }
 
 .day-landscape-segments {
@@ -140,19 +169,25 @@
   gap: 6px;
 }
 
-.day-landscape-seg {
-  height: 5px;
+.day-landscape-seg-track {
+  height: 6px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.28);
-  transition: background-color 0.25s ease;
+  background: rgba(255, 255, 255, 0.26);
+  overflow: hidden;
 }
 
-.day-landscape-seg.filled {
+.day-landscape-seg-fill {
+  height: 100%;
+  border-radius: 99px;
   background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
+  transition: width 0.4s var(--ease-ios);
 }
 
-/* Desktop/iPad Landscape (>=1024px): Score Ring lives in right rail, so banner focuses on live sky & prayer horizon */
+.day-landscape-seg-track.active .day-landscape-seg-fill {
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
+}
+
+/* Desktop/iPad Landscape (>=1024px): Score Ring lives in right rail, so banner focuses on active prayer & period */
 .day-landscape-mobile-only {
   display: block;
 }
@@ -164,7 +199,7 @@
 @media (min-width: 1024px) {
   .day-landscape-card,
   .day-landscape-content {
-    min-height: 204px;
+    min-height: 212px;
   }
 
   .day-landscape-content {
@@ -173,6 +208,18 @@
 
   .day-landscape-headline {
     font-size: 30px;
+  }
+
+  .day-landscape-prayer-heading {
+    display: none;
+  }
+
+  .day-landscape-location-chip {
+    display: inline-flex;
+  }
+
+  .day-landscape-period {
+    font-size: 13.5px;
   }
 
   .day-landscape-mobile-only {
@@ -290,5 +337,9 @@
   .dl-birds,
   .dl-shimmer-bar {
     animation: none !important;
+  }
+
+  .day-landscape-seg-fill {
+    transition: none;
   }
 }
