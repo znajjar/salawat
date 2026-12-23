@@ -123,7 +123,7 @@ fun TodayPrayersScreen(
         }
         if (req.prayerDate != null && loaded.date != req.prayerDate) return@LaunchedEffect
         val targetItem = loaded.prayers.firstOrNull { it.prayer == req.prayer }
-        if (targetItem != null) {
+        if (targetItem != null && (targetItem.log != null || !DayLandscapeEngine.isFuturePrayer(targetItem.windowStart, now))) {
             pickerTarget = targetItem
         }
         onConsumePendingTimePicker()
@@ -232,6 +232,7 @@ fun TodayPrayersScreen(
                     )
                 } else {
                     schedule.prayers.forEach { item ->
+                        val isFuture = DayLandscapeEngine.isFuturePrayer(item.windowStart, now)
                         PrayerCard(
                             item = item,
                             selectedDate = state.selectedDate,
@@ -240,6 +241,7 @@ fun TodayPrayersScreen(
                             use24Hour = use24Hour,
                             isCurrentPrayerDay = isToday || isActivePrayerDay,
                             isFutureDate = isFutureDate,
+                            isFuture = isFuture,
                             isLoading = state.isLoading,
                             onPrayedNow = { onPrayedNow(item.prayer) },
                             onPickTime = { pickerTarget = item },
@@ -468,6 +470,7 @@ private fun PrayerCard(
     use24Hour: Boolean,
     isCurrentPrayerDay: Boolean,
     isFutureDate: Boolean,
+    isFuture: Boolean,
     isLoading: Boolean,
     onPrayedNow: () -> Unit,
     onPickTime: () -> Unit,
@@ -600,7 +603,7 @@ private fun PrayerCard(
                         }
                     }
                 }
-            } else {
+            } else if (!isFuture) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)

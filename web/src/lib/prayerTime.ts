@@ -1,5 +1,6 @@
 import type {
   PrayerScheduleItemDto,
+  PrayerWindowDto,
   ResolvedTimeFormat,
   TimeFormatMode,
 } from '../types/api';
@@ -408,6 +409,19 @@ export function formatElapsedAfterStart(
   const elapsedMin = Math.round((prayedMs - startMs) / 60000);
   if (elapsedMin <= 0) return 'at start';
   return `+${formatDurationShort(elapsedMin * 60000)}`;
+}
+
+/**
+ * Returns true if the prayer's window has not started yet (`nowMs < window_start`).
+ * At exact `nowMs === startMs` the prayer is active and loggable (`false`).
+ * Returns `false` if `window_start` cannot be parsed.
+ */
+export function isFuturePrayer(
+  item: Pick<PrayerWindowDto, 'window_start'>,
+  nowMs: number = Date.now()
+): boolean {
+  const startMs = Date.parse(item.window_start);
+  return Number.isFinite(startMs) && nowMs < startMs;
 }
 
 export function getActivePrayerWindow(

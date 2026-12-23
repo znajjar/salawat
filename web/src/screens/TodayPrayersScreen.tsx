@@ -34,6 +34,7 @@ import {
   getTodayInTimezone,
   hour12To24,
   hour24To12,
+  isFuturePrayer,
 } from '../lib/prayerTime';
 import {
   DEFAULT_CITY,
@@ -112,11 +113,11 @@ export const TodayPrayersScreen: React.FC = () => {
       return;
     }
     const match = schedule.prayers.find((p) => p.prayer === pendingTimePickerRequest.prayer);
-    if (match) {
+    if (match && (match.log !== null || !isFuturePrayer(match, nowMs))) {
       setPickerTarget(match);
     }
     consumePendingTimePickerRequest();
-  }, [consumePendingTimePickerRequest, pendingTimePickerRequest, schedule]);
+  }, [consumePendingTimePickerRequest, nowMs, pendingTimePickerRequest, schedule]);
 
   // Live 15s ticker for active prayer window, progress bar & countdown
   useEffect(() => {
@@ -321,6 +322,7 @@ export const TodayPrayersScreen: React.FC = () => {
               <div className="prayer-list">
                 {schedule.prayers.map((item) => {
                   const isActive = canPrayNow && activeWindow.active?.prayer === item.prayer;
+                  const isFuture = isFuturePrayer(item, nowMs);
                   return (
                     <PrayerCard
                       key={item.prayer}
@@ -331,6 +333,7 @@ export const TodayPrayersScreen: React.FC = () => {
                       canPrayNow={canPrayNow}
                       isPastDate={isPastDate}
                       isActive={isActive}
+                      isFuture={isFuture}
                       remainingLabel={isActive ? activeWindow.remainingLabel : null}
                       elapsedProgress={isActive ? activeWindow.elapsedProgress : null}
                       isLoading={isLoading}
@@ -1010,6 +1013,7 @@ interface PrayerCardProps {
   canPrayNow: boolean;
   isPastDate: boolean;
   isActive: boolean;
+  isFuture: boolean;
   remainingLabel: string | null;
   elapsedProgress: number | null;
   isLoading: boolean;
@@ -1026,6 +1030,7 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
   canPrayNow,
   isPastDate,
   isActive,
+  isFuture,
   remainingLabel,
   elapsedProgress,
   isLoading,
@@ -1151,7 +1156,7 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
             </button>
           </div>
         </div>
-      ) : (
+      ) : !isFuture ? (
         <div className="prayer-actions-row">
           {canPrayNow ? (
             <>
@@ -1207,7 +1212,7 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
             </button>
           )}
         </div>
-      )}
+      ) : null}
     </article>
   );
 };

@@ -612,6 +612,69 @@ class DayLandscapeEngineTest {
         assertNull(upcomingLogged.loggableActivePrayer)
     }
 
+    @Test
+    fun detectsFuturePrayersByWindowStartBoundary() {
+        val dhuhrStart = "2026-12-23T12:30:00+03:00"
+
+        // Strictly before start -> future
+        assertTrue(
+            DayLandscapeEngine.isFuturePrayer(
+                dhuhrStart,
+                Instant.parse("2026-12-23T10:17:00+03:00")
+            )
+        )
+        assertTrue(
+            DayLandscapeEngine.isFuturePrayer(
+                dhuhrStart,
+                Instant.parse("2026-12-23T12:29:59+03:00")
+            )
+        )
+
+        // Exact start boundary -> loggable (not future)
+        assertFalse(
+            DayLandscapeEngine.isFuturePrayer(
+                dhuhrStart,
+                Instant.parse("2026-12-23T12:30:00+03:00")
+            )
+        )
+
+        // Active window -> not future
+        assertFalse(
+            DayLandscapeEngine.isFuturePrayer(
+                dhuhrStart,
+                Instant.parse("2026-12-23T13:45:00+03:00")
+            )
+        )
+
+        // After window -> not future
+        assertFalse(
+            DayLandscapeEngine.isFuturePrayer(
+                dhuhrStart,
+                Instant.parse("2026-12-23T16:00:00+03:00")
+            )
+        )
+
+        // Future date -> future
+        assertTrue(
+            DayLandscapeEngine.isFuturePrayer(
+                "2026-12-24T05:15:00+03:00",
+                Instant.parse("2026-12-23T22:00:00+03:00")
+            )
+        )
+
+        // Past date -> not future
+        assertFalse(
+            DayLandscapeEngine.isFuturePrayer(
+                "2026-12-22T19:20:00+03:00",
+                Instant.parse("2026-12-23T10:17:00+03:00")
+            )
+        )
+
+        // Malformed / blank ISO string -> safe false
+        assertFalse(DayLandscapeEngine.isFuturePrayer("not-a-timestamp", Instant.parse("2026-12-23T10:17:00+03:00")))
+        assertFalse(DayLandscapeEngine.isFuturePrayer("", Instant.parse("2026-12-23T10:17:00+03:00")))
+    }
+
     private fun assertSegmentProgresses(expected: List<Float>, actual: List<Float>) {
         assertEquals(5, actual.size)
         expected.forEachIndexed { idx, value ->

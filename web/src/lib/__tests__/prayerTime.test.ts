@@ -10,6 +10,7 @@ import {
   hour12To24,
   hour24To12,
   is24HourFromResolvedOptions,
+  isFuturePrayer,
   resolveTimeFormat,
   shiftDate,
   shiftMonth,
@@ -251,5 +252,31 @@ describe('date, time, active window, and group-agnostic timing helpers', () => {
       '+1h 5m'
     );
     expect(formatElapsedAfterStart('2026-12-18T02:55:00Z', '2026-12-18T03:00:00Z')).toBeNull();
+  });
+
+  it('identifies future prayers strictly before window_start', () => {
+    const dhuhr = { window_start: '2026-12-23T09:30:00Z' }; // 12:30 Asia/Amman
+    const tomorrowFajr = { window_start: '2026-12-24T02:14:00Z' };
+    const yesterdayIsha = { window_start: '2026-12-22T16:22:00Z' };
+
+    // Strictly before start -> true
+    expect(isFuturePrayer(dhuhr, Date.parse('2026-12-23T07:17:00Z'))).toBe(true);
+    expect(isFuturePrayer(dhuhr, Date.parse('2026-12-23T09:29:59Z'))).toBe(true);
+
+    // Exact start boundary -> false (active & loggable)
+    expect(isFuturePrayer(dhuhr, Date.parse('2026-12-23T09:30:00Z'))).toBe(false);
+
+    // During and after window -> false
+    expect(isFuturePrayer(dhuhr, Date.parse('2026-12-23T10:45:00Z'))).toBe(false);
+    expect(isFuturePrayer(dhuhr, Date.parse('2026-12-23T15:00:00Z'))).toBe(false);
+
+    // Future day vs past day
+    const todayMorningMs = Date.parse('2026-12-23T07:17:00Z');
+    expect(isFuturePrayer(tomorrowFajr, todayMorningMs)).toBe(true);
+    expect(isFuturePrayer(yesterdayIsha, todayMorningMs)).toBe(false);
+
+    // Invalid ISO string -> false (defensive)
+    expect(isFuturePrayer({ window_start: 'not-a-date' }, todayMorningMs)).toBe(false);
+    expect(isFuturePrayer({ window_start: '' }, todayMorningMs)).toBe(false);
   });
 });

@@ -851,7 +851,7 @@ private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = entry.displayName + if (isMe) " (You)" else "",
+                                text = entry.displayName,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,

@@ -573,10 +573,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
 
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="lb-entry-name-row">
-              <span className="lb-entry-name">
-                {entry.display_name}
-                {isMe ? ' (You)' : ''}
-              </span>
+              <span className="lb-entry-name">{entry.display_name}</span>
               {hasStreak && (
                 <span
                   className={`lb-inline-streak ss-tabular ${

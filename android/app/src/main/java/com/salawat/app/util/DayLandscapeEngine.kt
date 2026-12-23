@@ -602,6 +602,11 @@ object DayLandscapeEngine {
         return raw.coerceIn(0.0, 1.0).toFloat()
     }
 
+    fun isFuturePrayer(windowStartIso: String, now: Instant): Boolean {
+        val start = parseInstantOrNull(windowStartIso) ?: return false
+        return now.isBefore(start)
+    }
+
     fun formatPrayerPeriod(
         windowStartIso: String,
         windowEndIso: String,
