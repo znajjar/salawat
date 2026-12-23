@@ -52,6 +52,7 @@ import com.salawat.app.data.StreakStatus
 import com.salawat.app.data.StreakWeekDay
 import com.salawat.app.data.UserStreakSummary
 import com.salawat.app.data.WeekDayStatus
+import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -555,34 +556,53 @@ private fun WeekDayCircle(
 
 /**
  * Compact inline streak badge for Leaderboard participant rows (right of name).
+ * When [isGoldLeader] is true, switches all states (active, at-risk, and zero) to harmonious
+ * warm gold tokens so zero teal/emerald chrome appears inside the `#1` leader card.
  */
 @Composable
 fun StreakInlineBadge(
     activeStreak: Int,
     streakStatus: StreakStatus,
+    isGoldLeader: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val extended = LocalSalawatExtendedColors.current
     val isActive = activeStreak > 0
     val isAtRisk = isActive && streakStatus == StreakStatus.AT_RISK
     val containerColor = when {
+        isGoldLeader && isActive -> extended.goldStreakActiveBg
+        isGoldLeader -> extended.goldStreakZeroBg
         isAtRisk -> MaterialTheme.colorScheme.secondaryContainer
         isActive -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val contentColor = when {
+        isGoldLeader && isActive -> extended.goldStreakActiveInk
+        isGoldLeader -> extended.goldStreakZeroInk
         isAtRisk -> MaterialTheme.colorScheme.onSecondaryContainer
         isActive -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val iconColor = when {
+        isGoldLeader && isActive -> extended.goldStreakActiveInk
+        isGoldLeader -> extended.goldStreakZeroInk
         isAtRisk -> MaterialTheme.colorScheme.secondary
         isActive -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+    }
+    val borderStroke = if (isGoldLeader) {
+        BorderStroke(
+            width = 1.dp,
+            color = if (isActive) extended.goldStreakActiveBorder else extended.goldStreakZeroBorder
+        )
+    } else {
+        null
     }
 
     Surface(
         modifier = modifier,
         color = containerColor,
+        border = borderStroke,
         shape = RoundedCornerShape(999.dp)
     ) {
         Row(

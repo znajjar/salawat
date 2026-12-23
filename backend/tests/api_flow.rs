@@ -5132,3 +5132,613 @@ async fn leaderboard_logs_auth_validation_filters_pagination_privacy_and_reconci
         assert_eq!(item["user_id"], admin_uid);
     }
 }
+
+#[tokio::test]
+async fn leaderboard_today_matrix_parity_timezones_unconfigured_months_privacy_and_zero_winner() {
+    use chrono::TimeZone;
+    use salawat_backend::models::PrayerTimingStatus;
+    use salawat_backend::routes::leaderboard::{
+        compute_leaderboard_at, compute_leaderboard_logs_at, LeaderboardLogsQuery,
+    };
+
+    let (state, app) = test_app_with_config(base_config());
+
+    // 1. Create 3 users:
+    //    - Amman admin (Asia/Amman, UTC+3)
+    //    - New York member (America/New_York, UTC-5)
+    //    - Unconfigured member (no personal location set)
+    let (_, amman_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Zeyad", "email": "zeyad-private@example.com" })),
+    )
+    .await;
+    let amman_token = amman_auth["token"].as_str().unwrap().to_string();
+    let amman_uid = amman_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, ny_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Layla", "email": "layla-private@example.com" })),
+    )
+    .await;
+    let ny_token = ny_auth["token"].as_str().unwrap().to_string();
+    let ny_uid = ny_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, uncfg_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Kareem", "email": "kareem-private@example.com" })),
+    )
+    .await;
+    let uncfg_token = uncfg_auth["token"].as_str().unwrap().to_string();
+    let uncfg_uid = uncfg_auth["user"]["id"].as_str().unwrap().to_string();
+
+    // Configure avatars & personal locations for Amman and New York only (Kareem stays unconfigured)
+    let zeyad_avatar = "https://api.dicebear.com/9.x/avataaars/png?seed=Zeyad";
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me",
+        Some(&amman_token),
+        Some(json!({ "avatar_url": zeyad_avatar })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&amman_token),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&ny_token),
+        Some(json!({
+            "latitude": 40.7128,
+            "longitude": -74.0060,
+            "timezone": "America/New_York",
+            "calculation_method": "north_america",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Create group anchored to Asia/Amman with late_points = 10
+    let (st, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&amman_token),
+        Some(json!({ "name": "Matrix Family", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let mut scoring = group["scoring_config"].clone();
+    scoring["late_points"] = json!(10);
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/scoring"),
+        Some(&amman_token),
+        Some(scoring),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (_, invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&amman_token),
+        Some(json!({})),
+    )
+    .await;
+    let code = invite["code"].as_str().unwrap();
+    for tok in [&ny_token, &uncfg_token] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/invites/{code}/join"),
+            Some(tok),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    // 2. Zero-points check: when all members have 0 points, winner_user_id MUST be None
+    //    even while today_prayer_date is populated for configured members in the active month!
+    let zero_now = Utc.with_ymd_and_hms(2025, 12, 10, 12, 0, 0).unwrap();
+    let lb_zero =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-12"), zero_now).unwrap();
+    assert_eq!(lb_zero.entries.len(), 3);
+    assert_eq!(lb_zero.entries[0].rank, 1);
+    assert_eq!(lb_zero.entries[0].total_points, 0);
+    assert!(
+        lb_zero.winner_user_id.is_none(),
+        "winner_user_id must be None when all members have 0 points"
+    );
+    let uncfg_zero = lb_zero
+        .entries
+        .iter()
+        .find(|e| e.user_id == uncfg_uid)
+        .unwrap();
+    assert_eq!(uncfg_zero.member_timezone, None);
+    assert_eq!(uncfg_zero.today_prayer_date, None);
+    assert!(uncfg_zero.today_prayers.is_empty());
+
+    // 3. Log rich multi-day, multi-timezone, non-canonical-order prayers!
+    // - Both Zeyad (Amman) & Layla (NY) complete Sun 2025-11-30 (gives week_prior = 1 -> 150% on Mon Dec 1!)
+    log_day_prayers(&app, &amman_token, "2025-11-30", &[]).await;
+    log_day_prayers(&app, &ny_token, "2025-11-30", &[]).await;
+
+    // - Zeyad (Amman) completes Mon 2025-12-01 (all 5 on-time -> Completed, week_prior = 2 -> 160% on Tue Dec 2!)
+    //   Log in REVERSE order (Isha -> Fajr) to verify today_prayers canonical Fajr..Isha sorting!
+    let (st, zeyad_dec1_sched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/schedule?date=2025-12-01",
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let z_dec1_prayers = zeyad_dec1_sched["prayers"].as_array().unwrap();
+    let mut z_dec1_log_ids = Vec::new();
+    for idx in (0..5).rev() {
+        let p_name = z_dec1_prayers[idx]["prayer"].as_str().unwrap();
+        let w_start = z_dec1_prayers[idx]["window_start"].as_str().unwrap();
+        let (st, resp) = send_json(
+            &app,
+            Method::POST,
+            "/api/me/logs",
+            Some(&amman_token),
+            Some(json!({
+                "prayer_date": "2025-12-01",
+                "prayer": p_name,
+                "prayed_at": w_start
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        z_dec1_log_ids.push((p_name.to_string(), resp["id"].as_str().unwrap().to_string()));
+    }
+
+    // - Zeyad (Amman) logs Tue 2025-12-02 with mixed 3-tier timing statuses & backdating,
+    //   logged out of order (Isha, Dhuhr, Asr, Fajr — Maghrib skipped):
+    //   * Fajr: on-time after grace (+25m) -> on_time, in_grace_period = false, 160% mult
+    //   * Dhuhr: late same-day (+12m after window_end) -> timing_status = late, 100% mult
+    //   * Asr: made up on later day (2025-12-03T12:00:00Z >= isha_end) -> timing_status = later_day
+    //   * Isha: late (+8m after isha window_end) -> timing_status = later_day
+    let (st, zeyad_dec2_sched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/schedule?date=2025-12-02",
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let z_dec2_prayers = zeyad_dec2_sched["prayers"].as_array().unwrap();
+    let z2_fajr_start =
+        DateTime::parse_from_rfc3339(z_dec2_prayers[0]["window_start"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+    let z2_dhuhr_end =
+        DateTime::parse_from_rfc3339(z_dec2_prayers[1]["window_end"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+    let z2_isha_end =
+        DateTime::parse_from_rfc3339(z_dec2_prayers[4]["window_end"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+
+    let z2_fajr_prayed = z2_fajr_start + Duration::minutes(25);
+    let z2_dhuhr_prayed = z2_dhuhr_end + Duration::minutes(12);
+    let z2_asr_prayed = DateTime::parse_from_rfc3339("2025-12-03T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let z2_isha_prayed = z2_isha_end + Duration::minutes(8);
+
+    let mut z2_ids: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (prayer, dt) in [
+        ("isha", z2_isha_prayed),
+        ("dhuhr", z2_dhuhr_prayed),
+        ("asr", z2_asr_prayed),
+        ("fajr", z2_fajr_prayed),
+    ] {
+        let (st, resp) = send_json(
+            &app,
+            Method::POST,
+            "/api/me/logs",
+            Some(&amman_token),
+            Some(json!({
+                "prayer_date": "2025-12-02",
+                "prayer": prayer,
+                "prayed_at": dt.to_rfc3339()
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        z2_ids.insert(prayer.to_string(), resp["id"].as_str().unwrap().to_string());
+    }
+
+    // Set deterministic logged_at to verify is_backdated & logged_delay_minutes parity
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![
+                    (z2_fajr_prayed + Duration::minutes(11)).to_rfc3339(),
+                    z2_ids["fajr"]
+                ],
+            )?;
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![
+                    (z2_dhuhr_prayed + Duration::minutes(2)).to_rfc3339(),
+                    z2_ids["dhuhr"]
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    // - Layla (New York) logs Mon 2025-12-01 with Dhuhr late same-day -> Preserved day!
+    log_day_prayers(&app, &ny_token, "2025-12-01", &[("dhuhr", "late_same_day")]).await;
+
+    // 4. Multi-timezone MONTH-BOUNDARY split at 2025-12-01 04:00 UTC:
+    //    - Amman (UTC+3): 07:00 AM Mon Dec 1 (past Fajr!) -> active_prayer_date = 2025-12-01
+    //    - New York (UTC-5): 11:00 PM Sun Nov 30 (still Nov 30 Isha!) -> active_prayer_date = 2025-11-30
+    let boundary_now = Utc.with_ymd_and_hms(2025, 12, 1, 4, 0, 0).unwrap();
+
+    // 4a. Query month=2025-12 at boundary_now:
+    //     Amman has today_prayer_date = Some("2025-12-01") with 5 sorted prayers;
+    //     NY hasn't rolled into Dec yet -> today_prayer_date = None, today_prayers = [];
+    //     Unconfigured member -> member_timezone = None, today_prayer_date = None, today_prayers = [].
+    let lb_boundary_dec =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-12"), boundary_now)
+            .unwrap();
+    assert!(!lb_boundary_dec.is_month_complete);
+    assert_eq!(lb_boundary_dec.winner_user_id.as_deref(), Some(amman_uid.as_str()));
+
+    let amman_bdec = lb_boundary_dec
+        .entries
+        .iter()
+        .find(|e| e.user_id == amman_uid)
+        .unwrap();
+    let ny_bdec = lb_boundary_dec
+        .entries
+        .iter()
+        .find(|e| e.user_id == ny_uid)
+        .unwrap();
+    let uncfg_bdec = lb_boundary_dec
+        .entries
+        .iter()
+        .find(|e| e.user_id == uncfg_uid)
+        .unwrap();
+
+    assert_eq!(amman_bdec.member_timezone.as_deref(), Some("Asia/Amman"));
+    assert_eq!(amman_bdec.today_prayer_date.as_deref(), Some("2025-12-01"));
+    assert_eq!(amman_bdec.today_prayers.len(), 5);
+    assert_eq!(
+        amman_bdec
+            .today_prayers
+            .iter()
+            .map(|p| p.prayer)
+            .collect::<Vec<_>>(),
+        vec![
+            PrayerName::Fajr,
+            PrayerName::Dhuhr,
+            PrayerName::Asr,
+            PrayerName::Maghrib,
+            PrayerName::Isha,
+        ]
+    );
+    assert!(amman_bdec.today_prayers.iter().all(|p| {
+        p.day_is_completed
+            && !p.day_is_preserved
+            && p.day_logged_count == 5
+            && p.day_on_time_count == 5
+            && p.day_completion_bonus == 50
+            && p.multiplier_pct == 150
+            && p.avatar_url.as_deref() == Some(zeyad_avatar)
+            && p.role == "admin"
+    }));
+
+    assert_eq!(ny_bdec.member_timezone.as_deref(), Some("America/New_York"));
+    assert_eq!(ny_bdec.today_prayer_date, None);
+    assert!(ny_bdec.today_prayers.is_empty());
+
+    assert_eq!(uncfg_bdec.member_timezone, None);
+    assert_eq!(uncfg_bdec.today_prayer_date, None);
+    assert!(uncfg_bdec.today_prayers.is_empty());
+
+    // 4b. Query month=2025-11 at boundary_now:
+    //     Amman already rolled into 2025-12-01 -> today_prayer_date = None, today_prayers = []
+    //     (while per_prayer_points still reflects Amman's Nov 30 logs!);
+    //     NY is STILL on 2025-11-30 -> today_prayer_date = Some("2025-11-30") with 5 sorted prayers!
+    let lb_boundary_nov =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-11"), boundary_now)
+            .unwrap();
+    assert!(lb_boundary_nov.is_month_complete);
+    let amman_bnov = lb_boundary_nov
+        .entries
+        .iter()
+        .find(|e| e.user_id == amman_uid)
+        .unwrap();
+    let ny_bnov = lb_boundary_nov
+        .entries
+        .iter()
+        .find(|e| e.user_id == ny_uid)
+        .unwrap();
+
+    assert_eq!(amman_bnov.member_timezone.as_deref(), Some("Asia/Amman"));
+    assert_eq!(amman_bnov.today_prayer_date, None);
+    assert!(amman_bnov.today_prayers.is_empty());
+    assert_eq!(amman_bnov.per_prayer_points.get("fajr"), Some(&150));
+    assert_eq!(amman_bnov.per_prayer_points.get("dhuhr"), Some(&100));
+
+    assert_eq!(ny_bnov.member_timezone.as_deref(), Some("America/New_York"));
+    assert_eq!(ny_bnov.today_prayer_date.as_deref(), Some("2025-11-30"));
+    assert_eq!(ny_bnov.today_prayers.len(), 5);
+    assert_eq!(
+        ny_bnov
+            .today_prayers
+            .iter()
+            .map(|p| p.prayer)
+            .collect::<Vec<_>>(),
+        PrayerName::ALL.to_vec()
+    );
+
+    // 5. Same active month, DIFFERENT active dates across timezones + BYTE-FOR-BYTE PARITY
+    //    against compute_leaderboard_logs_at!
+    //    At 2025-12-02 04:00 UTC:
+    //    - Amman (UTC+3): 07:00 AM Tue Dec 2 -> today_prayer_date = "2025-12-02" (4 prayers: Fajr, Dhuhr, Asr, Isha)
+    //    - New York (UTC-5): 11:00 PM Mon Dec 1 -> today_prayer_date = "2025-12-01" (5 prayers, preserved day!)
+    let dec2_split_now = Utc.with_ymd_and_hms(2025, 12, 2, 4, 0, 0).unwrap();
+    let lb_dec2_split =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-12"), dec2_split_now)
+            .unwrap();
+
+    let amman_dec2 = lb_dec2_split
+        .entries
+        .iter()
+        .find(|e| e.user_id == amman_uid)
+        .unwrap();
+    let ny_dec2 = lb_dec2_split
+        .entries
+        .iter()
+        .find(|e| e.user_id == ny_uid)
+        .unwrap();
+    let uncfg_dec2 = lb_dec2_split
+        .entries
+        .iter()
+        .find(|e| e.user_id == uncfg_uid)
+        .unwrap();
+
+    assert_eq!(amman_dec2.today_prayer_date.as_deref(), Some("2025-12-02"));
+    assert_eq!(
+        amman_dec2
+            .today_prayers
+            .iter()
+            .map(|p| p.prayer)
+            .collect::<Vec<_>>(),
+        vec![
+            PrayerName::Fajr,
+            PrayerName::Dhuhr,
+            PrayerName::Asr,
+            PrayerName::Isha
+        ]
+    );
+    assert_eq!(amman_dec2.today_prayers[0].timing_status, PrayerTimingStatus::OnTime);
+    assert!(!amman_dec2.today_prayers[0].in_grace_period);
+    assert_eq!(amman_dec2.today_prayers[0].elapsed_minutes, 25);
+    assert!(amman_dec2.today_prayers[0].is_backdated);
+    assert_eq!(amman_dec2.today_prayers[0].logged_delay_minutes, 11);
+    assert_eq!(amman_dec2.today_prayers[0].multiplier_pct, 160);
+    assert_eq!(amman_dec2.today_prayers[1].timing_status, PrayerTimingStatus::Late);
+    assert_eq!(amman_dec2.today_prayers[1].minutes_late, Some(12));
+    assert!(!amman_dec2.today_prayers[1].is_backdated);
+    assert_eq!(amman_dec2.today_prayers[1].multiplier_pct, 100);
+    assert_eq!(amman_dec2.today_prayers[1].points, 10);
+    assert_eq!(amman_dec2.today_prayers[2].timing_status, PrayerTimingStatus::LaterDay);
+    assert_eq!(amman_dec2.today_prayers[3].timing_status, PrayerTimingStatus::LaterDay);
+    assert_eq!(amman_dec2.today_prayers[3].minutes_late, Some(8));
+
+    assert_eq!(ny_dec2.today_prayer_date.as_deref(), Some("2025-12-01"));
+    assert_eq!(ny_dec2.today_prayers.len(), 5);
+    assert!(ny_dec2.today_prayers.iter().all(|p| p.day_is_preserved && !p.day_is_completed));
+    assert_eq!(ny_dec2.today_prayers[1].timing_status, PrayerTimingStatus::Late);
+
+    assert_eq!(uncfg_dec2.member_timezone, None);
+    assert_eq!(uncfg_dec2.today_prayer_date, None);
+    assert!(uncfg_dec2.today_prayers.is_empty());
+
+    // Exact field-for-field & serialized-JSON parity vs compute_leaderboard_logs_at for EVERY member!
+    for entry in &lb_dec2_split.entries {
+        if let Some(ref today_date) = entry.today_prayer_date {
+            let logs_resp = compute_leaderboard_logs_at(
+                &state,
+                &amman_uid,
+                &group_id,
+                &LeaderboardLogsQuery {
+                    month: Some("2025-12".to_string()),
+                    date: Some(today_date.clone()),
+                    user_id: Some(entry.user_id.clone()),
+                    limit: Some("50".to_string()),
+                    ..Default::default()
+                },
+                dec2_split_now,
+            )
+            .unwrap();
+            let mut expected_items = logs_resp.items;
+            expected_items.sort_by_key(|item| item.prayer);
+            assert_eq!(
+                entry.today_prayers, expected_items,
+                "today_prayers diverged from /leaderboard/logs for user {}",
+                entry.user_id
+            );
+            assert_eq!(
+                serde_json::to_value(&entry.today_prayers).unwrap(),
+                serde_json::to_value(&expected_items).unwrap(),
+                "serialized JSON parity mismatch for user {}",
+                entry.user_id
+            );
+        } else {
+            assert!(entry.today_prayers.is_empty());
+        }
+    }
+
+    // 6. Past completed month & future month BOTH return today_prayer_date: null, today_prayers: [],
+    //    while preserving per_prayer_points on past completed month!
+    let lb_past =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-11"), zero_now).unwrap();
+    assert!(lb_past.is_month_complete);
+    for entry in &lb_past.entries {
+        assert_eq!(entry.today_prayer_date, None);
+        assert!(entry.today_prayers.is_empty());
+    }
+    let amman_past = lb_past.entries.iter().find(|e| e.user_id == amman_uid).unwrap();
+    assert_eq!(amman_past.member_timezone.as_deref(), Some("Asia/Amman"));
+    assert_eq!(amman_past.per_prayer_points.get("fajr"), Some(&150));
+    assert_eq!(amman_past.per_prayer_points.get("isha"), Some(&100));
+    assert_eq!(amman_past.total_points, 600);
+
+    let lb_future =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2026-01"), zero_now).unwrap();
+    assert!(!lb_future.is_month_complete);
+    assert!(lb_future.winner_user_id.is_none());
+    for entry in &lb_future.entries {
+        assert_eq!(entry.today_prayer_date, None);
+        assert!(entry.today_prayers.is_empty());
+        assert_eq!(entry.total_points, 0);
+        for prayer in ["fajr", "dhuhr", "asr", "maghrib", "isha"] {
+            assert_eq!(entry.per_prayer_points.get(prayer), Some(&0));
+        }
+    }
+
+    // 7. End-to-end HTTP check on the member's live active prayer day (GET /leaderboard vs GET /leaderboard/logs)
+    //    + recursive privacy audit! Using streak.active_prayer_date guarantees Fajr has already started
+    //    even if tests run during pre-Fajr hours (00:00–05:15 local).
+    let (st, streak_resp) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/streak",
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let live_date = streak_resp["streak"]["active_prayer_date"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let live_month = live_date[..7].to_string();
+    let (st, live_sched) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/me/schedule?date={live_date}"),
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let live_fajr_start = live_sched["prayers"][0]["window_start"].as_str().unwrap();
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(&amman_token),
+        Some(json!({
+            "prayer_date": live_date,
+            "prayer": "fajr",
+            "prayed_at": live_fajr_start
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, http_lb) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month={live_month}"),
+        Some(&ny_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Recursive privacy audit on BOTH deterministic & HTTP leaderboard JSON responses
+    let forbidden_keys = [
+        "email",
+        "latitude",
+        "longitude",
+        "calculation_method",
+        "madhab",
+        "auth_user_id",
+        "google_sub",
+    ];
+    let det_json = serde_json::to_value(&lb_dec2_split).unwrap();
+    for payload in [&det_json, &http_lb] {
+        assert_no_forbidden_keys(payload, &forbidden_keys);
+        let raw = payload.to_string();
+        assert!(!raw.contains("zeyad-private@example.com"));
+        assert!(!raw.contains("layla-private@example.com"));
+        assert!(!raw.contains("kareem-private@example.com"));
+    }
+
+    // Verify HTTP response matches GET /leaderboard/logs byte-for-byte for Zeyad's live prayer!
+    let http_entries = http_lb["entries"].as_array().unwrap();
+    let http_amman = http_entries
+        .iter()
+        .find(|e| e["user_id"].as_str() == Some(amman_uid.as_str()))
+        .unwrap();
+    let http_uncfg = http_entries
+        .iter()
+        .find(|e| e["user_id"].as_str() == Some(uncfg_uid.as_str()))
+        .unwrap();
+    assert_eq!(http_amman["member_timezone"], "Asia/Amman");
+    assert_eq!(http_amman["today_prayer_date"], live_date);
+    assert_eq!(http_amman["today_prayers"].as_array().unwrap().len(), 1);
+    assert!(http_uncfg["member_timezone"].is_null());
+    assert!(http_uncfg["today_prayer_date"].is_null());
+    assert_eq!(http_uncfg["today_prayers"], json!([]));
+
+    let (st, http_logs) = send_json(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/groups/{group_id}/leaderboard/logs?month={live_month}&date={live_date}&user_id={amman_uid}"
+        ),
+        Some(&ny_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(http_amman["today_prayers"], http_logs["items"]);
+}

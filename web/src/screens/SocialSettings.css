@@ -366,50 +366,44 @@
   }
 }
 
-.lb-winner-card {
+.lb-desktop-rail {
+  display: none;
+}
+
+.lb-mobile-overview {
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline-variant);
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
 }
 
-.lb-winner-eyebrow {
+.lb-mobile-overview-metric {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  opacity: 0.88;
+  min-width: 0;
+  white-space: nowrap;
 }
 
-.lb-winner-name {
-  margin: 3px 0 2px;
-  font-size: 19px;
+.lb-mobile-overview-metric strong {
+  color: var(--color-on-surface);
   font-weight: 800;
-  line-height: 1.2;
 }
 
-.lb-winner-sub {
-  font-size: 13px;
-  opacity: 0.86;
-}
+@media (min-width: 1024px) {
+  .lb-desktop-rail {
+    display: flex;
+  }
 
-.lb-winner-streak-line {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 6px;
-  padding: 3px 10px;
-  border-radius: var(--radius-pill);
-  background: rgba(40, 25, 0, 0.10);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-:root[data-theme='dark'] .lb-winner-streak-line {
-  background: rgba(255, 229, 180, 0.14);
+  .lb-mobile-overview {
+    display: none;
+  }
 }
 
 .lb-stats-grid {
@@ -456,77 +450,365 @@
   }
 }
 
+/* Desktop Today's Prayers Legend & Month Finalized Rail Card */
+.lb-legend-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.lb-legend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lb-legend-title {
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.lb-legend-badge {
+  font-size: 10.5px;
+  padding: 2px 7px;
+}
+
+.lb-legend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.lb-legend-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: var(--color-surface-container-low);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-on-surface);
+}
+
+.lb-legend-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3.5px;
+  flex-shrink: 0;
+}
+
+.lb-legend-swatch.sw-ontime {
+  background: var(--color-primary-container);
+  border: 1px solid var(--color-primary);
+}
+
+.lb-legend-swatch.sw-late {
+  background: var(--late-bg);
+  border: 1.25px solid var(--late-border);
+}
+
+.lb-legend-swatch.sw-later {
+  background: var(--color-error-container);
+  border: 1px solid var(--color-error);
+}
+
+.lb-legend-swatch.sw-empty {
+  background: var(--color-surface);
+  border: 1.25px dashed var(--color-outline);
+}
+
+.lb-legend-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--color-surface-container-low);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--color-on-surface-variant);
+}
+
+/* --- Golden #1 Card-Spanning Satin Ambient Shine (2-Layer, Centered on Avatar) --- */
+
+@keyframes cardGlowBreathe {
+  0%,
+  100% {
+    transform: scale(0.97);
+    opacity: 0.80;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes cardRaysRotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.card-shine-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.card-shine-anchor {
+  position: absolute;
+  left: var(--shine-cx, 78px);
+  top: var(--shine-cy, 62px);
+  width: var(--shine-size, 700px);
+  height: var(--shine-size, 700px);
+  margin-left: calc(var(--shine-size, 700px) / -2);
+  margin-top: calc(var(--shine-size, 700px) / -2);
+  pointer-events: none;
+}
+
+.card-shine-glow {
+  position: absolute;
+  inset: 0;
+  background: var(--card-shine-glow);
+  will-change: transform, opacity;
+  animation: cardGlowBreathe 6.5s ease-in-out infinite;
+}
+
+.card-shine-rays-mask {
+  position: absolute;
+  inset: 0;
+  -webkit-mask-image: radial-gradient(
+    circle closest-side at center,
+    #000000 0%,
+    rgba(0, 0, 0, 0.65) 45%,
+    transparent 94%
+  );
+  mask-image: radial-gradient(
+    circle closest-side at center,
+    #000000 0%,
+    rgba(0, 0, 0, 0.65) 45%,
+    transparent 94%
+  );
+  pointer-events: none;
+}
+
+.card-shine-rays {
+  position: absolute;
+  inset: -16px;
+  background: var(--card-shine-rays);
+  filter: blur(20px);
+  will-change: transform;
+  animation: cardRaysRotate 20s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-shine-glow {
+    animation: none;
+    transform: scale(1);
+    opacity: 0.92;
+  }
+
+  .card-shine-rays {
+    animation: none;
+    opacity: 0.45;
+  }
+}
+
+/* --- Leaderboard Member Cards + Golden #1 Card --- */
+
 .lb-entry-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 13px 12px 12px;
   transition: border-color 0.15s ease;
 }
 
-.lb-entry-card.lb-entry-me {
-  background: var(--color-me-surface);
-  border-color: var(--color-primary);
+@media (min-width: 560px) {
+  .lb-entry-card {
+    padding: 14px 16px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .lb-entry-card {
+    padding: 15px 16px 14px;
+    gap: 11px;
+  }
+}
+
+.lb-entry-card.lb-entry-first {
+  background: var(--gold-card-bg);
+  border: 1.5px solid var(--gold-card-border);
+  box-shadow: var(--gold-card-shadow);
+  color: var(--gold-text-primary);
+  isolation: isolate;
+}
+
+.lb-entry-card.lb-entry-first button:focus-visible {
+  outline-color: var(--color-secondary);
+}
+
+.lb-entry-card.lb-entry-first > *:not(.card-shine-layer) {
+  position: relative;
+  z-index: 1;
+}
+
+.lb-first-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: -2px;
+}
+
+.lb-first-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 8.5px;
+  border-radius: var(--radius-pill);
+  background: var(--gold-eyebrow-bg);
+  border: 1px solid var(--gold-eyebrow-border);
+  color: var(--gold-eyebrow-fg);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.lb-first-lead {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold-text-secondary);
+  white-space: nowrap;
 }
 
 .lb-entry-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .lb-entry-identity {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
+}
+
+@media (min-width: 1024px) {
+  .lb-entry-identity {
+    gap: 11px;
+  }
+}
+
+.lb-avatar-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.lb-avatar-gold {
+  box-shadow: 0 0 0 0.75px var(--color-secondary), var(--gold-avatar-halo);
 }
 
 .lb-rank-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-width: 38px;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 13px;
+  gap: 2.5px;
+  min-width: 32px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 12px;
   font-weight: 800;
   flex-shrink: 0;
 }
 
-.lb-rank-first {
-  background: var(--color-secondary);
-  color: var(--color-on-secondary);
+.lb-rank-pill.lb-rank-first {
+  min-width: 38px;
+  padding: 0 7px;
+  background: var(--gold-rank-bg);
+  color: var(--gold-rank-fg);
+  border: 1px solid var(--gold-rank-border);
+  box-shadow: 0 2px 8px rgba(197, 147, 44, 0.24);
+}
+
+@media (min-width: 1024px) {
+  .lb-rank-pill {
+    min-width: 36px;
+    height: 32px;
+    font-size: 13px;
+  }
+
+  .lb-rank-pill.lb-rank-first {
+    min-width: 44px;
+    padding: 0 8px;
+  }
+}
+
+.lb-entry-name-block {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .lb-entry-name-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
   min-width: 0;
 }
 
 .lb-entry-name {
-  font-size: 15.5px;
+  font-size: 14px;
   font-weight: 700;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
+  line-height: 1.2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .lb-entry-name {
+    font-size: 15.5px;
+  }
+}
+
+.lb-entry-first .lb-entry-name {
+  color: var(--gold-text-primary);
 }
 
 .lb-inline-streak {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 1.5px 7px;
+  gap: 2.5px;
+  padding: 1.5px 6px;
   border-radius: var(--radius-pill);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.2;
   flex-shrink: 0;
   white-space: nowrap;
   background: var(--color-primary-container);
@@ -544,10 +826,42 @@
   color: var(--color-on-surface-variant);
   font-weight: 600;
 }
+
+.lb-entry-first .lb-inline-streak {
+  background: var(--gold-streak-bg);
+  border: 1px solid var(--gold-streak-border);
+  color: var(--gold-streak-fg);
+}
+
+.lb-entry-first .lb-inline-streak.at-risk {
+  background: var(--gold-streak-bg);
+  border: 1px dashed var(--gold-card-border);
+  color: var(--gold-streak-fg);
+}
+
+.lb-entry-first .lb-inline-streak.zero {
+  background: var(--gold-tile-empty-bg);
+  border-color: var(--gold-card-divider);
+  color: var(--gold-text-secondary);
+}
+
 .lb-entry-sub {
-  font-size: 12.5px;
+  font-size: 11.5px;
   color: var(--color-on-surface-variant);
-  margin-top: 2px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .lb-entry-sub {
+    font-size: 12.5px;
+  }
+}
+
+.lb-entry-first .lb-entry-sub {
+  color: var(--gold-text-secondary);
 }
 
 .lb-score-col {
@@ -559,7 +873,7 @@
 }
 
 .lb-entry-points {
-  font-size: 17px;
+  font-size: 15.5px;
   font-weight: 800;
   color: var(--color-primary);
   line-height: 1.1;
@@ -567,19 +881,82 @@
   flex-shrink: 0;
 }
 
+@media (min-width: 1024px) {
+  .lb-entry-points {
+    font-size: 17px;
+  }
+}
+
+.lb-entry-first .lb-entry-points {
+  color: var(--gold-points-color);
+}
+
+.lb-score-badges {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.lb-monthly-bonus-row {
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.lb-bonus-compact {
+  display: flex;
+}
+
+.lb-bonus-wide {
+  display: none;
+}
+
+@media (min-width: 560px) {
+  .lb-bonus-compact {
+    display: none;
+  }
+
+  .lb-bonus-wide {
+    display: inline-flex;
+  }
+}
+
+.lb-bonus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--bonus-pill-bg);
+  border: 1px solid var(--bonus-pill-border);
+  color: var(--bonus-pill-fg);
+}
+
+.lb-entry-first .lb-bonus-pill {
+  background: var(--gold-bonus-bg);
+  border-color: var(--gold-bonus-border);
+  color: var(--gold-bonus-fg);
+}
+
 .lb-mult-badge {
   display: inline-flex;
   align-items: center;
-  gap: 2.5px;
-  padding: 2px 8px;
+  gap: 2px;
+  padding: 2px 7.5px;
   border-radius: var(--radius-pill);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 800;
   line-height: 1.2;
   white-space: nowrap;
   background: var(--color-secondary-container);
   color: var(--color-on-secondary-container);
-  border: 1px solid rgba(197, 147, 44, 0.38);
+  border: 1px solid rgba(197, 147, 44, 0.34);
 }
 
 .lb-mult-badge.base {
@@ -589,48 +966,313 @@
   font-weight: 600;
 }
 
-.lb-prayer-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.lb-entry-first .lb-mult-badge {
+  background: var(--gold-mult-bg);
+  color: var(--gold-mult-fg);
+  border-color: var(--gold-mult-border);
 }
 
-.lb-prayer-pill {
+.lb-entry-first .lb-mult-badge.base {
+  background: var(--gold-tile-empty-bg);
+  color: var(--gold-text-secondary);
+  border-color: var(--gold-card-divider);
+}
+
+/* --- Integrated 5-Prayer Daily Matrix & Finalized Monthly Points Strip --- */
+
+.lb-matrix-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6.5px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(127, 148, 140, 0.18);
+}
+
+.lb-entry-first .lb-matrix-section {
+  border-top-color: var(--gold-card-divider);
+}
+
+.lb-matrix-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lb-matrix-context {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-container-low);
-  border: 1px solid var(--color-outline-variant);
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--color-on-surface);
-}
-
-.lb-entry-me .lb-prayer-pill {
-  background: var(--color-surface);
-}
-
-.lb-prayer-pill.bonus-pill {
-  background: rgba(255, 229, 180, 0.45);
-  border-color: rgba(197, 147, 44, 0.45);
-  color: var(--color-on-secondary-container);
-}
-
-:root[data-theme='dark'] .lb-prayer-pill.bonus-pill {
-  background: rgba(91, 67, 0, 0.55);
-  border-color: rgba(233, 186, 88, 0.42);
-  color: var(--color-on-secondary-container);
-}
-
-.lb-prayer-pill-pts {
+  gap: 5px;
+  font-size: 11px;
   font-weight: 700;
-  color: var(--color-primary);
+  color: var(--color-on-surface-variant);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.lb-prayer-pill.bonus-pill .lb-prayer-pill-pts {
-  color: var(--color-secondary);
+.lb-entry-first .lb-matrix-context {
+  color: var(--gold-text-secondary);
+}
+
+.lb-matrix-tz-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--color-surface-container-high);
+  color: var(--color-on-surface-variant);
+  font-size: 10.5px;
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lb-entry-first .lb-matrix-tz-chip {
+  background: var(--gold-eyebrow-bg);
+  color: var(--gold-eyebrow-fg);
+}
+
+.lb-matrix-progress {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-on-surface-variant);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lb-entry-first .lb-matrix-progress {
+  color: var(--gold-text-secondary);
+}
+
+.perfect-day-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bonus-pill-bg);
+  border: 1px solid var(--bonus-pill-border);
+  color: var(--bonus-pill-fg);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lb-entry-first .perfect-day-pill {
+  background: var(--gold-bonus-bg);
+  border-color: var(--gold-bonus-border);
+  color: var(--gold-bonus-fg);
+}
+
+.lb-matrix-unconfigured {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+}
+
+.lb-entry-first .lb-matrix-unconfigured {
+  color: var(--gold-text-secondary);
+}
+
+.lb-matrix-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+}
+
+@media (min-width: 380px) {
+  .lb-matrix-grid {
+    gap: 6px;
+  }
+}
+
+.mcell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5px;
+  margin: 0;
+  padding: 6.5px 2px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  text-align: center;
+  min-width: 0;
+  width: 100%;
+  transition: transform 0.12s var(--ease-ios), border-color 0.14s ease, filter 0.14s ease;
+}
+
+@media (min-width: 1024px) {
+  .mcell {
+    padding: 8px 4px;
+    border-radius: 11px;
+    gap: 2px;
+  }
+}
+
+.mcell.interactive:hover {
+  transform: translateY(-1.5px);
+  filter: brightness(1.06);
+  border-color: var(--color-primary);
+}
+
+.lb-entry-first .mcell.interactive:hover {
+  border-color: var(--color-secondary);
+}
+
+.mcell.interactive:active {
+  transform: scale(0.96);
+}
+
+.mcell.st-ontime {
+  background: var(--tile-ontime-bg);
+  color: var(--color-on-primary-container);
+  border-color: var(--tile-ontime-border);
+}
+
+.mcell.st-ontime-decay {
+  background: var(--tile-decay-bg);
+  color: var(--color-on-primary-container);
+  border-color: var(--tile-decay-border);
+}
+
+.mcell.st-late {
+  background: var(--tile-late-bg);
+  color: var(--late-fg);
+  border-color: var(--tile-late-border);
+}
+
+.mcell.st-laterday {
+  background: var(--tile-later-bg);
+  color: var(--color-on-error-container);
+  border-color: var(--tile-later-border);
+}
+
+.mcell.st-empty {
+  background: var(--tile-empty-bg);
+  color: var(--color-outline);
+  border: 1px dashed var(--tile-empty-border);
+  cursor: default;
+}
+
+.lb-entry-first .mcell.st-ontime {
+  background: var(--gold-tile-ontime-bg);
+  border-color: var(--gold-tile-ontime-border);
+  color: var(--gold-tile-ontime-fg);
+}
+
+.lb-entry-first .mcell.st-ontime-decay {
+  background: var(--gold-tile-decay-bg);
+  border-color: var(--gold-tile-decay-border);
+  color: var(--gold-tile-ontime-fg);
+}
+
+.lb-entry-first .mcell.st-late {
+  background: var(--gold-tile-late-bg);
+  border-color: var(--gold-tile-late-border);
+  color: var(--gold-tile-late-fg);
+}
+
+.lb-entry-first .mcell.st-laterday {
+  background: var(--gold-tile-later-bg);
+  border-color: var(--gold-tile-later-border);
+}
+
+.lb-entry-first .mcell.st-empty {
+  background: var(--gold-tile-empty-bg);
+  border-color: var(--gold-tile-empty-border);
+  color: var(--gold-tile-empty-fg);
+}
+
+.mcell.st-month-pts {
+  background: var(--tile-month-bg);
+  color: var(--color-on-surface);
+  border-color: var(--tile-month-border);
+  cursor: default;
+}
+
+.mcell.st-month-pts .mcell-sub {
+  color: var(--tile-month-pts);
+}
+
+.lb-entry-first .mcell.st-month-pts {
+  background: var(--gold-tile-month-bg);
+  border-color: var(--gold-tile-month-border);
+  color: var(--gold-text-primary);
+}
+
+.lb-entry-first .mcell.st-month-pts .mcell-sub {
+  color: var(--gold-points-color);
+}
+
+.mcell-prayer {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.mcell-prayer-short {
+  display: none;
+}
+
+@media (max-width: 349px) {
+  .lb-matrix-grid {
+    gap: 4px;
+  }
+
+  .mcell-prayer-full {
+    display: none;
+  }
+
+  .mcell-prayer-short {
+    display: inline;
+  }
+}
+
+@media (min-width: 1024px) {
+  .mcell-prayer {
+    font-size: 11.5px;
+    letter-spacing: 0;
+  }
+}
+
+.mcell-sub {
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .mcell-sub {
+    font-size: 12px;
+  }
+}
+
+.mcell-time {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.82;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .mcell-time {
+    font-size: 10.5px;
+  }
 }
 
 /* --- Group Settings (iOS Tabs < 900px, iPadOS Split-Pane >= 900px) --- */
@@ -1168,10 +1810,10 @@
   border-color: var(--color-primary);
 }
 
-.log-fchip.active-amber {
-  background: var(--color-secondary-container);
-  color: var(--color-on-secondary-container);
-  border-color: var(--color-secondary);
+.log-fchip.active-late {
+  background: var(--late-bg);
+  color: var(--late-fg);
+  border-color: var(--late-border);
 }
 
 .log-fchip.active-error {
@@ -1683,7 +2325,7 @@
 }
 
 .log-prayed-time.log-time-late {
-  color: var(--color-secondary);
+  color: var(--late-pin);
 }
 
 .log-prayed-time.log-time-laterday {
@@ -1907,7 +2549,7 @@
 }
 
 .log-window-pin.log-pin-late {
-  background: var(--color-secondary);
+  background: var(--late-pin);
 }
 
 .log-window-pin.log-pin-laterday {
@@ -2033,9 +2675,79 @@
 }
 
 .log-day-segment.late {
-  background: var(--color-secondary);
+  background: var(--late-pin);
 }
 
 .log-day-segment.empty {
   background: var(--color-surface-container-highest);
+}
+
+.log-day-pills {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.log-day-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  margin: 0;
+  width: 100%;
+  padding: 6px 3px;
+  border-radius: 9px;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  min-width: 0;
+  transition: transform 0.12s var(--ease-ios), filter 0.14s ease;
+}
+
+.log-day-pill.interactive:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.log-day-pill.current {
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+
+.log-day-pill.st-ontime {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+
+.log-day-pill.st-late {
+  background: var(--late-bg);
+  color: var(--late-fg);
+  border-color: var(--late-border);
+}
+
+.log-day-pill.st-laterday {
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+}
+
+.log-day-pill.st-empty {
+  background: var(--color-surface);
+  color: var(--color-outline);
+  border: 1px dashed var(--color-outline-variant);
+}
+
+.log-day-pill-name {
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.log-day-pill-sub {
+  font-size: 10px;
+  opacity: 0.9;
+  line-height: 1.15;
+  white-space: nowrap;
 }

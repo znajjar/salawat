@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Crown,
@@ -15,14 +15,46 @@ import {
 import { CreateGroupModal } from '../components/CreateGroupModal';
 import { GroupSwitcherSheet } from '../components/GroupSwitcherSheet';
 import { LeaderboardMonthDock } from '../components/LeaderboardMonthDock';
+import { PrayerLogDetailSheet } from '../components/PrayerLogDetailSheet';
 import { UserAvatar } from '../components/ui';
-import { formatMultiplierPct } from '../lib/scoring';
+import {
+  PRAYER_SHORT_LABELS,
+  buildTodayMatrixCells,
+  computeLeaderEyebrow,
+  formatMatrixTimezoneChip,
+  isGoldLeaderEntry,
+  resolveEntryStripMode,
+  resolveLegendLiveDate,
+  type MatrixCellState,
+} from '../lib/leaderboardMatrix';
+import { getTimingStatusMeta, resolveValidTimezone } from '../lib/prayerLogFormat';
+import {
+  formatMonthHeading,
+  formatShortMonthHeading,
+  getCurrentMonthInTimezone,
+  getTodayInTimezone,
+} from '../lib/prayerTime';
+import { formatMultiplierPct, getRuleForPrayer, normalizeScoringConfig } from '../lib/scoring';
 import { getDeviceTimezone } from '../lib/worldCities';
 import { useApp } from '../state/AppContext';
-import { PRAYER_LABELS, PRAYER_NAMES, type LeaderboardEntryDto } from '../types/api';
+import {
+  PRAYER_LABELS,
+  PRAYER_NAMES,
+  type GroupPrayerLogItem,
+  type LeaderboardEntryDto,
+  type LeaderboardResponse,
+} from '../types/api';
 import { GroupPrayerLogView } from './GroupPrayerLogView';
 import { GroupSettingsView } from './GroupSettingsView';
 import './SocialSettings.css';
+
+const MATRIX_STATE_CLASS: Record<MatrixCellState, string> = {
+  ontime: 'st-ontime',
+  ontime_decay: 'st-ontime-decay',
+  late: 'st-late',
+  later_day: 'st-laterday',
+  empty: 'st-empty',
+};
 
 export const LeaderboardScreen: React.FC = () => {
   const {
@@ -35,6 +67,7 @@ export const LeaderboardScreen: React.FC = () => {
     pendingInviteCode,
     showGroupSettings,
     showGroupPrayerLog,
+    resolvedTimeFormat,
     isLoading,
     openGroup,
     createGroup,
@@ -47,9 +80,14 @@ export const LeaderboardScreen: React.FC = () => {
     closeGroupPrayerLog,
   } = useApp();
 
+  const use24Hour = resolvedTimeFormat === '24h';
+  const deviceTz = useMemo(() => getDeviceTimezone(), []);
+
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [emptyInviteInput, setEmptyInviteInput] = useState(pendingInviteCode ?? '');
+  const [selectedLog, setSelectedLog] = useState<GroupPrayerLogItem | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     if (pendingInviteCode) {
@@ -57,11 +95,53 @@ export const LeaderboardScreen: React.FC = () => {
     }
   }, [pendingInviteCode]);
 
-  const groupTimezone = leaderboard?.timezone || activeGroup?.timezone || getDeviceTimezone();
+  // Clear any open Log Detail sheet when active group or selected month changes
+  const activeGroupId = activeGroup?.id ?? null;
+  useEffect(() => {
+    setSelectedLog(null);
+  }, [activeGroupId, selectedMonth]);
+
+  // Keep relative timestamps fresh while viewing the screen / detail sheet
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const groupTimezone = leaderboard?.timezone || activeGroup?.timezone || deviceTz;
+  const viewerTimezone = resolveValidTimezone(
+    myLocation?.timezone,
+    currentUser?.location?.timezone,
+    groupTimezone,
+    deviceTz
+  );
+
+  const currentMonth = useMemo(
+    () => getCurrentMonthInTimezone(groupTimezone, new Date(nowMs)),
+    [groupTimezone, nowMs]
+  );
+
+  const viewerTodayDate = useMemo(
+    () => getTodayInTimezone(viewerTimezone, new Date(nowMs)),
+    [viewerTimezone, nowMs]
+  );
+
+  const normalizedScoring = useMemo(
+    () => (activeGroup ? normalizeScoringConfig(activeGroup.scoring_config) : null),
+    [activeGroup]
+  );
 
   // Keyboard shortcuts [ and ] for iPad Magic Keyboard & Desktop
   useEffect(() => {
-    if (showGroupSettings || showGroupPrayerLog || switcherOpen || createOpen || !activeGroup) return;
+    if (
+      showGroupSettings ||
+      showGroupPrayerLog ||
+      switcherOpen ||
+      createOpen ||
+      selectedLog !== null ||
+      !activeGroup
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -84,12 +164,15 @@ export const LeaderboardScreen: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeGroup, changeMonth, createOpen, showGroupPrayerLog, showGroupSettings, switcherOpen]);
-
-  const winner = useMemo(() => {
-    if (!leaderboard || !leaderboard.winner_user_id) return null;
-    return leaderboard.entries.find((e) => e.user_id === leaderboard.winner_user_id) ?? null;
-  }, [leaderboard]);
+  }, [
+    activeGroup,
+    changeMonth,
+    createOpen,
+    selectedLog,
+    showGroupPrayerLog,
+    showGroupSettings,
+    switcherOpen,
+  ]);
 
   const monthStats = useMemo(() => {
     if (!leaderboard) return null;
@@ -97,13 +180,26 @@ export const LeaderboardScreen: React.FC = () => {
     const totalOnTime = leaderboard.entries.reduce((sum, e) => sum + e.on_time_count, 0);
     const activeMembers = leaderboard.entries.filter((e) => e.prayers_logged > 0).length;
     const onTimeRate = totalPrayers > 0 ? Math.round((totalOnTime / totalPrayers) * 100) : null;
+    const hasAnyTodayMatrix = leaderboard.entries.some((e) => e.today_prayer_date != null);
     return {
       totalPrayers,
       activeMembers,
       totalMembers: leaderboard.entries.length,
       onTimeRate,
+      hasAnyTodayMatrix,
     };
   }, [leaderboard]);
+
+  const selectedLogDayPrayers = useMemo(() => {
+    if (!selectedLog || !leaderboard) return undefined;
+    const match = leaderboard.entries.find((e) => e.user_id === selectedLog.user_id);
+    return match?.today_prayers;
+  }, [leaderboard, selectedLog]);
+
+  const handleSelectLog = (item: GroupPrayerLogItem) => {
+    setNowMs(Date.now());
+    setSelectedLog(item);
+  };
 
   const handleEmptyJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,6 +320,17 @@ export const LeaderboardScreen: React.FC = () => {
     );
   }
 
+  const isViewingActiveMonth = Boolean(
+    leaderboard &&
+      !leaderboard.is_month_complete &&
+      (monthStats?.hasAnyTodayMatrix || leaderboard.month === currentMonth)
+  );
+  const fullMonthLabel = leaderboard ? formatMonthHeading(leaderboard.month) : '';
+  const shortMonthLabel = leaderboard ? formatShortMonthHeading(leaderboard.month) : '';
+  const legendLiveDate = leaderboard
+    ? resolveLegendLiveDate(leaderboard, viewerTodayDate)
+    : '';
+
   return (
     <div className="ss-screen">
       {/* Compact Single-Row Screen Header */}
@@ -305,68 +412,10 @@ export const LeaderboardScreen: React.FC = () => {
         </div>
       ) : (
         <div className="lb-layout">
-          {/* Left / Top Spotlight + Month Summary Rail */}
-          <div className="lb-spotlight-col">
-            {winner && (
-              <div className="card-secondary lb-winner-card">
-                <UserAvatar
-                  displayName={winner.display_name}
-                  avatarUrl={winner.avatar_url}
-                  size={56}
-                  borderVariant="secondary"
-                />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="lb-winner-eyebrow">
-                    {leaderboard.is_month_complete ? (
-                      <Trophy size={14} aria-hidden="true" />
-                    ) : (
-                      <Crown size={14} aria-hidden="true" />
-                    )}
-                    <span>
-                      {leaderboard.is_month_complete ? 'Month Winner' : 'Current Leader'}
-                    </span>
-                  </div>
-                  <div className="lb-winner-name ss-tabular">
-                    {winner.display_name} — {winner.total_points.toLocaleString()} pts
-                  </div>
-                  <div className="lb-winner-sub ss-tabular">
-                    {winner.on_time_count} on-time · {winner.prayers_logged} logged
-                  </div>
-                  {(winner.active_streak !== undefined ||
-                    winner.weekly_multiplier_pct !== undefined ||
-                    winner.weekly_multiplier !== undefined) && (
-                    <div className="lb-winner-streak-line ss-tabular">
-                      {winner.active_streak !== undefined && (
-                        <>
-                          <Flame size={12} aria-hidden="true" />
-                          <span>{winner.active_streak}d streak</span>
-                        </>
-                      )}
-                      {winner.active_streak !== undefined &&
-                        (winner.weekly_multiplier_pct !== undefined ||
-                          winner.weekly_multiplier !== undefined) && (
-                          <span aria-hidden="true">·</span>
-                        )}
-                      {(winner.weekly_multiplier_pct !== undefined ||
-                        winner.weekly_multiplier !== undefined) && (
-                        <>
-                          <Zap size={12} aria-hidden="true" />
-                          <span>
-                            {formatMultiplierPct(
-                              winner.weekly_multiplier_pct ??
-                                Math.round((winner.weekly_multiplier ?? 1) * 100)
-                            )}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
+          {/* Desktop / iPad Landscape Sticky Left Rail (>=1024px): Month Overview + Legend / Finalized Card */}
+          <aside className="lb-spotlight-col lb-desktop-rail" aria-label="Month summary">
             {monthStats && (
-              <div className="card settings-card-stack">
+              <section className="card settings-card-stack">
                 <div
                   style={{
                     display: 'flex',
@@ -389,7 +438,9 @@ export const LeaderboardScreen: React.FC = () => {
                 <div className="lb-stats-grid">
                   <div className="lb-stat-tile">
                     <span className="lb-stat-label">Group Prayers</span>
-                    <span className="lb-stat-value ss-tabular">{monthStats.totalPrayers}</span>
+                    <span className="lb-stat-value ss-tabular">
+                      {monthStats.totalPrayers.toLocaleString()}
+                    </span>
                     {monthStats.onTimeRate !== null && (
                       <span className="field-hint ss-tabular">
                         {monthStats.onTimeRate}% on-time
@@ -401,7 +452,11 @@ export const LeaderboardScreen: React.FC = () => {
                     <span className="lb-stat-value ss-tabular">
                       {monthStats.activeMembers} / {monthStats.totalMembers}
                     </span>
-                    <span className="field-hint">logged this month</span>
+                    <span className="field-hint">
+                      {leaderboard.is_month_complete
+                        ? `logged in ${shortMonthLabel}`
+                        : 'logged this month'}
+                    </span>
                   </div>
                 </div>
 
@@ -429,12 +484,92 @@ export const LeaderboardScreen: React.FC = () => {
                   </kbd>
                   <span>to switch months</span>
                 </div>
-              </div>
+              </section>
             )}
-          </div>
+
+            {leaderboard.is_month_complete ? (
+              <section className="card lb-legend-card" aria-label="Completed month note">
+                <div className="lb-legend-head">
+                  <span className="lb-legend-title">Month Finalized</span>
+                  <span className="badge badge-secondary lb-legend-badge">Final</span>
+                </div>
+                <div className="lb-legend-note">
+                  <Trophy
+                    size={14}
+                    aria-hidden="true"
+                    style={{ color: 'var(--color-secondary)', flexShrink: 0, marginTop: 2 }}
+                  />
+                  <span>
+                    <strong>{fullMonthLabel}</strong> is complete. Cards display finalized monthly
+                    points per prayer instead of today&apos;s live prayer strip.
+                  </span>
+                </div>
+              </section>
+            ) : isViewingActiveMonth ? (
+              <section className="card lb-legend-card" aria-label="Today's prayers legend">
+                <div className="lb-legend-head">
+                  <span className="lb-legend-title">Today&apos;s Prayers Legend</span>
+                  <span className="badge badge-primary lb-legend-badge ss-tabular">
+                    Live · {legendLiveDate}
+                  </span>
+                </div>
+
+                <div className="lb-legend-grid">
+                  <div className="lb-legend-pill">
+                    <span className="lb-legend-swatch sw-ontime" aria-hidden="true" />
+                    <span>On Time</span>
+                  </div>
+                  <div className="lb-legend-pill">
+                    <span className="lb-legend-swatch sw-late" aria-hidden="true" />
+                    <span>Late</span>
+                  </div>
+                  <div className="lb-legend-pill">
+                    <span className="lb-legend-swatch sw-later" aria-hidden="true" />
+                    <span>Later Day</span>
+                  </div>
+                  <div className="lb-legend-pill">
+                    <span className="lb-legend-swatch sw-empty" aria-hidden="true" />
+                    <span>Not Logged</span>
+                  </div>
+                </div>
+
+                <div className="lb-legend-note">
+                  <Globe
+                    size={14}
+                    aria-hidden="true"
+                    style={{ color: 'var(--color-primary)', flexShrink: 0, marginTop: 2 }}
+                  />
+                  <span>
+                    Each member&apos;s 5-prayer strip uses their <strong>own local timezone</strong>
+                    . Tap any logged tile to inspect its prayer window &amp; scoring breakdown.
+                  </span>
+                </div>
+              </section>
+            ) : null}
+          </aside>
 
           {/* Right / Main Rankings List */}
           <div className="lb-rankings-col">
+            {/* Compact Single-Line Overview Strip (<1024px — keeps Golden #1 + Matrix above the fold) */}
+            {monthStats && (
+              <div className="lb-mobile-overview ss-tabular" aria-label="Month overview">
+                <span className="lb-mobile-overview-metric">
+                  <strong>{monthStats.totalPrayers.toLocaleString()}</strong> prayers
+                  {monthStats.onTimeRate !== null && (
+                    <>
+                      {' '}
+                      · <strong>{monthStats.onTimeRate}%</strong> on-time
+                    </>
+                  )}
+                </span>
+                <span className="lb-mobile-overview-metric">
+                  <Users size={12} aria-hidden="true" />
+                  <strong>{monthStats.totalMembers}</strong> ·{' '}
+                  {leaderboard.is_month_complete ? 'Final' : 'Live'}
+                </span>
+              </div>
+            )}
+
             {leaderboard.entries.length === 0 ? (
               <div
                 className="card"
@@ -451,7 +586,13 @@ export const LeaderboardScreen: React.FC = () => {
                 <LeaderboardRow
                   key={entry.user_id}
                   entry={entry}
-                  isMe={entry.user_id === currentUser?.id}
+                  leaderboard={leaderboard}
+                  currentMonth={currentMonth}
+                  groupTimezone={groupTimezone}
+                  viewerTimezone={viewerTimezone}
+                  viewerTodayDate={viewerTodayDate}
+                  use24Hour={use24Hour}
+                  onSelectLog={handleSelectLog}
                 />
               ))
             )}
@@ -491,17 +632,65 @@ export const LeaderboardScreen: React.FC = () => {
           if (ok) setCreateOpen(false);
         }}
       />
+
+      {/* Shared Prayer Log Detail Sheet (opened instantly from any logged matrix tile) */}
+      {activeGroup && (
+        <PrayerLogDetailSheet
+          item={selectedLog}
+          groupName={activeGroup.name}
+          groupTimezone={groupTimezone}
+          viewerTimezone={viewerTimezone}
+          currentUserId={currentUser?.id ?? null}
+          use24Hour={use24Hour}
+          nowMs={nowMs}
+          scoringRule={
+            selectedLog && normalizedScoring
+              ? getRuleForPrayer(normalizedScoring, selectedLog.prayer)
+              : null
+          }
+          dayPrayers={selectedLogDayPrayers}
+          onSelectLog={handleSelectLog}
+          onClose={() => setSelectedLog(null)}
+        />
+      )}
     </div>
   );
 };
 
 interface LeaderboardRowProps {
   entry: LeaderboardEntryDto;
-  isMe: boolean;
+  leaderboard: LeaderboardResponse;
+  currentMonth: string;
+  groupTimezone: string;
+  viewerTimezone: string;
+  viewerTodayDate: string;
+  use24Hour: boolean;
+  onSelectLog: (log: GroupPrayerLogItem) => void;
 }
 
-const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
-  const isFirstWithPoints = entry.rank === 1 && entry.total_points > 0;
+const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
+  entry,
+  leaderboard,
+  currentMonth,
+  groupTimezone,
+  viewerTimezone,
+  viewerTodayDate,
+  use24Hour,
+  onSelectLog,
+}) => {
+  const cardRef = useRef<HTMLElement | null>(null);
+  const avatarWrapRef = useRef<HTMLSpanElement | null>(null);
+
+  const isGoldLeader = isGoldLeaderEntry(leaderboard, entry);
+  const eyebrow = useMemo(
+    () => computeLeaderEyebrow(leaderboard, entry),
+    [entry, leaderboard]
+  );
+  const stripMode = useMemo(
+    () => resolveEntryStripMode(leaderboard, entry, currentMonth),
+    [currentMonth, entry, leaderboard]
+  );
+
   const hasStreak = entry.active_streak !== undefined;
   const activeStreak = entry.active_streak ?? 0;
   const isAtRisk = entry.streak_status === 'at_risk';
@@ -512,28 +701,143 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
   const isMultiplierBoosted = multiplierPct > 100;
   const bonusPoints = entry.day_completion_bonus_points ?? 0;
 
+  // Dynamically anchor the 2-layer satin shine precisely on the #1 leader's avatar center
+  useLayoutEffect(() => {
+    if (!isGoldLeader) return;
+    const cardEl = cardRef.current;
+    const avatarEl = avatarWrapRef.current;
+    if (!cardEl || !avatarEl) return;
+
+    const syncShineCenter = () => {
+      const cardRect = cardEl.getBoundingClientRect();
+      const avRect = avatarEl.getBoundingClientRect();
+      if (cardRect.width <= 0 || avRect.width <= 0) return;
+      const cx = Math.round(avRect.left - cardRect.left + avRect.width / 2);
+      const cy = Math.round(avRect.top - cardRect.top + avRect.height / 2);
+      const diameter = Math.round(Math.max(cardRect.width * 1.9, 640));
+      cardEl.style.setProperty('--shine-cx', `${cx}px`);
+      cardEl.style.setProperty('--shine-cy', `${cy}px`);
+      cardEl.style.setProperty('--shine-size', `${diameter}px`);
+    };
+
+    syncShineCenter();
+    const rafId =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(syncShineCenter)
+        : null;
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncShineCenter);
+      ro.observe(cardEl);
+      ro.observe(avatarEl);
+    }
+    window.addEventListener('resize', syncShineCenter);
+
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      ro?.disconnect();
+      window.removeEventListener('resize', syncShineCenter);
+    };
+  }, [isGoldLeader, eyebrow, stripMode, bonusPoints, entry.display_name, entry.rank]);
+
+  const todayMatrix = useMemo(() => {
+    if (stripMode !== 'today_matrix') return null;
+    return buildTodayMatrixCells(entry, groupTimezone, use24Hour);
+  }, [entry, groupTimezone, stripMode, use24Hour]);
+
+  const tzChip = useMemo(() => {
+    if (stripMode !== 'today_matrix') return null;
+    return formatMatrixTimezoneChip(entry, viewerTimezone, viewerTodayDate);
+  }, [entry, stripMode, viewerTodayDate, viewerTimezone]);
+
+  const shortMonthLabel = useMemo(
+    () => formatShortMonthHeading(leaderboard.month),
+    [leaderboard.month]
+  );
+  const fullMonthLabel = useMemo(
+    () => formatMonthHeading(leaderboard.month),
+    [leaderboard.month]
+  );
+
+  const bonusTooltip = entry.completed_days_count
+    ? `${entry.completed_days_count} completed 5/5 ${entry.completed_days_count === 1 ? 'day' : 'days'} (+${bonusPoints.toLocaleString()} pts)`
+    : `Full-day completion bonuses (+${bonusPoints.toLocaleString()} pts)`;
+
+  const bonusPill =
+    bonusPoints > 0 ? (
+      <span className="lb-bonus-pill ss-tabular" title={bonusTooltip} aria-label={bonusTooltip}>
+        <span aria-hidden="true">★</span> +{bonusPoints.toLocaleString()} bonus
+      </span>
+    ) : null;
+
   return (
-    <article className={`card lb-entry-card ${isMe ? 'lb-entry-me' : ''}`}>
+    <article
+      ref={cardRef}
+      className={`card lb-entry-card ${isGoldLeader ? 'lb-entry-first' : ''}`.trim()}
+    >
+      {/* 2-Layer Card-Spanning Satin Ambient Shine (#1 Leader Only) */}
+      {isGoldLeader && (
+        <div className="card-shine-layer" aria-hidden="true">
+          <div className="card-shine-anchor">
+            <div className="card-shine-glow" />
+            <div className="card-shine-rays-mask">
+              <div className="card-shine-rays" />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Built-in Leader / Month Winner Eyebrow (#1 Only) */}
+      {eyebrow && (
+        <div className="lb-first-eyebrow">
+          <span className="lb-first-tag">
+            {eyebrow.kind === 'winner' ? (
+              <Trophy size={11} aria-hidden="true" />
+            ) : (
+              <Crown size={11} aria-hidden="true" />
+            )}
+            <span>{eyebrow.label}</span>
+          </span>
+          {eyebrow.marginText && (
+            <span className="lb-first-lead ss-tabular">{eyebrow.marginText}</span>
+          )}
+        </div>
+      )}
+
+      {/* Top Monthly Standing Row */}
       <div className="lb-entry-top">
         <div className="lb-entry-identity">
           <span
             className={`lb-rank-pill ss-tabular ${
-              isFirstWithPoints ? 'lb-rank-first' : 'badge-solid'
+              isGoldLeader ? 'lb-rank-first' : 'badge-solid'
             }`}
-            aria-label={`Rank ${entry.rank}`}
+            aria-label={
+              isGoldLeader
+                ? leaderboard.is_month_complete
+                  ? 'Rank 1, Month Winner'
+                  : 'Rank 1, Current Leader'
+                : `Rank ${entry.rank}`
+            }
           >
-            {isFirstWithPoints && <Crown size={13} aria-hidden="true" />}
-            #{entry.rank}
+            {isGoldLeader && <Crown size={12} aria-hidden="true" />}#{entry.rank}
           </span>
 
-          <UserAvatar
-            displayName={entry.display_name}
-            avatarUrl={entry.avatar_url}
-            size={42}
-            borderVariant={isMe ? 'primary' : isFirstWithPoints ? 'secondary' : 'default'}
-          />
+          <span
+            ref={isGoldLeader ? avatarWrapRef : undefined}
+            className={`lb-avatar-slot ${isGoldLeader ? 'lb-avatar-gold' : ''}`.trim()}
+          >
+            <UserAvatar
+              displayName={entry.display_name}
+              avatarUrl={entry.avatar_url}
+              size={40}
+              borderVariant={isGoldLeader ? 'secondary' : 'default'}
+            />
+          </span>
 
-          <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="lb-entry-name-block">
             <div className="lb-entry-name-row">
               <span className="lb-entry-name">{entry.display_name}</span>
               {hasStreak && (
@@ -560,9 +864,12 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
               )}
             </div>
             <div className="lb-entry-sub ss-tabular">
-              {entry.prayers_logged} logged • {entry.on_time_count} on-time • {entry.late_count}{' '}
+              {entry.prayers_logged} logged · {entry.on_time_count} on-time · {entry.late_count}{' '}
               late
             </div>
+            {bonusPill && (
+              <div className="lb-monthly-bonus-row lb-bonus-compact">{bonusPill}</div>
+            )}
           </div>
         </div>
 
@@ -570,43 +877,145 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
           <span className="lb-entry-points ss-tabular">
             {entry.total_points.toLocaleString()} pts
           </span>
-          {hasMultiplier && (
-            <span
-              className={`lb-mult-badge ss-tabular ${isMultiplierBoosted ? '' : 'base'}`.trim()}
-              title={`Current weekly prayer multiplier: ${formatMultiplierPct(multiplierPct)}`}
-              aria-label={`Weekly multiplier ${formatMultiplierPct(multiplierPct)}`}
-            >
-              {isMultiplierBoosted && <Zap size={11} aria-hidden="true" />}
-              {formatMultiplierPct(multiplierPct)}
-            </span>
+          {(bonusPill || hasMultiplier) && (
+            <div className="lb-score-badges">
+              {bonusPill && <span className="lb-bonus-wide">{bonusPill}</span>}
+              {hasMultiplier && (
+                <span
+                  className={`lb-mult-badge ss-tabular ${isMultiplierBoosted ? '' : 'base'}`.trim()}
+                  title={`Current weekly prayer multiplier: ${formatMultiplierPct(multiplierPct)}`}
+                  aria-label={`Weekly multiplier ${formatMultiplierPct(multiplierPct)}`}
+                >
+                  {isMultiplierBoosted && <Zap size={10} aria-hidden="true" />}
+                  {formatMultiplierPct(multiplierPct)}
+                </span>
+              )}
+            </div>
           )}
         </div>
       </div>
 
-      <div className="lb-prayer-pills">
-        {PRAYER_NAMES.map((prayer) => {
-          const pts = entry.per_prayer_points?.[prayer] ?? 0;
-          return (
-            <span key={prayer} className="lb-prayer-pill ss-tabular">
-              <span>{PRAYER_LABELS[prayer]}:</span>
-              <span className="lb-prayer-pill-pts">{pts.toLocaleString()}</span>
-            </span>
-          );
-        })}
-        {bonusPoints > 0 && (
-          <span
-            className="lb-prayer-pill bonus-pill ss-tabular"
-            title={
-              entry.completed_days_count
-                ? `${entry.completed_days_count} completed ${entry.completed_days_count === 1 ? 'day' : 'days'} bonus`
-                : 'Full-day completion bonuses'
-            }
+      {/* Bottom Strip: Active Month 5-Prayer Daily Matrix / Unconfigured Note / Completed Month Points */}
+      {stripMode === 'today_matrix' && todayMatrix && (
+        <div className="lb-matrix-section">
+          <div className="lb-matrix-head">
+            <div className="lb-matrix-context ss-tabular">
+              <span>Today</span>
+              {tzChip && (
+                <span className="lb-matrix-tz-chip font-mono" title={tzChip.title}>
+                  {tzChip.hasGlobe && <Globe size={10} aria-hidden="true" />}
+                  <span>{tzChip.text}</span>
+                </span>
+              )}
+            </div>
+            {todayMatrix.isPerfect ? (
+              <span className="perfect-day-pill ss-tabular">★ 5/5</span>
+            ) : (
+              <span className="lb-matrix-progress ss-tabular">{todayMatrix.loggedCount}/5</span>
+            )}
+          </div>
+
+          <div
+            className="lb-matrix-grid"
+            role="group"
+            aria-label={`${entry.display_name}'s prayers today`}
           >
-            <span>Bonus:</span>
-            <span className="lb-prayer-pill-pts">+{bonusPoints.toLocaleString()}</span>
-          </span>
-        )}
-      </div>
+            {todayMatrix.cells.map((cell) => {
+              if (!cell.log) {
+                return (
+                  <div
+                    key={cell.prayer}
+                    className="mcell st-empty"
+                    aria-label={`${entry.display_name} ${cell.label} not logged`}
+                  >
+                    <span className="mcell-prayer">
+                      <span className="mcell-prayer-full">{cell.label}</span>
+                      <span className="mcell-prayer-short" aria-hidden="true">
+                        {cell.shortLabel}
+                      </span>
+                    </span>
+                    <span className="mcell-sub">{cell.subText}</span>
+                    <span className="mcell-time" aria-hidden="true">
+                      &nbsp;
+                    </span>
+                  </div>
+                );
+              }
+
+              const statusLabel = getTimingStatusMeta(cell.log.timing_status).label;
+              const stateClass = MATRIX_STATE_CLASS[cell.state];
+              const log = cell.log;
+
+              return (
+                <button
+                  key={cell.prayer}
+                  type="button"
+                  className={`mcell interactive ${stateClass}`}
+                  onClick={() => onSelectLog(log)}
+                  aria-label={`Inspect ${entry.display_name}'s ${cell.label} log (${statusLabel})`}
+                  title={`${entry.display_name} · ${cell.label} (${statusLabel}${cell.timeText ? ` · ${cell.timeText}` : ''})`}
+                >
+                  <span className="mcell-prayer">
+                    <span className="mcell-prayer-full">{cell.label}</span>
+                    <span className="mcell-prayer-short" aria-hidden="true">
+                      {cell.shortLabel}
+                    </span>
+                  </span>
+                  <span className="mcell-sub ss-tabular">{cell.subText}</span>
+                  <span className="mcell-time ss-tabular">{cell.timeText}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {stripMode === 'unconfigured_location' && (
+        <div className="lb-matrix-section">
+          <p className="lb-matrix-unconfigured">Prayer location not configured</p>
+        </div>
+      )}
+
+      {stripMode === 'monthly_points' && (
+        <div className="lb-matrix-section">
+          <div className="lb-matrix-head">
+            <div className="lb-matrix-context ss-tabular">
+              <span>{shortMonthLabel} points</span>
+            </div>
+            <span className="lb-matrix-progress ss-tabular">
+              {entry.prayers_logged > 0
+                ? `${Math.round((entry.on_time_count / entry.prayers_logged) * 100)}% on-time`
+                : 'No logs'}
+            </span>
+          </div>
+
+          <div
+            className="lb-matrix-grid"
+            role="group"
+            aria-label={`${entry.display_name}'s ${fullMonthLabel} points per prayer`}
+          >
+            {PRAYER_NAMES.map((prayer) => {
+              const pts = entry.per_prayer_points?.[prayer] ?? 0;
+              return (
+                <div
+                  key={prayer}
+                  className="mcell st-month-pts"
+                  title={`${entry.display_name} · ${PRAYER_LABELS[prayer]} in ${fullMonthLabel}: ${pts.toLocaleString()} pts`}
+                >
+                  <span className="mcell-prayer">
+                    <span className="mcell-prayer-full">{PRAYER_LABELS[prayer]}</span>
+                    <span className="mcell-prayer-short" aria-hidden="true">
+                      {PRAYER_SHORT_LABELS[prayer]}
+                    </span>
+                  </span>
+                  <span className="mcell-sub ss-tabular">{pts.toLocaleString()}</span>
+                  <span className="mcell-time">pts</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </article>
   );
 };

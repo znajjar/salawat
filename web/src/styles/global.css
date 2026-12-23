@@ -351,6 +351,12 @@ a {
   color: var(--color-on-secondary-container);
 }
 
+.badge-late {
+  background: var(--late-bg);
+  color: var(--late-fg);
+  border: 1px solid var(--late-border);
+}
+
 .badge-later-day {
   background: var(--color-error-container);
   color: var(--color-on-error-container);

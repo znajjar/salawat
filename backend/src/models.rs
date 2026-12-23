@@ -624,6 +624,10 @@ pub struct LeaderboardEntryDto {
     pub weekly_multiplier_pct: u32,
     pub completed_days_count: i64,
     pub day_completion_bonus_points: i64,
+    pub member_timezone: Option<String>,
+    pub today_prayer_date: Option<String>,
+    #[serde(default)]
+    pub today_prayers: Vec<GroupPrayerLogItemDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

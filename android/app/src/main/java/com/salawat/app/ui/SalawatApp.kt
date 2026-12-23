@@ -38,6 +38,7 @@ import com.salawat.app.ui.screens.GroupSettingsScreen
 import com.salawat.app.ui.screens.LeaderboardScreen
 import com.salawat.app.ui.screens.SignInScreen
 import com.salawat.app.ui.screens.TodayPrayersScreen
+import java.time.ZoneId
 
 @Composable
 fun SalawatApp(viewModel: SalawatViewModel) {
@@ -180,6 +181,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             )
                             MainTab.LEADERBOARD -> LeaderboardScreen(
                                 state = state,
+                                use24Hour = use24Hour,
+                                viewerTimezone = state.userLocation?.timezone ?: ZoneId.systemDefault().id,
                                 onChangeMonth = viewModel::changeMonth,
                                 onRefresh = viewModel::refreshLeaderboard,
                                 onOpenGroup = { groupId -> viewModel.openGroup(groupId, switchToLeaderboard = true) },

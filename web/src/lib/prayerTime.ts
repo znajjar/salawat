@@ -248,6 +248,17 @@ export function formatMonthHeading(monthStr: string): string {
   }).format(dt);
 }
 
+export function formatShortMonthHeading(monthStr: string): string {
+  const [y, m] = monthStr.split('-').map(Number);
+  if (!y || !m) return monthStr;
+  const dt = new Date(Date.UTC(y, m - 1, 15, 12, 0, 0));
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    year: 'numeric',
+  }).format(dt);
+}
+
 export interface BuildPrayedAtIsoInput {
   prayerDate: string; // YYYY-MM-DD
   hour: number; // 0..23

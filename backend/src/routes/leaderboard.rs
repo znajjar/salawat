@@ -52,6 +52,7 @@ struct LoadedMember {
     display_name: String,
     avatar_url: Option<String>,
     role: String,
+    timezone: Option<String>,
     location: Option<UserLocationDto>,
 }
 
@@ -60,15 +61,6 @@ struct LoadedLogMember {
     avatar_url: Option<String>,
     role: String,
     timezone: Option<String>,
-}
-
-struct LoadedLog {
-    user_id: String,
-    prayer_date: String,
-    prayer: String,
-    prayed_at: String,
-    window_start: String,
-    window_end: String,
 }
 
 struct LoadedDetailedLog {
@@ -89,7 +81,7 @@ struct LoadedLeaderboardData {
     month_end: NaiveDate,
     month_label: String,
     members: Vec<LoadedMember>,
-    logs: Vec<LoadedLog>,
+    logs: Vec<LoadedDetailedLog>,
     day_records_by_user: HashMap<String, HashMap<NaiveDate, PrayerDayRecord>>,
     outcomes_by_user: HashMap<String, HashMap<NaiveDate, RawDayOutcome>>,
 }
@@ -121,6 +113,26 @@ struct MemberAccum {
     weekly_multiplier_pct: u32,
     completed_days_count: i64,
     day_completion_bonus_points: i64,
+    member_timezone: Option<String>,
+    today_prayer_date_naive: Option<NaiveDate>,
+    today_isha_end: Option<DateTime<Utc>>,
+    today_prayers: Vec<GroupPrayerLogItemDto>,
+}
+
+struct PrayerLogItemContext<'a> {
+    display_name: &'a str,
+    avatar_url: Option<&'a str>,
+    role: &'a str,
+    member_timezone: Option<&'a str>,
+    prayer: PrayerName,
+    prayer_date: NaiveDate,
+    prayed_at: DateTime<Utc>,
+    logged_at: DateTime<Utc>,
+    scored: ScoredPrayerLog,
+    day_record: Option<&'a PrayerDayRecord>,
+    fallback_isha_end: Option<DateTime<Utc>>,
+    user_outcomes: &'a HashMap<NaiveDate, RawDayOutcome>,
+    day_completion_bonus_rule: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +257,81 @@ fn score_prayer_log(
         multiplier_pct,
         points,
     })
+}
+
+/// Shared `GroupPrayerLogItemDto` builder used by BOTH `compute_leaderboard_at`
+/// (for each member's `today_prayers`) and `compute_leaderboard_logs_at` so
+/// 3-tier `timing_status`, backdating flags, points, and `day_*` progress fields
+/// match byte-for-byte across Standings and Group Prayer Log views.
+fn build_group_prayer_log_item(
+    log: LoadedDetailedLog,
+    ctx: PrayerLogItemContext<'_>,
+) -> GroupPrayerLogItemDto {
+    let timing_status = if !ctx.scored.is_late {
+        PrayerTimingStatus::OnTime
+    } else if ctx.prayer == PrayerName::Isha {
+        PrayerTimingStatus::LaterDay
+    } else {
+        let isha_window_end = ctx
+            .day_record
+            .and_then(|r| DateTime::parse_from_rfc3339(&r.isha_window_end).ok())
+            .map(|dt| dt.with_timezone(&Utc))
+            .or(ctx.fallback_isha_end);
+        match isha_window_end {
+            Some(isha_end) => {
+                if is_same_prayer_day_log(true, ctx.prayed_at, isha_end) {
+                    PrayerTimingStatus::Late
+                } else {
+                    PrayerTimingStatus::LaterDay
+                }
+            }
+            None => PrayerTimingStatus::Late,
+        }
+    };
+
+    let logged_delay_minutes = (ctx.logged_at - ctx.prayed_at).num_seconds().max(0) / 60;
+    let is_backdated = logged_delay_minutes >= BACKDATED_THRESHOLD_MINUTES;
+
+    let (day_logged_count, day_on_time_count, day_is_completed) = match ctx.day_record {
+        Some(rec) => (rec.logged_count, rec.on_time_count, rec.is_completed),
+        None => (0, 0, false),
+    };
+    let day_is_preserved = is_effectively_preserved(ctx.prayer_date, ctx.user_outcomes);
+    let day_completion_bonus = if day_is_completed {
+        i64::from(ctx.day_completion_bonus_rule)
+    } else {
+        0
+    };
+
+    GroupPrayerLogItemDto {
+        id: log.id,
+        user_id: log.user_id,
+        display_name: ctx.display_name.to_string(),
+        avatar_url: ctx.avatar_url.map(str::to_string),
+        role: ctx.role.to_string(),
+        member_timezone: ctx.member_timezone.map(str::to_string),
+        prayer_date: log.prayer_date,
+        prayer: ctx.prayer,
+        prayed_at: log.prayed_at,
+        logged_at: log.logged_at,
+        window_start: log.window_start,
+        window_end: log.window_end,
+        is_late: ctx.scored.is_late,
+        timing_status,
+        elapsed_minutes: ctx.scored.elapsed_minutes,
+        in_grace_period: ctx.scored.in_grace_period,
+        minutes_late: ctx.scored.minutes_late,
+        logged_delay_minutes,
+        is_backdated,
+        base_points: ctx.scored.base_points,
+        multiplier_pct: ctx.scored.multiplier_pct,
+        points: ctx.scored.points,
+        day_logged_count,
+        day_on_time_count,
+        day_is_completed,
+        day_is_preserved,
+        day_completion_bonus,
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -575,19 +662,22 @@ pub fn compute_leaderboard_at(
         let mut members = Vec::new();
         for row in member_rows {
             let (user_id, display_name, avatar_url, role, lat, lon, u_tz, method, madhab) = row?;
-            let location = user_location_from_columns(lat, lon, u_tz, method, madhab);
+            let location = user_location_from_columns(lat, lon, u_tz.clone(), method, madhab);
             members.push(LoadedMember {
                 user_id,
                 display_name,
                 avatar_url,
                 role,
+                timezone: u_tz,
                 location,
             });
         }
 
-        // Load monthly prayer logs (including pl.prayer_date for per-day weekly multiplier lookup).
+        // Load monthly prayer logs (including pl.id & pl.logged_at for today_prayers and
+        // pl.prayer_date for per-day weekly multiplier lookup — zero extra SQL queries).
         let mut logs_stmt = conn.prepare(
-            "SELECT pl.user_id, pl.prayer_date, pl.prayer, pl.prayed_at, pl.window_start, pl.window_end
+            "SELECT pl.id, pl.user_id, pl.prayer_date, pl.prayer,
+                    pl.prayed_at, pl.logged_at, pl.window_start, pl.window_end
              FROM group_members gm
              JOIN prayer_logs pl ON pl.user_id = gm.user_id
              WHERE gm.group_id = ?1 AND pl.prayer_date >= ?2 AND pl.prayer_date < ?3",
@@ -595,13 +685,15 @@ pub fn compute_leaderboard_at(
         let log_rows = logs_stmt.query_map(
             rusqlite::params![group_id, start_str, end_str],
             |row| {
-                Ok(LoadedLog {
-                    user_id: row.get(0)?,
-                    prayer_date: row.get(1)?,
-                    prayer: row.get(2)?,
-                    prayed_at: row.get(3)?,
-                    window_start: row.get(4)?,
-                    window_end: row.get(5)?,
+                Ok(LoadedDetailedLog {
+                    id: row.get(0)?,
+                    user_id: row.get(1)?,
+                    prayer_date: row.get(2)?,
+                    prayer: row.get(3)?,
+                    prayed_at: row.get(4)?,
+                    logged_at: row.get(5)?,
+                    window_start: row.get(6)?,
+                    window_end: row.get(7)?,
                 })
             },
         )?;
@@ -686,8 +778,15 @@ pub fn compute_leaderboard_at(
         let day_completion_bonus_points =
             completed_days_count * i64::from(loaded.scoring.day_completion_bonus);
 
-        // Live active total streak & weekly multiplier evaluated in member's own timezone/location.
-        let (active_streak, streak_status, weekly_multiplier_pct_val) = match &member.location {
+        // Live active total streak, weekly multiplier, and in-month today_prayer_date
+        // evaluated in each member's own timezone/location.
+        let (
+            active_streak,
+            streak_status,
+            weekly_multiplier_pct_val,
+            today_prayer_date_naive,
+            today_isha_end,
+        ) = match &member.location {
             Some(loc) => match resolve_active_prayer_day(loc, now) {
                 Ok(active_day) => {
                     let eval = evaluate_live_streak(
@@ -705,7 +804,20 @@ pub fn compute_leaderboard_at(
                             loaded.scoring.streak_multiplier_step_pct,
                         )
                     };
-                    (eval.active_streak, eval.streak_status, live_mult_pct)
+                    let (today_date, today_isha) = if active_day.prayer_date >= loaded.month_start
+                        && active_day.prayer_date < loaded.month_end
+                    {
+                        (Some(active_day.prayer_date), Some(active_day.isha_end))
+                    } else {
+                        (None, None)
+                    };
+                    (
+                        eval.active_streak,
+                        eval.streak_status,
+                        live_mult_pct,
+                        today_date,
+                        today_isha,
+                    )
                 }
                 Err(err) => {
                     tracing::warn!(
@@ -713,10 +825,10 @@ pub fn compute_leaderboard_at(
                         ?err,
                         "Failed to resolve active prayer day for leaderboard member"
                     );
-                    (0, StreakStatus::Inactive, 100)
+                    (0, StreakStatus::Inactive, 100, None, None)
                 }
             },
-            None => (0, StreakStatus::Inactive, 100),
+            None => (0, StreakStatus::Inactive, 100, None, None),
         };
 
         map.insert(
@@ -737,6 +849,10 @@ pub fn compute_leaderboard_at(
                 weekly_multiplier_pct: weekly_multiplier_pct_val,
                 completed_days_count,
                 day_completion_bonus_points,
+                member_timezone: member.timezone,
+                today_prayer_date_naive,
+                today_isha_end,
+                today_prayers: Vec::new(),
             },
         );
     }
@@ -793,6 +909,44 @@ pub fn compute_leaderboard_at(
         if let Some(slot) = entry.per_prayer_points.get_mut(prayer.as_str()) {
             *slot += scored.points;
         }
+
+        if entry.today_prayer_date_naive == Some(prayer_date) {
+            match DateTime::parse_from_rfc3339(&log.logged_at).map(|dt| dt.with_timezone(&Utc)) {
+                Ok(logged_at) => {
+                    let user_records = loaded
+                        .day_records_by_user
+                        .get(&log.user_id)
+                        .unwrap_or(&empty_records);
+                    let day_record = user_records.get(&prayer_date);
+                    let item = build_group_prayer_log_item(
+                        log,
+                        PrayerLogItemContext {
+                            display_name: &entry.display_name,
+                            avatar_url: entry.avatar_url.as_deref(),
+                            role: &entry.role,
+                            member_timezone: entry.member_timezone.as_deref(),
+                            prayer,
+                            prayer_date,
+                            prayed_at,
+                            logged_at,
+                            scored,
+                            day_record,
+                            fallback_isha_end: entry.today_isha_end,
+                            user_outcomes: outcomes,
+                            day_completion_bonus_rule: loaded.scoring.day_completion_bonus,
+                        },
+                    );
+                    entry.today_prayers.push(item);
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        user_id = %log.user_id,
+                        prayer = %log.prayer,
+                        "Skipping today_prayers item with unparseable logged_at"
+                    );
+                }
+            }
+        }
     }
 
     let mut sorted: Vec<MemberAccum> = map.into_values().collect();
@@ -811,23 +965,31 @@ pub fn compute_leaderboard_at(
     let entries: Vec<LeaderboardEntryDto> = sorted
         .into_iter()
         .enumerate()
-        .map(|(idx, m)| LeaderboardEntryDto {
-            rank: idx + 1,
-            user_id: m.user_id,
-            display_name: m.display_name,
-            avatar_url: m.avatar_url,
-            role: m.role,
-            total_points: m.total_points,
-            prayers_logged: m.prayers_logged,
-            on_time_count: m.on_time_count,
-            late_count: m.late_count,
-            per_prayer_points: m.per_prayer_points,
-            active_streak: m.active_streak,
-            streak_status: m.streak_status,
-            weekly_multiplier: m.weekly_multiplier,
-            weekly_multiplier_pct: m.weekly_multiplier_pct,
-            completed_days_count: m.completed_days_count,
-            day_completion_bonus_points: m.day_completion_bonus_points,
+        .map(|(idx, mut m)| {
+            m.today_prayers.sort_by_key(|item| item.prayer);
+            LeaderboardEntryDto {
+                rank: idx + 1,
+                user_id: m.user_id,
+                display_name: m.display_name,
+                avatar_url: m.avatar_url,
+                role: m.role,
+                total_points: m.total_points,
+                prayers_logged: m.prayers_logged,
+                on_time_count: m.on_time_count,
+                late_count: m.late_count,
+                per_prayer_points: m.per_prayer_points,
+                active_streak: m.active_streak,
+                streak_status: m.streak_status,
+                weekly_multiplier: m.weekly_multiplier,
+                weekly_multiplier_pct: m.weekly_multiplier_pct,
+                completed_days_count: m.completed_days_count,
+                day_completion_bonus_points: m.day_completion_bonus_points,
+                member_timezone: m.member_timezone,
+                today_prayer_date: m
+                    .today_prayer_date_naive
+                    .map(|d| d.format("%Y-%m-%d").to_string()),
+                today_prayers: m.today_prayers,
+            }
         })
         .collect();
 
@@ -1096,79 +1258,36 @@ pub fn compute_leaderboard_logs_at(
             }
         };
 
-        let timing_status = if !scored.is_late {
-            PrayerTimingStatus::OnTime
-        } else if prayer == PrayerName::Isha {
-            PrayerTimingStatus::LaterDay
-        } else {
-            let isha_window_end = day_record
-                .and_then(|r| DateTime::parse_from_rfc3339(&r.isha_window_end).ok())
-                .map(|dt| dt.with_timezone(&Utc));
-            match isha_window_end {
-                Some(isha_end) => {
-                    if is_same_prayer_day_log(true, prayed_at, isha_end) {
-                        PrayerTimingStatus::Late
-                    } else {
-                        PrayerTimingStatus::LaterDay
-                    }
-                }
-                None => PrayerTimingStatus::Late,
-            }
-        };
+        let dto = build_group_prayer_log_item(
+            log,
+            PrayerLogItemContext {
+                display_name: &member.display_name,
+                avatar_url: member.avatar_url.as_deref(),
+                role: &member.role,
+                member_timezone: member.timezone.as_deref(),
+                prayer,
+                prayer_date,
+                prayed_at,
+                logged_at,
+                scored,
+                day_record,
+                fallback_isha_end: None,
+                user_outcomes,
+                day_completion_bonus_rule: loaded.scoring.day_completion_bonus,
+            },
+        );
 
         if let Some(required_status) = parsed.status {
-            if timing_status != required_status {
+            if dto.timing_status != required_status {
                 continue;
             }
         }
-
-        let logged_delay_minutes = (logged_at - prayed_at).num_seconds().max(0) / 60;
-        let is_backdated = logged_delay_minutes >= BACKDATED_THRESHOLD_MINUTES;
-
-        let (day_logged_count, day_on_time_count, day_is_completed) = match day_record {
-            Some(rec) => (rec.logged_count, rec.on_time_count, rec.is_completed),
-            None => (0, 0, false),
-        };
-        let day_is_preserved = is_effectively_preserved(prayer_date, user_outcomes);
-        let day_completion_bonus = if day_is_completed {
-            i64::from(loaded.scoring.day_completion_bonus)
-        } else {
-            0
-        };
 
         matching.push(SortableLogItem {
             prayer_date_naive: prayer_date,
             prayed_at_dt: prayed_at,
             logged_at_dt: logged_at,
-            dto: GroupPrayerLogItemDto {
-                id: log.id,
-                user_id: log.user_id,
-                display_name: member.display_name.clone(),
-                avatar_url: member.avatar_url.clone(),
-                role: member.role.clone(),
-                member_timezone: member.timezone.clone(),
-                prayer_date: log.prayer_date,
-                prayer,
-                prayed_at: log.prayed_at,
-                logged_at: log.logged_at,
-                window_start: log.window_start,
-                window_end: log.window_end,
-                is_late: scored.is_late,
-                timing_status,
-                elapsed_minutes: scored.elapsed_minutes,
-                in_grace_period: scored.in_grace_period,
-                minutes_late: scored.minutes_late,
-                logged_delay_minutes,
-                is_backdated,
-                base_points: scored.base_points,
-                multiplier_pct: scored.multiplier_pct,
-                points: scored.points,
-                day_logged_count,
-                day_on_time_count,
-                day_is_completed,
-                day_is_preserved,
-                day_completion_bonus,
-            },
+            dto,
         });
     }
 
@@ -1453,5 +1572,104 @@ mod tests {
         let stepped =
             score_prayer_log(&scoring, PrayerName::Asr, date, start, start, end, &empty).unwrap();
         assert!(!stepped.in_grace_period);
+    }
+
+    #[test]
+    fn build_group_prayer_log_item_uses_fallback_isha_end_when_day_record_missing() {
+        let mut scoring = GroupScoringConfig::default();
+        scoring.late_points = 10;
+        let date = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let dhuhr_start = Utc.with_ymd_and_hms(2026, 12, 23, 9, 30, 0).unwrap();
+        let dhuhr_end = Utc.with_ymd_and_hms(2026, 12, 23, 12, 30, 0).unwrap();
+        let isha_end = Utc.with_ymd_and_hms(2026, 12, 24, 2, 15, 0).unwrap();
+        let empty = HashMap::new();
+
+        // Late Dhuhr prayed before fallback isha_end -> Late (same day)
+        let same_day_prayed = dhuhr_end + Duration::minutes(20);
+        let same_day_logged = same_day_prayed + Duration::minutes(6);
+        let scored_same = score_prayer_log(
+            &scoring,
+            PrayerName::Dhuhr,
+            date,
+            same_day_prayed,
+            dhuhr_start,
+            dhuhr_end,
+            &empty,
+        )
+        .unwrap();
+        let dto_same = build_group_prayer_log_item(
+            LoadedDetailedLog {
+                id: "log-same".to_string(),
+                user_id: "u1".to_string(),
+                prayer_date: "2026-12-23".to_string(),
+                prayer: "dhuhr".to_string(),
+                prayed_at: same_day_prayed.to_rfc3339(),
+                logged_at: same_day_logged.to_rfc3339(),
+                window_start: dhuhr_start.to_rfc3339(),
+                window_end: dhuhr_end.to_rfc3339(),
+            },
+            PrayerLogItemContext {
+                display_name: "Test",
+                avatar_url: None,
+                role: "member",
+                member_timezone: Some("Asia/Amman"),
+                prayer: PrayerName::Dhuhr,
+                prayer_date: date,
+                prayed_at: same_day_prayed,
+                logged_at: same_day_logged,
+                scored: scored_same,
+                day_record: None,
+                fallback_isha_end: Some(isha_end),
+                user_outcomes: &empty,
+                day_completion_bonus_rule: scoring.day_completion_bonus,
+            },
+        );
+        assert_eq!(dto_same.timing_status, PrayerTimingStatus::Late);
+        assert!(dto_same.is_late);
+        assert!(dto_same.is_backdated);
+        assert_eq!(dto_same.logged_delay_minutes, 6);
+        assert_eq!(dto_same.minutes_late, Some(20));
+
+        // Late Dhuhr prayed at/after fallback isha_end -> LaterDay
+        let next_day_prayed = isha_end + Duration::minutes(5);
+        let scored_later = score_prayer_log(
+            &scoring,
+            PrayerName::Dhuhr,
+            date,
+            next_day_prayed,
+            dhuhr_start,
+            dhuhr_end,
+            &empty,
+        )
+        .unwrap();
+        let dto_later = build_group_prayer_log_item(
+            LoadedDetailedLog {
+                id: "log-later".to_string(),
+                user_id: "u1".to_string(),
+                prayer_date: "2026-12-23".to_string(),
+                prayer: "dhuhr".to_string(),
+                prayed_at: next_day_prayed.to_rfc3339(),
+                logged_at: next_day_prayed.to_rfc3339(),
+                window_start: dhuhr_start.to_rfc3339(),
+                window_end: dhuhr_end.to_rfc3339(),
+            },
+            PrayerLogItemContext {
+                display_name: "Test",
+                avatar_url: None,
+                role: "member",
+                member_timezone: Some("Asia/Amman"),
+                prayer: PrayerName::Dhuhr,
+                prayer_date: date,
+                prayed_at: next_day_prayed,
+                logged_at: next_day_prayed,
+                scored: scored_later,
+                day_record: None,
+                fallback_isha_end: Some(isha_end),
+                user_outcomes: &empty,
+                day_completion_bonus_rule: scoring.day_completion_bonus,
+            },
+        );
+        assert_eq!(dto_later.timing_status, PrayerTimingStatus::LaterDay);
+        assert!(!dto_later.is_backdated);
     }
 }

@@ -14,23 +14,19 @@ import {
   Zap,
 } from 'lucide-react';
 import { LeaderboardMonthDock } from '../components/LeaderboardMonthDock';
+import { PrayerLogDetailSheet } from '../components/PrayerLogDetailSheet';
 import { SegmentedControl, SheetModal, UserAvatar } from '../components/ui';
 import {
-  computeWindowBarMetrics,
-  formatElapsedMinutes,
   formatLogDayHeading,
-  formatMinutesDuration,
   formatPrayedTimingLine,
   formatRelativeLoggedAt,
   formatShortCalendarDate,
   formatShortTimezoneLabel,
-  formatTimestampWithOptionalDate,
   getTimingStatusMeta,
   groupLogsForTimeline,
   isDifferentTimezone,
-  resolveValidTimezone,
 } from '../lib/prayerLogFormat';
-import { formatMonthHeading, formatTimeInTimezone } from '../lib/prayerTime';
+import { formatMonthHeading } from '../lib/prayerTime';
 import { formatMultiplierPct, getRuleForPrayer, normalizeScoringConfig } from '../lib/scoring';
 import { getDeviceTimezone } from '../lib/worldCities';
 import { useApp } from '../state/AppContext';
@@ -565,7 +561,7 @@ export const GroupPrayerLogView: React.FC<GroupPrayerLogViewProps> = ({ onBack }
                 <button
                   type="button"
                   aria-pressed={statusFilter === 'late'}
-                  className={`log-fchip ${statusFilter === 'late' ? 'active-amber' : ''}`}
+                  className={`log-fchip ${statusFilter === 'late' ? 'active-late' : ''}`}
                   onClick={() => setStatusFilter('late')}
                 >
                   Late
@@ -647,7 +643,7 @@ export const GroupPrayerLogView: React.FC<GroupPrayerLogViewProps> = ({ onBack }
               <button
                 type="button"
                 aria-pressed={statusFilter === 'late'}
-                className={`log-fchip ${statusFilter === 'late' ? 'active-amber' : ''}`}
+                className={`log-fchip ${statusFilter === 'late' ? 'active-late' : ''}`}
                 onClick={() => toggleStatusFilter('late')}
               >
                 Late
@@ -1074,8 +1070,8 @@ export const GroupPrayerLogView: React.FC<GroupPrayerLogViewProps> = ({ onBack }
         </div>
       </SheetModal>
 
-      {/* Log Detail SheetModal */}
-      <LogDetailSheetModal
+      {/* Shared Log Detail SheetModal */}
+      <PrayerLogDetailSheet
         item={selectedLog}
         groupName={activeGroup.name}
         groupTimezone={effectiveGroupTimezone}
@@ -1091,275 +1087,5 @@ export const GroupPrayerLogView: React.FC<GroupPrayerLogViewProps> = ({ onBack }
         onClose={() => setSelectedLog(null)}
       />
     </div>
-  );
-};
-
-interface LogDetailSheetModalProps {
-  item: GroupPrayerLogItem | null;
-  groupName: string;
-  groupTimezone: string;
-  viewerTimezone: string;
-  currentUserId: string | null;
-  use24Hour: boolean;
-  nowMs: number;
-  scoringRule: ReturnType<typeof getRuleForPrayer> | null;
-  onClose: () => void;
-}
-
-const LogDetailSheetModal: React.FC<LogDetailSheetModalProps> = ({
-  item,
-  groupName,
-  groupTimezone,
-  viewerTimezone,
-  currentUserId,
-  use24Hour,
-  nowMs,
-  scoringRule,
-  onClose,
-}) => {
-  if (!item) {
-    return (
-      <SheetModal open={false} onClose={onClose} title="Prayer Log">
-        {null}
-      </SheetModal>
-    );
-  }
-
-  const isMe = item.user_id === currentUserId;
-  const effectiveMemberTz = resolveValidTimezone(item.member_timezone, groupTimezone);
-  const shortMemberTz = formatShortTimezoneLabel(effectiveMemberTz) || effectiveMemberTz;
-  const isRemoteTz = isDifferentTimezone(effectiveMemberTz, viewerTimezone);
-  const statusMeta = getTimingStatusMeta(item.timing_status);
-
-  const windowStartFormatted = formatTimeInTimezone(
-    item.window_start,
-    effectiveMemberTz,
-    use24Hour
-  );
-  const windowEndFormatted = formatTimeInTimezone(
-    item.window_end,
-    effectiveMemberTz,
-    use24Hour
-  );
-
-  const prayedInMemberTz = formatTimestampWithOptionalDate(
-    item.prayed_at,
-    effectiveMemberTz,
-    item.prayer_date,
-    use24Hour
-  );
-  const prayedInViewerTz = formatTimestampWithOptionalDate(
-    item.prayed_at,
-    viewerTimezone,
-    item.prayer_date,
-    use24Hour
-  );
-  const loggedInViewerTz = formatTimestampWithOptionalDate(
-    item.logged_at,
-    viewerTimezone,
-    item.prayer_date,
-    use24Hour
-  );
-  const relativeLogged = formatRelativeLoggedAt(item.logged_at, nowMs, viewerTimezone);
-
-  const bar = computeWindowBarMetrics(item, scoringRule);
-  const onTimeCount = Math.max(0, Math.min(5, item.day_on_time_count));
-  const loggedCount = Math.max(onTimeCount, Math.min(5, item.day_logged_count));
-
-  let basePointsNote: string;
-  if (item.timing_status === 'later_day') {
-    basePointsNote = 'Made up after prayer day ended';
-  } else if (item.timing_status === 'late') {
-    basePointsNote = 'Prayed after window closed';
-  } else if (item.in_grace_period) {
-    basePointsNote = bar.graceMinutes
-      ? `Within ${bar.graceMinutes}m grace period`
-      : 'Within grace period';
-  } else {
-    basePointsNote = `${formatElapsedMinutes(item.elapsed_minutes)} into window`;
-  }
-
-  return (
-    <SheetModal
-      open={true}
-      onClose={onClose}
-      title={`${PRAYER_LABELS[item.prayer]} Prayer Log`}
-      subtitle={formatLogDayHeading(item.prayer_date, viewerTimezone, new Date(nowMs))}
-    >
-      <div className="log-detail-stack">
-        {/* Participant Hero */}
-        <div className="log-detail-hero">
-          <div className="log-detail-who">
-            <UserAvatar
-              displayName={item.display_name}
-              avatarUrl={item.avatar_url}
-              size={44}
-              borderVariant={isMe ? 'primary' : 'default'}
-            />
-            <div style={{ minWidth: 0 }}>
-              <div className="log-detail-name-row">
-                <span className="log-detail-name">{item.display_name}</span>
-                {isMe && <span className="log-you-tag">You</span>}
-              </div>
-              <div className="log-detail-tz">
-                <Globe size={12} aria-hidden="true" />
-                <span className="font-mono">{effectiveMemberTz}</span>
-              </div>
-            </div>
-          </div>
-          <span className={`badge ${statusMeta.badgeClass}`}>{statusMeta.label}</span>
-        </div>
-
-        {/* Visual Prayer Window Progress Bar */}
-        <div className="log-detail-window-card">
-          <div className="log-detail-window-head">
-            <span style={{ fontWeight: 700 }}>Prayer Window</span>
-            <span className="font-mono ss-tabular" style={{ color: 'var(--color-on-surface-variant)' }}>
-              {windowStartFormatted} – {windowEndFormatted}
-            </span>
-          </div>
-
-          <div
-            className="log-window-track"
-            role="img"
-            aria-label={`Prayer window from ${windowStartFormatted} to ${windowEndFormatted}, prayed ${statusMeta.label.toLowerCase()}`}
-          >
-            {bar.gracePercent > 0 && (
-              <div
-                className="log-window-grace"
-                style={{ width: `${bar.gracePercent}%` }}
-              />
-            )}
-            <div
-              className={`log-window-pin ${statusMeta.pinClass}`}
-              style={{ left: `${bar.pinPercent}%` }}
-            />
-          </div>
-
-          <div className="log-window-labels ss-tabular">
-            <span>Start {windowStartFormatted}</span>
-            {bar.graceMinutes !== null && (
-              <span
-                style={{
-                  color: item.in_grace_period
-                    ? 'var(--color-primary)'
-                    : 'var(--color-on-surface-variant)',
-                  fontWeight: item.in_grace_period ? 700 : 500,
-                }}
-              >
-                {bar.graceMinutes}m grace
-              </span>
-            )}
-            <span>End {windowEndFormatted}</span>
-          </div>
-        </div>
-
-        {/* Exact Timestamps Grid */}
-        <div className="log-detail-grid">
-          <div className="log-detail-kv">
-            <span className="log-detail-k">Prayed At ({shortMemberTz})</span>
-            <span className="log-detail-v ss-tabular">{prayedInMemberTz}</span>
-            <span className="log-detail-v-sub ss-tabular">
-              {item.timing_status === 'on_time'
-                ? `${formatElapsedMinutes(item.elapsed_minutes)} · ${item.in_grace_period ? 'In grace' : 'On time'}`
-                : item.timing_status === 'late'
-                  ? item.minutes_late != null && item.minutes_late > 0
-                    ? `+${formatMinutesDuration(item.minutes_late)} after window`
-                    : 'After window closed'
-                  : 'After prayer day ended'}
-            </span>
-          </div>
-
-          <div className="log-detail-kv">
-            <span className="log-detail-k">Logged At</span>
-            <span className="log-detail-v ss-tabular">{loggedInViewerTz}</span>
-            <span className="log-detail-v-sub ss-tabular">
-              {item.is_backdated
-                ? `Logged ${formatMinutesDuration(item.logged_delay_minutes)} later`
-                : `${relativeLogged} · Live`}
-            </span>
-          </div>
-        </div>
-
-        {/* Viewer Timezone Equivalent Notice (only when member timezone differs) */}
-        {isRemoteTz && (
-          <div className="log-detail-tz-note">
-            <Globe size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
-            <span>
-              Shown in <strong>{item.display_name}&apos;s local timezone ({effectiveMemberTz})</strong>.
-              Equivalent in your timezone ({viewerTimezone}):{' '}
-              <strong className="ss-tabular">{prayedInViewerTz}</strong>.
-            </span>
-          </div>
-        )}
-
-        {/* Scoring Breakdown */}
-        <div className="log-score-breakdown ss-tabular">
-          <div className="log-score-breakdown-title">Scoring Breakdown ({groupName})</div>
-          <div className="log-score-line">
-            <span className="text-muted">Base points ({basePointsNote})</span>
-            <span style={{ fontWeight: 700 }}>{item.base_points.toLocaleString()} pts</span>
-          </div>
-          <div className="log-score-line">
-            <span className="text-muted">Weekly streak multiplier</span>
-            <span
-              style={{
-                fontWeight: 700,
-                color:
-                  !item.is_late && item.multiplier_pct > 100
-                    ? 'var(--color-secondary)'
-                    : 'inherit',
-              }}
-            >
-              {!item.is_late ? formatMultiplierPct(item.multiplier_pct) : 'Not applied (late)'}
-            </span>
-          </div>
-          <div className="log-score-line total">
-            <span>Points Earned</span>
-            <span>{item.points > 0 ? `+${item.points.toLocaleString()}` : '0'} pts</span>
-          </div>
-        </div>
-
-        {/* Day Progress */}
-        <div className="log-day-progress-card">
-          <div className="log-day-progress-head">
-            <span style={{ fontWeight: 700, fontSize: 13 }}>
-              {item.display_name}&apos;s Day Progress ({loggedCount}/5 prayers logged)
-            </span>
-            {item.day_is_completed ? (
-              <span className="log-perfect-pill ss-tabular">
-                <Sparkles size={10} aria-hidden="true" />
-                Perfect Day
-                {item.day_completion_bonus > 0 ? ` +${item.day_completion_bonus}` : ''}
-              </span>
-            ) : item.day_is_preserved ? (
-              <span className="badge badge-secondary" style={{ fontSize: 11, padding: '2px 8px' }}>
-                Streak Preserved
-              </span>
-            ) : null}
-          </div>
-
-          <div
-            className="log-day-segments"
-            role="img"
-            aria-label={`${onTimeCount} on-time and ${loggedCount} of 5 prayers logged`}
-          >
-            {[0, 1, 2, 3, 4].map((idx) => {
-              let segClass = 'empty';
-              if (idx < onTimeCount) segClass = 'ontime';
-              else if (idx < loggedCount) segClass = 'late';
-              return <span key={idx} className={`log-day-segment ${segClass}`} />;
-            })}
-          </div>
-
-          <div className="log-detail-v-sub ss-tabular">
-            {onTimeCount} on-time · {loggedCount}/5 logged
-            {item.day_is_completed && item.day_completion_bonus > 0
-              ? ` · +${item.day_completion_bonus} day bonus earned`
-              : ''}
-          </div>
-        </div>
-      </div>
-    </SheetModal>
   );
 };

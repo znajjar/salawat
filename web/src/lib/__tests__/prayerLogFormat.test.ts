@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { GroupPrayerLogItem, PrayerScoringRule } from '../../types/api';
 import {
   computeWindowBarMetrics,
+  formatCompactMatrixTime,
   formatElapsedMinutes,
   formatLogDayHeading,
   formatMinutesDuration,
@@ -146,7 +147,7 @@ describe('prayerLogFormat helpers', () => {
     });
     expect(getTimingStatusMeta('late')).toEqual({
       label: 'Late',
-      badgeClass: 'badge-secondary',
+      badgeClass: 'badge-late',
       timeClass: 'log-time-late',
       pinClass: 'log-pin-late',
     });
@@ -156,6 +157,44 @@ describe('prayerLogFormat helpers', () => {
       timeClass: 'log-time-laterday',
       pinClass: 'log-pin-laterday',
     });
+  });
+
+  it('formats compact matrix tile times in 12h and 24h in member local timezone', () => {
+    // 2026-12-23T04:38:00Z -> 05:38 Warsaw / 5:38a
+    const fajrWarsaw = makeLog();
+    expect(formatCompactMatrixTime(fajrWarsaw, 'Asia/Amman', false)).toBe('5:38a');
+    expect(formatCompactMatrixTime(fajrWarsaw, 'Asia/Amman', true)).toBe('05:38');
+
+    // 2026-12-23T12:21:00Z -> 15:21 Amman / 3:21p
+    const dhuhrLate = makeLog({
+      timing_status: 'late',
+      is_late: true,
+      member_timezone: 'Asia/Amman',
+      prayed_at: '2026-12-23T12:21:00Z',
+    });
+    expect(formatCompactMatrixTime(dhuhrLate, 'Asia/Amman', false)).toBe('3:21p');
+    expect(formatCompactMatrixTime(dhuhrLate, 'Asia/Amman', true)).toBe('15:21');
+
+    // Later day made up on next day -> "Next day"
+    const nextDayMakeup = makeLog({
+      prayer_date: '2026-12-23',
+      timing_status: 'later_day',
+      is_late: true,
+      member_timezone: 'Asia/Amman',
+      prayed_at: '2026-12-24T05:06:00Z',
+    });
+    expect(formatCompactMatrixTime(nextDayMakeup, 'Asia/Amman', false)).toBe('Next day');
+    expect(formatCompactMatrixTime(nextDayMakeup, 'Asia/Amman', true)).toBe('Next day');
+
+    // Later day made up multiple days later -> short date "Dec 26"
+    const laterMakeup = makeLog({
+      prayer_date: '2026-12-23',
+      timing_status: 'later_day',
+      is_late: true,
+      member_timezone: 'Asia/Amman',
+      prayed_at: '2026-12-26T05:06:00Z',
+    });
+    expect(formatCompactMatrixTime(laterMakeup, 'Asia/Amman', false)).toBe('Dec 26');
   });
 
   it('computes window bar metrics including grace highlight and post-midnight Isha windows', () => {

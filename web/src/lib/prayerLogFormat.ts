@@ -130,7 +130,7 @@ export function formatLogDayHeading(
 
 export interface TimingStatusMeta {
   label: string;
-  badgeClass: 'badge-primary' | 'badge-secondary' | 'badge-later-day';
+  badgeClass: 'badge-primary' | 'badge-late' | 'badge-later-day';
   timeClass: 'log-time-ontime' | 'log-time-late' | 'log-time-laterday';
   pinClass: 'log-pin-ontime' | 'log-pin-late' | 'log-pin-laterday';
 }
@@ -147,7 +147,7 @@ export function getTimingStatusMeta(status: PrayerLogTimingStatus): TimingStatus
     case 'late':
       return {
         label: 'Late',
-        badgeClass: 'badge-secondary',
+        badgeClass: 'badge-late',
         timeClass: 'log-time-late',
         pinClass: 'log-pin-late',
       };
@@ -159,6 +159,29 @@ export function getTimingStatusMeta(status: PrayerLogTimingStatus): TimingStatus
         pinClass: 'log-pin-laterday',
       };
   }
+}
+
+export function formatCompactMatrixTime(
+  item: Pick<GroupPrayerLogItem, 'prayer_date' | 'prayed_at' | 'timing_status' | 'member_timezone'>,
+  fallbackTimezone: string,
+  use24Hour: boolean
+): string {
+  const tz = resolveValidTimezone(item.member_timezone, fallbackTimezone);
+  if (item.timing_status === 'later_day') {
+    const prayedDateLocal = getIsoDateInTimezone(item.prayed_at, tz);
+    if (prayedDateLocal && prayedDateLocal === shiftDate(item.prayer_date, 1)) {
+      return 'Next day';
+    }
+    if (prayedDateLocal && prayedDateLocal !== item.prayer_date) {
+      return formatShortCalendarDate(prayedDateLocal);
+    }
+    return 'Next day';
+  }
+  const formatted = formatTimeInTimezone(item.prayed_at, tz, use24Hour);
+  if (use24Hour) {
+    return formatted;
+  }
+  return formatted.replace(' AM', 'a').replace(' PM', 'p');
 }
 
 export function formatPrayedTimingLine(

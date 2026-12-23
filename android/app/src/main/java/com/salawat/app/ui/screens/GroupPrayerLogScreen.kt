@@ -2,7 +2,6 @@ package com.salawat.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,9 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -59,10 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -74,19 +67,16 @@ import com.salawat.app.data.GroupMember
 import com.salawat.app.data.GroupPrayerLogItem
 import com.salawat.app.data.GroupPrayerLogSort
 import com.salawat.app.data.PrayerName
-import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.TimingStatus
 import com.salawat.app.data.formatMultiplierPct
-import com.salawat.app.data.formatZoneSummary
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.PrayerLogDetailSheet
+import com.salawat.app.ui.components.TimingStatusPill
 import com.salawat.app.ui.components.UserAvatar
-import com.salawat.app.util.computeWindowBarMetrics
-import com.salawat.app.util.formatBackdatedDelayNote
-import com.salawat.app.util.formatInstantDateTime
+import com.salawat.app.ui.components.timingStatusStyle
 import com.salawat.app.util.formatInstantTime
 import com.salawat.app.util.formatLogDateHeader
 import com.salawat.app.util.formatLogTimingOffset
-import com.salawat.app.util.formatPrayerDateFull
 import com.salawat.app.util.formatPrayerDateShort
 import com.salawat.app.util.formatRelativeLoggedAt
 import com.salawat.app.util.formatShortTimezoneLabel
@@ -265,16 +255,24 @@ fun GroupPrayerLogScreen(
 
             items(items = TimingStatus.entries, key = { "status_${it.apiKey}" }) { status ->
                 val isSelected = filter.status == status
-                val (selectedContainer, selectedLabel) = timingStatusColors(status)
+                val statusStyle = timingStatusStyle(status)
                 FilterChip(
                     selected = isSelected,
                     onClick = { onSelectStatus(if (isSelected) null else status) },
                     label = { Text(text = status.label, maxLines = 1) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = selectedContainer,
-                        selectedLabelColor = selectedLabel,
-                        selectedLeadingIconColor = selectedLabel
-                    )
+                        selectedContainerColor = statusStyle.containerColor,
+                        selectedLabelColor = statusStyle.contentColor,
+                        selectedLeadingIconColor = statusStyle.contentColor
+                    ),
+                    border = if (isSelected && statusStyle.borderColor != null) {
+                        BorderStroke(1.dp, statusStyle.borderColor.copy(alpha = 0.8f))
+                    } else {
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected
+                        )
+                    }
                 )
             }
         }
@@ -620,7 +618,7 @@ fun GroupPrayerLogScreen(
     }
 
     selectedLog?.let { item ->
-        LogDetailSheet(
+        PrayerLogDetailSheet(
             item = item,
             isMe = item.userId == myId,
             scoringRule = group.scoringConfig.ruleFor(item.prayer),
@@ -926,35 +924,6 @@ private fun PrayerLogFeedCard(
     }
 }
 
-@Composable
-private fun TimingStatusPill(status: TimingStatus) {
-    val (bg, fg) = timingStatusColors(status)
-    Surface(
-        color = bg,
-        shape = RoundedCornerShape(6.dp)
-    ) {
-        Text(
-            text = status.label,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = fg,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-
-@Composable
-private fun timingStatusColors(status: TimingStatus): Pair<Color, Color> = when (status) {
-    TimingStatus.ON_TIME ->
-        MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-    TimingStatus.LATE ->
-        MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-    TimingStatus.LATER_DAY ->
-        MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MemberFilterSheet(
@@ -1117,511 +1086,6 @@ private fun MemberFilterSheet(
                 }
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun LogDetailSheet(
-    item: GroupPrayerLogItem,
-    isMe: Boolean,
-    scoringRule: PrayerScoringRule?,
-    viewerTimezone: String,
-    viewerZoneId: ZoneId,
-    fallbackZoneId: ZoneId,
-    use24Hour: Boolean,
-    now: Instant,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val memberZoneId = remember(item.memberTimezone, fallbackZoneId) {
-        safeZoneIdOrDefault(item.memberTimezone, fallbackZoneId)
-    }
-    val differentTz = remember(item.memberTimezone, viewerTimezone) {
-        isDifferentTimezone(item.memberTimezone, viewerTimezone)
-    }
-    val windowStartLocal = remember(item.windowStart, memberZoneId, use24Hour) {
-        formatInstantTime(item.windowStart, memberZoneId, use24Hour)
-    }
-    val windowEndLocal = remember(item.windowEnd, memberZoneId, use24Hour) {
-        formatInstantTime(item.windowEnd, memberZoneId, use24Hour)
-    }
-    val prayedMemberDateTime = remember(item.prayedAt, memberZoneId, use24Hour) {
-        formatInstantDateTime(item.prayedAt, memberZoneId, use24Hour)
-    }
-    val prayedViewerDateTime = remember(item.prayedAt, viewerZoneId, use24Hour) {
-        formatInstantDateTime(item.prayedAt, viewerZoneId, use24Hour)
-    }
-    val loggedViewerDateTime = remember(item.loggedAt, viewerZoneId, use24Hour) {
-        formatInstantDateTime(item.loggedAt, viewerZoneId, use24Hour)
-    }
-    val relativeLogged = remember(item.loggedAt, now, viewerZoneId) {
-        formatRelativeLoggedAt(item.loggedAt, now, viewerZoneId)
-    }
-    val timingOffset = remember(item) { formatLogTimingOffset(item) }
-    val barMetrics = remember(item, scoringRule) {
-        computeWindowBarMetrics(item, scoringRule)
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Header: Member + Prayer + 3-tier status
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                UserAvatar(
-                    displayName = item.displayName,
-                    avatarUrl = item.avatarUrl,
-                    size = 44.dp,
-                    borderColor = if (isMe) MaterialTheme.colorScheme.primary else null
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = item.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (isMe) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    text = "You",
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = "${item.prayer.label} \u00B7 ${formatPrayerDateFull(item.prayerDate)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                TimingStatusPill(status = item.timingStatus)
-            }
-
-            // Visual Prayer Window Bar
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Prayer Window",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (item.inGracePeriod) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Grace Period",
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                            Text(
-                                text = timingOffset,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = when (item.timingStatus) {
-                                    TimingStatus.ON_TIME -> MaterialTheme.colorScheme.primary
-                                    TimingStatus.LATE -> MaterialTheme.colorScheme.secondary
-                                    TimingStatus.LATER_DAY -> MaterialTheme.colorScheme.error
-                                }
-                            )
-                        }
-                    }
-
-                    PrayerWindowBar(
-                        metrics = barMetrics,
-                        timingStatus = item.timingStatus,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = windowStartLocal,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (barMetrics.graceMinutes != null) {
-                            Text(
-                                text = "Grace ${barMetrics.graceMinutes}m",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Text(
-                            text = if (barMetrics.isLate) {
-                                "$windowEndLocal \u00B7 ${item.timingStatus.label}"
-                            } else {
-                                windowEndLocal
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Timing Details (Prayed time in member tz + viewer equivalent if different + logged time + calm backdate hint)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Timestamps",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    DetailKeyValueRow(
-                        label = "Prayed at",
-                        value = prayedMemberDateTime,
-                        secondary = formatZoneSummary(memberZoneId.id)
-                    )
-                    if (differentTz) {
-                        DetailKeyValueRow(
-                            label = "Your local time",
-                            value = prayedViewerDateTime,
-                            secondary = formatZoneSummary(viewerZoneId.id)
-                        )
-                    }
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    )
-                    DetailKeyValueRow(
-                        label = "Logged at",
-                        value = if (relativeLogged.isNotEmpty()) {
-                            "$loggedViewerDateTime ($relativeLogged)"
-                        } else {
-                            loggedViewerDateTime
-                        }
-                    )
-                    if (item.isBackdated) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = formatBackdatedDelayNote(item.loggedDelayMinutes),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Scoring Breakdown
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Scoring Breakdown",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "+${formatLogNumber(item.points)} pts",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    DetailKeyValueRow(
-                        label = "Base points",
-                        value = "${formatLogNumber(item.basePoints)} pts"
-                    )
-                    DetailKeyValueRow(
-                        label = "Weekly streak multiplier",
-                        value = formatMultiplierPct(item.multiplierPct)
-                    )
-                    if (item.multiplierPct > 100 && item.basePoints > 0) {
-                        Text(
-                            text = "${formatLogNumber(item.basePoints)} \u00D7 ${formatMultiplierPct(item.multiplierPct)} = +${formatLogNumber(item.points)} pts",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Day Progress & Day-Completion Bonus
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Day Progress (${formatPrayerDateShort(item.prayerDate)})",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${item.dayLoggedCount}/5 prayers",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Text(
-                        text = "${item.dayLoggedCount} of 5 prayers logged \u00B7 ${item.dayOnTimeCount} on-time",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (item.dayIsCompleted) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            val bonusText = if (item.dayCompletionBonus > 0) {
-                                "5/5 Complete \u00B7 +${formatLogNumber(item.dayCompletionBonus)} day bonus \u2605"
-                            } else {
-                                "5/5 Complete \u2605"
-                            }
-                            Text(
-                                text = bonusText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                        if (item.dayCompletionBonus > 0) {
-                            Text(
-                                text = "Awarded once per completed day and included in monthly standings totals.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else if (item.dayIsPreserved) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = "Streak preserved (5/5 same-day)",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailKeyValueRow(
-    label: String,
-    value: String,
-    secondary: String? = null
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(end = 12.dp)
-        )
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.End
-            )
-            if (!secondary.isNullOrBlank()) {
-                Text(
-                    text = secondary,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PrayerWindowBar(
-    metrics: com.salawat.app.util.PrayerWindowBarMetrics,
-    timingStatus: TimingStatus,
-    modifier: Modifier = Modifier
-) {
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val graceColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-    val onTimeColor = MaterialTheme.colorScheme.primary
-    val lateTrackColor = when (timingStatus) {
-        TimingStatus.LATER_DAY -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.secondaryContainer
-    }
-    val markerColor = when (timingStatus) {
-        TimingStatus.ON_TIME -> MaterialTheme.colorScheme.primary
-        TimingStatus.LATE -> MaterialTheme.colorScheme.secondary
-        TimingStatus.LATER_DAY -> MaterialTheme.colorScheme.error
-    }
-    val ringColor = MaterialTheme.colorScheme.surface
-    val dividerColor = MaterialTheme.colorScheme.outline
-
-    Canvas(modifier = modifier) {
-        val barHeight = 10.dp.toPx()
-        val cy = size.height / 2f
-        val top = cy - barHeight / 2f
-        val corner = CornerRadius(barHeight / 2f, barHeight / 2f)
-        val totalWidth = size.width
-        val windowEndX = totalWidth * metrics.windowEndFraction
-
-        // Base window track
-        drawRoundRect(
-            color = trackColor,
-            topLeft = Offset(0f, top),
-            size = Size(windowEndX, barHeight),
-            cornerRadius = corner
-        )
-
-        // Grace zone overlay
-        if (metrics.graceFraction > 0f) {
-            val graceWidth = (totalWidth * metrics.graceFraction).coerceIn(0f, windowEndX)
-            drawRoundRect(
-                color = graceColor,
-                topLeft = Offset(0f, top),
-                size = Size(graceWidth, barHeight),
-                cornerRadius = corner
-            )
-        }
-
-        if (!metrics.isLate) {
-            val fillWidth = (totalWidth * metrics.markerFraction).coerceIn(barHeight, windowEndX)
-            drawRoundRect(
-                color = onTimeColor.copy(alpha = 0.55f),
-                topLeft = Offset(0f, top),
-                size = Size(fillWidth, barHeight),
-                cornerRadius = corner
-            )
-        } else {
-            // Late extension zone after window end
-            val lateStartX = windowEndX + 2.dp.toPx()
-            val lateWidth = (totalWidth - lateStartX).coerceAtLeast(0f)
-            if (lateWidth > 0f) {
-                drawRoundRect(
-                    color = lateTrackColor,
-                    topLeft = Offset(lateStartX, top),
-                    size = Size(lateWidth, barHeight),
-                    cornerRadius = corner
-                )
-            }
-            // Subtle vertical divider at window_end
-            drawLine(
-                color = dividerColor,
-                start = Offset(windowEndX, top - 3.dp.toPx()),
-                end = Offset(windowEndX, top + barHeight + 3.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx()
-            )
-        }
-
-        // Prayed-at marker dot
-        val markerRadius = 7.dp.toPx()
-        val markerX = (totalWidth * metrics.markerFraction).coerceIn(markerRadius, totalWidth - markerRadius)
-        drawCircle(
-            color = ringColor,
-            radius = markerRadius + 2.dp.toPx(),
-            center = Offset(markerX, cy)
-        )
-        drawCircle(
-            color = markerColor,
-            radius = markerRadius,
-            center = Offset(markerX, cy)
-        )
     }
 }
 

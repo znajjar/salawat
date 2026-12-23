@@ -771,7 +771,10 @@ data class LeaderboardEntry(
     val weeklyMultiplier: Double = 1.0,
     val weeklyMultiplierPct: Int = 100,
     val completedDaysCount: Int = 0,
-    val dayCompletionBonusPoints: Int = 0
+    val dayCompletionBonusPoints: Int = 0,
+    val memberTimezone: String? = null,
+    val todayPrayerDate: String? = null,
+    val todayPrayers: List<GroupPrayerLogItem> = emptyList()
 ) {
     companion object {
         fun fromJson(e: JSONObject): LeaderboardEntry {
@@ -792,6 +795,18 @@ data class LeaderboardEntry(
                 100
             }
             val mult = rawMult ?: (multPct / 100.0)
+            val todayPrayersArr = e.optJSONArray("today_prayers")
+            val todayPrayers = if (todayPrayersArr != null) {
+                buildList {
+                    for (i in 0 until todayPrayersArr.length()) {
+                        todayPrayersArr.optJSONObject(i)?.let { itemJson ->
+                            add(GroupPrayerLogItem.fromJson(itemJson))
+                        }
+                    }
+                }
+            } else {
+                emptyList()
+            }
             return LeaderboardEntry(
                 rank = e.getInt("rank"),
                 userId = e.getString("user_id"),
@@ -810,7 +825,10 @@ data class LeaderboardEntry(
                 weeklyMultiplier = mult,
                 weeklyMultiplierPct = multPct,
                 completedDaysCount = e.optInt("completed_days_count", 0),
-                dayCompletionBonusPoints = e.optInt("day_completion_bonus_points", 0)
+                dayCompletionBonusPoints = e.optInt("day_completion_bonus_points", 0),
+                memberTimezone = optJsonString(e, "member_timezone"),
+                todayPrayerDate = optJsonString(e, "today_prayer_date"),
+                todayPrayers = todayPrayers
             )
         }
     }

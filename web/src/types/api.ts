@@ -368,6 +368,9 @@ export interface LeaderboardEntryDto {
   weekly_multiplier_pct?: number;
   completed_days_count?: number;
   day_completion_bonus_points?: number;
+  member_timezone?: string | null;
+  today_prayer_date?: string | null;
+  today_prayers?: GroupPrayerLogItem[];
 }
 
 export interface LeaderboardResponse {

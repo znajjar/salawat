@@ -72,6 +72,74 @@
   --color-active-prayer-border: rgba(15, 107, 86, 0.5);
   --color-active-prayer-glow: rgba(15, 107, 86, 0.10);
 
+  /* Neutral Cool Slate-Grey Tokens for Late Prayers — Light Mode (WCAG AAA, zero amber cast) */
+  --late-bg: #DCE2E6;
+  --late-border: #76848C;
+  --late-fg: #1E282D;
+  --late-pin: #5A676E;
+  --gold-tile-late-bg: #D8E0E4;
+  --gold-tile-late-border: #6A7880;
+  --gold-tile-late-fg: #1B2429;
+
+  /* Base Leaderboard Matrix Tile & Monthly Bonus Tokens — Light Mode */
+  --tile-ontime-bg: var(--color-primary-container);
+  --tile-ontime-border: rgba(15, 107, 86, 0.22);
+  --tile-decay-bg: rgba(167, 242, 217, 0.56);
+  --tile-decay-border: rgba(15, 107, 86, 0.28);
+  --tile-late-bg: var(--late-bg);
+  --tile-late-border: var(--late-border);
+  --tile-later-bg: var(--color-error-container);
+  --tile-later-border: rgba(179, 38, 30, 0.30);
+  --tile-empty-bg: var(--color-surface-container-low);
+  --tile-empty-border: var(--color-outline-variant);
+  --tile-month-bg: var(--color-surface-container-low);
+  --tile-month-border: var(--color-outline-variant);
+  --tile-month-pts: var(--color-primary);
+  --bonus-pill-bg: rgba(255, 229, 180, 0.55);
+  --bonus-pill-border: rgba(197, 147, 44, 0.44);
+  --bonus-pill-fg: var(--color-on-secondary-container);
+
+  /* Golden #1 Leader Card Tokens — Light Mode (100% Warm Gold Chrome, Zero Teal, WCAG AA/AAA) */
+  --gold-card-bg: linear-gradient(150deg, #FFFBF0 0%, #FFF2D1 56%, #FCE7B5 100%);
+  --gold-card-border: rgba(186, 134, 28, 0.52);
+  --gold-card-shadow: 0 6px 22px rgba(186, 134, 28, 0.14), 0 1px 3px rgba(112, 76, 8, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --gold-card-divider: rgba(176, 126, 24, 0.22);
+  --gold-text-primary: #241700;
+  --gold-text-secondary: #5E4412;
+  --gold-points-color: #8A5E08;
+  --gold-rank-bg: linear-gradient(135deg, #F0C663 0%, #DCA435 100%);
+  --gold-rank-fg: #281900;
+  --gold-rank-border: rgba(154, 108, 14, 0.45);
+  --gold-eyebrow-bg: rgba(197, 147, 44, 0.16);
+  --gold-eyebrow-border: rgba(186, 134, 28, 0.36);
+  --gold-eyebrow-fg: #6E4A06;
+  --gold-streak-bg: rgba(235, 180, 52, 0.30);
+  --gold-streak-border: rgba(176, 122, 16, 0.48);
+  --gold-streak-fg: #4D3200;
+  --gold-tile-ontime-bg: #F8D47C;
+  --gold-tile-ontime-border: rgba(176, 122, 16, 0.58);
+  --gold-tile-ontime-fg: #2B1B00;
+  --gold-tile-decay-bg: rgba(248, 212, 124, 0.62);
+  --gold-tile-decay-border: rgba(176, 122, 16, 0.42);
+  --gold-tile-later-bg: #F9D4D1;
+  --gold-tile-later-border: rgba(179, 38, 30, 0.38);
+  --gold-tile-empty-bg: rgba(255, 255, 255, 0.64);
+  --gold-tile-empty-border: rgba(162, 118, 28, 0.42);
+  --gold-tile-empty-fg: #7A5C22;
+  --gold-tile-month-bg: rgba(255, 255, 255, 0.64);
+  --gold-tile-month-border: rgba(176, 126, 24, 0.36);
+  --gold-mult-bg: rgba(197, 147, 44, 0.20);
+  --gold-mult-border: rgba(168, 118, 20, 0.44);
+  --gold-mult-fg: #4D3300;
+  --gold-bonus-bg: rgba(255, 255, 255, 0.68);
+  --gold-bonus-border: rgba(176, 126, 24, 0.44);
+  --gold-bonus-fg: #6E4A06;
+
+  /* Golden #1 Card-Spanning Satin Ambient Shine — Light Mode (2-layer, closest-side, zero ripple) */
+  --card-shine-glow: radial-gradient(circle closest-side at center, rgba(255, 255, 250, 0.84) 0%, rgba(255, 224, 128, 0.40) 26%, rgba(228, 170, 44, 0.18) 54%, rgba(210, 148, 24, 0.05) 76%, transparent 95%);
+  --card-shine-rays: conic-gradient(from 18deg, transparent 0deg, rgba(255, 253, 240, 0.62) 44deg, rgba(228, 170, 40, 0.15) 84deg, transparent 126deg, transparent 180deg, rgba(255, 250, 226, 0.50) 228deg, rgba(220, 162, 34, 0.13) 270deg, transparent 314deg, transparent 360deg);
+  --gold-avatar-halo: 0 0 12px rgba(212, 152, 28, 0.30);
+
   --glass-bg: rgba(246, 250, 248, 0.82);
   --glass-surface: rgba(255, 255, 255, 0.78);
   --glass-border: rgba(20, 30, 27, 0.09);
@@ -124,6 +192,74 @@
   --color-me-surface: rgba(0, 81, 64, 0.45);
   --color-active-prayer-border: rgba(108, 217, 188, 0.55);
   --color-active-prayer-glow: rgba(108, 217, 188, 0.12);
+
+  /* Neutral Cool Slate-Grey Tokens for Late Prayers — Dark Mode (WCAG AAA, zero amber cast) */
+  --late-bg: #343C40;
+  --late-border: #7F8E96;
+  --late-fg: #E7EEF2;
+  --late-pin: #9BAAB2;
+  --gold-tile-late-bg: #374046;
+  --gold-tile-late-border: #8B9BA4;
+  --gold-tile-late-fg: #EEF4F7;
+
+  /* Base Leaderboard Matrix Tile & Monthly Bonus Tokens — Dark Mode */
+  --tile-ontime-bg: var(--color-primary-container);
+  --tile-ontime-border: rgba(108, 217, 188, 0.22);
+  --tile-decay-bg: rgba(0, 81, 64, 0.62);
+  --tile-decay-border: rgba(108, 217, 188, 0.28);
+  --tile-late-bg: var(--late-bg);
+  --tile-late-border: var(--late-border);
+  --tile-later-bg: var(--color-error-container);
+  --tile-later-border: rgba(242, 184, 181, 0.34);
+  --tile-empty-bg: var(--color-surface-container-low);
+  --tile-empty-border: var(--color-outline-variant);
+  --tile-month-bg: var(--color-surface-container-high);
+  --tile-month-border: var(--color-outline-variant);
+  --tile-month-pts: var(--color-primary);
+  --bonus-pill-bg: rgba(91, 67, 0, 0.62);
+  --bonus-pill-border: rgba(233, 186, 88, 0.42);
+  --bonus-pill-fg: #FFE5B4;
+
+  /* Golden #1 Leader Card Tokens — Dark Mode (100% Warm Gold Chrome, Zero Teal, WCAG AA/AAA) */
+  --gold-card-bg: linear-gradient(152deg, #352810 0%, #281F0D 54%, #1E170B 100%);
+  --gold-card-border: rgba(233, 186, 88, 0.54);
+  --gold-card-shadow: 0 8px 28px rgba(0, 0, 0, 0.42), 0 0 22px rgba(233, 186, 88, 0.09), inset 0 1px 0 rgba(255, 229, 180, 0.22);
+  --gold-card-divider: rgba(233, 186, 88, 0.22);
+  --gold-text-primary: #FDF4E1;
+  --gold-text-secondary: #D8C49B;
+  --gold-points-color: #F4C868;
+  --gold-rank-bg: linear-gradient(135deg, #F4CA6C 0%, #D49C2F 100%);
+  --gold-rank-fg: #2A1C00;
+  --gold-rank-border: rgba(255, 229, 180, 0.36);
+  --gold-eyebrow-bg: rgba(233, 186, 88, 0.16);
+  --gold-eyebrow-border: rgba(233, 186, 88, 0.38);
+  --gold-eyebrow-fg: #FFE4AC;
+  --gold-streak-bg: rgba(233, 186, 88, 0.22);
+  --gold-streak-border: rgba(233, 186, 88, 0.48);
+  --gold-streak-fg: #FFE6AE;
+  --gold-tile-ontime-bg: #5E4409;
+  --gold-tile-ontime-border: rgba(244, 200, 104, 0.64);
+  --gold-tile-ontime-fg: #FFF3CF;
+  --gold-tile-decay-bg: rgba(94, 68, 9, 0.62);
+  --gold-tile-decay-border: rgba(233, 186, 88, 0.44);
+  --gold-tile-later-bg: #8C1D18;
+  --gold-tile-later-border: rgba(242, 184, 181, 0.48);
+  --gold-tile-empty-bg: rgba(255, 229, 180, 0.06);
+  --gold-tile-empty-border: rgba(233, 186, 88, 0.34);
+  --gold-tile-empty-fg: #BCA679;
+  --gold-tile-month-bg: rgba(255, 229, 180, 0.08);
+  --gold-tile-month-border: rgba(233, 186, 88, 0.34);
+  --gold-mult-bg: rgba(233, 186, 88, 0.22);
+  --gold-mult-border: rgba(233, 186, 88, 0.45);
+  --gold-mult-fg: #FFE8B8;
+  --gold-bonus-bg: rgba(233, 186, 88, 0.18);
+  --gold-bonus-border: rgba(233, 186, 88, 0.44);
+  --gold-bonus-fg: #FFE5B4;
+
+  /* Golden #1 Card-Spanning Satin Ambient Shine — Dark Mode (2-layer, closest-side, zero ripple) */
+  --card-shine-glow: radial-gradient(circle closest-side at center, rgba(255, 224, 138, 0.30) 0%, rgba(233, 186, 88, 0.17) 26%, rgba(212, 158, 52, 0.08) 54%, rgba(212, 158, 52, 0.02) 76%, transparent 95%);
+  --card-shine-rays: conic-gradient(from 18deg, transparent 0deg, rgba(255, 232, 166, 0.16) 44deg, rgba(244, 200, 104, 0.08) 82deg, transparent 122deg, transparent 178deg, rgba(255, 226, 152, 0.13) 226deg, rgba(233, 186, 88, 0.06) 268deg, transparent 312deg, transparent 360deg);
+  --gold-avatar-halo: 0 0 14px rgba(233, 186, 88, 0.32);
 
   --glass-bg: rgba(15, 21, 19, 0.80);
   --glass-surface: rgba(23, 30, 27, 0.82);

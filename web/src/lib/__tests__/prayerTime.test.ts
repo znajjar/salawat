@@ -4,6 +4,8 @@ import {
   evaluatePrayerLogTiming,
   formatElapsedAfterStart,
   formatHourMinute,
+  formatMonthHeading,
+  formatShortMonthHeading,
   formatTimeInTimezone,
   formatTimeUntilIso,
   getActivePrayerWindow,
@@ -124,6 +126,9 @@ describe('date, time, active window, and group-agnostic timing helpers', () => {
     expect(shiftDate('2026-01-01', -1)).toBe('2025-12-31');
     expect(shiftMonth('2026-12', 1)).toBe('2027-01');
     expect(shiftMonth('2026-01', -1)).toBe('2025-12');
+    expect(formatMonthHeading('2026-11')).toBe('November 2026');
+    expect(formatShortMonthHeading('2026-11')).toBe('Nov 2026');
+    expect(formatShortMonthHeading('2026-12')).toBe('Dec 2026');
   });
 
   it('formats ISO instants in target timezone as 24h or 12h time', () => {

@@ -54,6 +54,7 @@ fun UserAvatar(
     size: Dp = 44.dp,
     showEditBadge: Boolean = false,
     borderColor: Color? = null,
+    borderWidth: Dp = 1.5.dp,
     onClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -95,7 +96,7 @@ fun UserAvatar(
                 .clip(CircleShape),
             shape = CircleShape,
             color = if (bitmap != null) MaterialTheme.colorScheme.surfaceVariant else fallbackBg,
-            border = BorderStroke(1.5.dp, resolvedBorder)
+            border = BorderStroke(borderWidth, resolvedBorder)
         ) {
             val loaded = bitmap
             if (loaded != null) {
