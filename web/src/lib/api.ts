@@ -6,6 +6,8 @@ import type {
   DailyScheduleResponse,
   DeletePrayerLogResponse,
   GroupDetailDto,
+  GroupPrayerLogsQuery,
+  GroupPrayerLogsResponse,
   GroupScoringConfig,
   GroupSummaryDto,
   HandoffCompleteResponse,
@@ -289,6 +291,28 @@ export class ApiClient {
     return this.request('GET', `/api/groups/${encodeURIComponent(groupId)}/leaderboard${q}`, {
       auth: true,
     });
+  }
+
+  getGroupLeaderboardLogs(
+    groupId: string,
+    params: GroupPrayerLogsQuery = {}
+  ): Promise<GroupPrayerLogsResponse> {
+    const search = new URLSearchParams();
+    if (params.month) search.set('month', params.month);
+    if (params.date) search.set('date', params.date);
+    if (params.user_id) search.set('user_id', params.user_id);
+    if (params.prayer) search.set('prayer', params.prayer);
+    if (params.status) search.set('status', params.status);
+    if (params.sort) search.set('sort', params.sort);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    const suffix = qs ? `?${qs}` : '';
+    return this.request(
+      'GET',
+      `/api/groups/${encodeURIComponent(groupId)}/leaderboard/logs${suffix}`,
+      { auth: true }
+    );
   }
 
   // --- Transport ---

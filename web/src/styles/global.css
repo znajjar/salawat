@@ -351,6 +351,11 @@ a {
   color: var(--color-on-secondary-container);
 }
 
+.badge-later-day {
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+}
+
 .badge-solid {
   background: var(--color-primary);
   color: var(--color-on-primary);

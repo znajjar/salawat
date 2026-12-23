@@ -141,6 +141,7 @@ export interface AppContextValue {
   pendingInviteCode: string | null;
   activeTab: MainTab;
   showGroupSettings: boolean;
+  showGroupPrayerLog: boolean;
   showAvatarStudio: boolean;
   savingAvatar: boolean;
   themeMode: ThemeMode;
@@ -168,6 +169,8 @@ export interface AppContextValue {
   selectTab: (tab: MainTab) => void;
   openGroupSettings: () => void;
   closeGroupSettings: () => void;
+  openGroupPrayerLog: () => void;
+  closeGroupPrayerLog: () => void;
   openAvatarStudio: () => void;
   closeAvatarStudio: () => void;
   openInstallGuide: () => void;
@@ -312,6 +315,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [activeTab, setActiveTab] = useState<MainTab>(initialRoute.tab);
   const [showGroupSettings, setShowGroupSettings] = useState(false);
+  const [showGroupPrayerLog, setShowGroupPrayerLog] = useState(false);
   const [showAvatarStudio, setShowAvatarStudio] = useState(false);
   const [savingAvatar, setSavingAvatar] = useState(false);
 
@@ -403,6 +407,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLeaderboard(null);
     setLatestInvite(null);
     setShowGroupSettings(false);
+    setShowGroupPrayerLog(false);
     setShowAvatarStudio(false);
     setPendingTimePickerRequest(null);
     setRemindersEnabled(false);
@@ -579,6 +584,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recoveringGroupIdRef.current = removedGroupId;
       try {
         setShowGroupSettings(false);
+        setShowGroupPrayerLog(false);
         setLatestInvite(null);
 
         let updatedGroups: GroupSummaryDto[];
@@ -670,6 +676,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedMonth(month);
         setLatestInvite(null);
         setShowGroupSettings(false);
+        setShowGroupPrayerLog(false);
         setLeaderboard((prev) => (prev?.group_id === group.id ? prev : null));
         if (!silent) setIsLoading(false);
 
@@ -714,6 +721,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveGroup(group);
         setSelectedMonth(month);
         setShowGroupSettings(false);
+        setShowGroupPrayerLog(false);
         setActiveTab('leaderboard');
         setLatestInvite(null);
         setIsLoading(false);
@@ -1287,6 +1295,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (tab: MainTab) => {
       setActiveTab(tab);
       setShowGroupSettings(false);
+      setShowGroupPrayerLog(false);
       if (tab === 'today') {
         void loadSchedule(selectedDate, true);
       } else if (tab === 'leaderboard') {
@@ -1316,12 +1325,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const openGroupSettings = useCallback(() => {
     if (!activeGroup) return;
+    setShowGroupPrayerLog(false);
     setShowGroupSettings(true);
     void refreshActiveGroup();
   }, [activeGroup, refreshActiveGroup]);
 
   const closeGroupSettings = useCallback(() => {
     setShowGroupSettings(false);
+  }, []);
+
+  const openGroupPrayerLog = useCallback(() => {
+    if (!activeGroup) return;
+    setShowGroupSettings(false);
+    setShowGroupPrayerLog(true);
+    void refreshActiveGroup();
+  }, [activeGroup, refreshActiveGroup]);
+
+  const closeGroupPrayerLog = useCallback(() => {
+    setShowGroupPrayerLog(false);
   }, []);
 
   const leaveGroup = useCallback(async (): Promise<boolean> => {
@@ -1332,6 +1353,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await api.leaveGroup(groupId);
       setShowGroupSettings(false);
+      setShowGroupPrayerLog(false);
       setLatestInvite(null);
 
       let updatedGroups: GroupSummaryDto[];
@@ -1410,6 +1432,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveGroup(group);
         setSelectedMonth(month);
         setShowGroupSettings(false);
+        setShowGroupPrayerLog(false);
         setActiveTab('leaderboard');
         setLatestInvite(null);
         setIsLoading(false);
@@ -1878,6 +1901,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (data.type !== 'SALAWAT_NOTIFICATION_CLICK') return;
       setActiveTab('today');
       setShowGroupSettings(false);
+      setShowGroupPrayerLog(false);
       setShowAvatarStudio(false);
 
       const targetDate =
@@ -2196,6 +2220,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingInviteCode,
       activeTab,
       showGroupSettings,
+      showGroupPrayerLog,
       showAvatarStudio,
       savingAvatar,
       themeMode,
@@ -2222,6 +2247,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectTab,
       openGroupSettings,
       closeGroupSettings,
+      openGroupPrayerLog,
+      closeGroupPrayerLog,
       openAvatarStudio: () => {
         if (currentUser) setShowAvatarStudio(true);
       },
@@ -2285,6 +2312,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changeDate,
       changeMonth,
       clearAuthCallbackRoute,
+      closeGroupPrayerLog,
       closeGroupSettings,
       completeSessionFromToken,
       completeSessionFromTokens,
@@ -2314,6 +2342,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       myLocation,
       notificationPermission,
       openGroup,
+      openGroupPrayerLog,
       openGroupSettings,
       pendingInviteCode,
       pendingTimePickerRequest,
@@ -2348,6 +2377,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setThemeMode,
       setTimeFormatMode,
       showAvatarStudio,
+      showGroupPrayerLog,
       showGroupSettings,
       showToast,
       signInDev,

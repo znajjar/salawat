@@ -832,6 +832,164 @@ data class LeaderboardResponse(
     val entries: List<LeaderboardEntry>
 )
 
+enum class TimingStatus(val apiKey: String, val label: String) {
+    ON_TIME("on_time", "On Time"),
+    LATE("late", "Late"),
+    LATER_DAY("later_day", "Later Day");
+
+    companion object {
+        fun fromApi(value: String): TimingStatus =
+            entries.firstOrNull { it.apiKey.equals(value, ignoreCase = true) } ?: ON_TIME
+    }
+}
+
+enum class GroupPrayerLogSort(val apiKey: String, val label: String) {
+    RECENT("recent", "Recent"),
+    PRAYER_TIME("prayer_time", "Prayer Time");
+
+    companion object {
+        fun fromApi(value: String): GroupPrayerLogSort =
+            entries.firstOrNull { it.apiKey.equals(value, ignoreCase = true) } ?: RECENT
+    }
+}
+
+data class GroupPrayerLogsSummary(
+    val totalLogs: Int = 0,
+    val onTimeCount: Int = 0,
+    val lateCount: Int = 0,
+    val laterDayCount: Int = 0,
+    val totalPrayerPoints: Int = 0,
+    val completedDaysCount: Int = 0,
+    val dayCompletionBonusPoints: Int = 0
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): GroupPrayerLogsSummary = GroupPrayerLogsSummary(
+            totalLogs = obj.optInt("total_logs", 0),
+            onTimeCount = obj.optInt("on_time_count", 0),
+            lateCount = obj.optInt("late_count", 0),
+            laterDayCount = obj.optInt("later_day_count", 0),
+            totalPrayerPoints = obj.optInt("total_prayer_points", 0),
+            completedDaysCount = obj.optInt("completed_days_count", 0),
+            dayCompletionBonusPoints = obj.optInt("day_completion_bonus_points", 0)
+        )
+    }
+}
+
+data class GroupPrayerLogItem(
+    val id: String,
+    val userId: String,
+    val displayName: String,
+    val avatarUrl: String? = null,
+    val role: String,
+    val memberTimezone: String? = null,
+    val prayerDate: String,
+    val prayer: PrayerName,
+    val prayedAt: String,
+    val loggedAt: String,
+    val windowStart: String,
+    val windowEnd: String,
+    val isLate: Boolean,
+    val timingStatus: TimingStatus,
+    val elapsedMinutes: Int = 0,
+    val inGracePeriod: Boolean = false,
+    val minutesLate: Int? = null,
+    val loggedDelayMinutes: Int = 0,
+    val isBackdated: Boolean = false,
+    val basePoints: Int = 0,
+    val multiplierPct: Int = 100,
+    val points: Int = 0,
+    val dayLoggedCount: Int = 0,
+    val dayOnTimeCount: Int = 0,
+    val dayIsCompleted: Boolean = false,
+    val dayIsPreserved: Boolean = false,
+    val dayCompletionBonus: Int = 0
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): GroupPrayerLogItem {
+            val isLate = obj.optBoolean("is_late", false)
+            val rawStatus = optJsonString(obj, "timing_status")
+            val timingStatus = if (rawStatus != null) {
+                TimingStatus.fromApi(rawStatus)
+            } else if (isLate) {
+                TimingStatus.LATE
+            } else {
+                TimingStatus.ON_TIME
+            }
+            val minutesLate = if (obj.has("minutes_late") && !obj.isNull("minutes_late")) {
+                obj.optInt("minutes_late")
+            } else {
+                null
+            }
+            return GroupPrayerLogItem(
+                id = obj.getString("id"),
+                userId = obj.getString("user_id"),
+                displayName = obj.getString("display_name"),
+                avatarUrl = optJsonString(obj, "avatar_url"),
+                role = obj.optString("role", "member"),
+                memberTimezone = optJsonString(obj, "member_timezone"),
+                prayerDate = obj.getString("prayer_date"),
+                prayer = PrayerName.fromApi(obj.getString("prayer")),
+                prayedAt = obj.getString("prayed_at"),
+                loggedAt = obj.getString("logged_at"),
+                windowStart = obj.getString("window_start"),
+                windowEnd = obj.getString("window_end"),
+                isLate = isLate,
+                timingStatus = timingStatus,
+                elapsedMinutes = obj.optInt("elapsed_minutes", 0),
+                inGracePeriod = obj.optBoolean("in_grace_period", false),
+                minutesLate = minutesLate,
+                loggedDelayMinutes = obj.optInt("logged_delay_minutes", 0),
+                isBackdated = obj.optBoolean("is_backdated", false),
+                basePoints = obj.optInt("base_points", 0),
+                multiplierPct = obj.optInt("multiplier_pct", 100),
+                points = obj.optInt("points", 0),
+                dayLoggedCount = obj.optInt("day_logged_count", 0),
+                dayOnTimeCount = obj.optInt("day_on_time_count", 0),
+                dayIsCompleted = obj.optBoolean("day_is_completed", false),
+                dayIsPreserved = obj.optBoolean("day_is_preserved", false),
+                dayCompletionBonus = obj.optInt("day_completion_bonus", 0)
+            )
+        }
+    }
+}
+
+data class GroupPrayerLogsResponse(
+    val groupId: String,
+    val month: String,
+    val timezone: String,
+    val isMonthComplete: Boolean,
+    val sort: GroupPrayerLogSort,
+    val summary: GroupPrayerLogsSummary,
+    val items: List<GroupPrayerLogItem>,
+    val nextCursor: String? = null,
+    val hasMore: Boolean = false
+) {
+    companion object {
+        fun fromJson(json: JSONObject): GroupPrayerLogsResponse {
+            val summaryObj = json.optJSONObject("summary") ?: JSONObject()
+            val itemsArr = json.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until itemsArr.length()) {
+                    add(GroupPrayerLogItem.fromJson(itemsArr.getJSONObject(i)))
+                }
+            }
+            return GroupPrayerLogsResponse(
+                groupId = json.getString("group_id"),
+                month = json.getString("month"),
+                timezone = json.getString("timezone"),
+                isMonthComplete = json.optBoolean("is_month_complete", false),
+                sort = GroupPrayerLogSort.fromApi(
+                    json.optString("sort", GroupPrayerLogSort.RECENT.apiKey)
+                ),
+                summary = GroupPrayerLogsSummary.fromJson(summaryObj),
+                items = items,
+                nextCursor = optJsonString(json, "next_cursor"),
+                hasMore = json.optBoolean("has_more", false)
+            )
+        }
+    }
+}
+
 /**
  * Mirrors the Rust backend scoring logic for live preview in the Admin scoring editor.
  */

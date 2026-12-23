@@ -130,6 +130,10 @@ pub fn build_router(state: AppState) -> Router {
             "/groups/{group_id}/leaderboard",
             get(leaderboard::get_leaderboard),
         )
+        .route(
+            "/groups/{group_id}/leaderboard/logs",
+            get(leaderboard::get_leaderboard_logs),
+        )
         .fallback(api_not_found);
 
     let mut app = Router::new().nest("/api", api_router);

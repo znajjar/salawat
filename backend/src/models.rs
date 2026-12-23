@@ -635,3 +635,109 @@ pub struct LeaderboardResponse {
     pub winner_user_id: Option<String>,
     pub entries: Vec<LeaderboardEntryDto>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrayerTimingStatus {
+    OnTime,
+    Late,
+    LaterDay,
+}
+
+impl PrayerTimingStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::OnTime => "on_time",
+            Self::Late => "late",
+            Self::LaterDay => "later_day",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "on_time" => Some(Self::OnTime),
+            "late" => Some(Self::Late),
+            "later_day" => Some(Self::LaterDay),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupPrayerLogsSort {
+    Recent,
+    PrayerTime,
+}
+
+impl GroupPrayerLogsSort {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::PrayerTime => "prayer_time",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "recent" => Some(Self::Recent),
+            "prayer_time" => Some(Self::PrayerTime),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupPrayerLogsSummaryDto {
+    pub total_logs: i64,
+    pub on_time_count: i64,
+    pub late_count: i64,
+    pub later_day_count: i64,
+    pub total_prayer_points: i64,
+    pub completed_days_count: i64,
+    pub day_completion_bonus_points: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupPrayerLogItemDto {
+    pub id: String,
+    pub user_id: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub role: String,
+    pub member_timezone: Option<String>,
+    pub prayer_date: String,
+    pub prayer: PrayerName,
+    pub prayed_at: String,
+    pub logged_at: String,
+    pub window_start: String,
+    pub window_end: String,
+    pub is_late: bool,
+    pub timing_status: PrayerTimingStatus,
+    pub elapsed_minutes: i64,
+    pub in_grace_period: bool,
+    pub minutes_late: Option<i64>,
+    pub logged_delay_minutes: i64,
+    pub is_backdated: bool,
+    pub base_points: i64,
+    pub multiplier_pct: u32,
+    pub points: i64,
+    pub day_logged_count: u8,
+    pub day_on_time_count: u8,
+    pub day_is_completed: bool,
+    pub day_is_preserved: bool,
+    pub day_completion_bonus: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupPrayerLogsResponse {
+    pub group_id: String,
+    pub month: String,
+    pub timezone: String,
+    pub is_month_complete: bool,
+    pub sort: GroupPrayerLogsSort,
+    pub summary: GroupPrayerLogsSummaryDto,
+    pub items: Vec<GroupPrayerLogItemDto>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}

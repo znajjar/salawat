@@ -1,30 +1,50 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use chrono::{DateTime, Duration, NaiveDate, Utc};
-use serde::Deserialize;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::auth::{user_location_from_columns, AuthUser};
 use crate::error::AppError;
 use crate::models::{
-    GroupScoringConfig, LeaderboardEntryDto, LeaderboardResponse, PrayerName, StreakStatus,
-    UserLocationDto,
+    DecayCurve, GroupPrayerLogItemDto, GroupPrayerLogsResponse, GroupPrayerLogsSort,
+    GroupPrayerLogsSummaryDto, GroupScoringConfig, LeaderboardEntryDto, LeaderboardResponse,
+    PrayerName, PrayerTimingStatus, StreakStatus, UserLocationDto,
 };
 use crate::routes::groups::require_member_role;
 use crate::routes::prayers::parse_month_bounds;
 use crate::routes::AppState;
 use crate::scoring::calculate_points;
 use crate::streaks::{
-    apply_multiplier, evaluate_live_streak, multiplier_pct_to_f64, resolve_active_prayer_day,
-    week_prior, weekly_multiplier_pct, PrayerDayRecord, RawDayOutcome,
+    apply_multiplier, evaluate_live_streak, is_effectively_preserved, is_same_prayer_day_log,
+    multiplier_pct_to_f64, resolve_active_prayer_day, week_prior, week_start,
+    weekly_multiplier_pct, PrayerDayRecord, RawDayOutcome,
 };
+
+const DEFAULT_LOGS_LIMIT: usize = 50;
+const MAX_LOGS_LIMIT: usize = 200;
+const BACKDATED_THRESHOLD_MINUTES: i64 = 5;
 
 #[derive(Deserialize)]
 pub struct LeaderboardQuery {
     pub month: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct LeaderboardLogsQuery {
+    pub month: Option<String>,
+    pub date: Option<String>,
+    pub user_id: Option<String>,
+    pub prayer: Option<String>,
+    pub status: Option<String>,
+    pub sort: Option<String>,
+    pub limit: Option<String>,
+    pub cursor: Option<String>,
 }
 
 struct LoadedMember {
@@ -35,11 +55,29 @@ struct LoadedMember {
     location: Option<UserLocationDto>,
 }
 
+struct LoadedLogMember {
+    display_name: String,
+    avatar_url: Option<String>,
+    role: String,
+    timezone: Option<String>,
+}
+
 struct LoadedLog {
     user_id: String,
     prayer_date: String,
     prayer: String,
     prayed_at: String,
+    window_start: String,
+    window_end: String,
+}
+
+struct LoadedDetailedLog {
+    id: String,
+    user_id: String,
+    prayer_date: String,
+    prayer: String,
+    prayed_at: String,
+    logged_at: String,
     window_start: String,
     window_end: String,
 }
@@ -52,6 +90,17 @@ struct LoadedLeaderboardData {
     month_label: String,
     members: Vec<LoadedMember>,
     logs: Vec<LoadedLog>,
+    day_records_by_user: HashMap<String, HashMap<NaiveDate, PrayerDayRecord>>,
+    outcomes_by_user: HashMap<String, HashMap<NaiveDate, RawDayOutcome>>,
+}
+
+struct LoadedLeaderboardLogsData {
+    tz: chrono_tz::Tz,
+    scoring: GroupScoringConfig,
+    month_end: NaiveDate,
+    month_label: String,
+    members_by_id: HashMap<String, LoadedLogMember>,
+    logs: Vec<LoadedDetailedLog>,
     day_records_by_user: HashMap<String, HashMap<NaiveDate, PrayerDayRecord>>,
     outcomes_by_user: HashMap<String, HashMap<NaiveDate, RawDayOutcome>>,
 }
@@ -74,6 +123,374 @@ struct MemberAccum {
     day_completion_bonus_points: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScoredPrayerLog {
+    is_late: bool,
+    elapsed_minutes: i64,
+    in_grace_period: bool,
+    minutes_late: Option<i64>,
+    base_points: i64,
+    multiplier_pct: u32,
+    points: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "s", rename_all = "snake_case", deny_unknown_fields)]
+enum LogsCursorPayload {
+    Recent { t: String, i: String },
+    PrayerTime { d: String, t: String, i: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DecodedLogsCursor {
+    Recent {
+        logged_at: DateTime<Utc>,
+        id: String,
+    },
+    PrayerTime {
+        prayer_date: NaiveDate,
+        prayed_at: DateTime<Utc>,
+        id: String,
+    },
+}
+
+struct ParsedLogsQuery {
+    date: Option<NaiveDate>,
+    user_id: Option<String>,
+    prayer: Option<PrayerName>,
+    status: Option<PrayerTimingStatus>,
+    sort: GroupPrayerLogsSort,
+    limit: usize,
+    cursor: Option<DecodedLogsCursor>,
+}
+
+struct SortableLogItem {
+    prayer_date_naive: NaiveDate,
+    prayed_at_dt: DateTime<Utc>,
+    logged_at_dt: DateTime<Utc>,
+    dto: GroupPrayerLogItemDto,
+}
+
+/// Shared per-log scoring helper used by BOTH `GET /api/groups/{group_id}/leaderboard`
+/// and `GET /api/groups/{group_id}/leaderboard/logs` so per-prayer points, multipliers,
+/// and grace-period rules are 100% identical across Standings and Log views.
+fn score_prayer_log(
+    scoring: &GroupScoringConfig,
+    prayer: PrayerName,
+    prayer_date: NaiveDate,
+    prayed_at: DateTime<Utc>,
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+    user_outcomes: &HashMap<NaiveDate, RawDayOutcome>,
+) -> Result<ScoredPrayerLog, String> {
+    if window_end <= window_start {
+        return Err("Invalid prayer window".to_string());
+    }
+
+    let clamped_prayed_at = prayed_at.max(window_start);
+    let rule = scoring.rule_for(prayer);
+    let outcome = calculate_points(
+        rule,
+        scoring.late_points,
+        window_start,
+        window_end,
+        clamped_prayed_at,
+    )?;
+
+    let elapsed_secs = (clamped_prayed_at - window_start).num_seconds().max(0);
+    let elapsed_minutes = elapsed_secs / 60;
+    let window_secs = (window_end - window_start).num_seconds();
+    let grace_secs = i64::from(rule.grace_minutes) * 60;
+
+    // Matches scoring.rs L49 exactly for Linear/Power curves; false for Late, Flat, or Stepped.
+    let in_grace_period = if outcome.is_late {
+        false
+    } else {
+        match rule.curve {
+            DecayCurve::Linear | DecayCurve::Power { .. } => {
+                elapsed_secs <= grace_secs || grace_secs >= window_secs
+            }
+            DecayCurve::Flat | DecayCurve::Stepped { .. } => false,
+        }
+    };
+
+    let minutes_late = if outcome.is_late {
+        let diff = prayed_at - window_end;
+        let secs = diff.num_seconds().max(0);
+        let extra_sec = if diff.subsec_nanos() > 0 { 1 } else { 0 };
+        Some(((secs + extra_sec + 59) / 60).max(1))
+    } else {
+        None
+    };
+
+    let base_points = i64::from(outcome.points);
+    let (multiplier_pct, points) = if outcome.is_late {
+        (100, base_points)
+    } else {
+        let wk_prior = week_prior(prayer_date, user_outcomes);
+        let mult_pct = weekly_multiplier_pct(
+            wk_prior,
+            scoring.streak_multiplier_start_pct,
+            scoring.streak_multiplier_step_pct,
+        );
+        (mult_pct, apply_multiplier(outcome.points, mult_pct))
+    };
+
+    Ok(ScoredPrayerLog {
+        is_late: outcome.is_late,
+        elapsed_minutes,
+        in_grace_period,
+        minutes_late,
+        base_points,
+        multiplier_pct,
+        points,
+    })
+}
+
+#[allow(clippy::type_complexity)]
+fn collect_prayer_day_maps<I>(
+    rows: I,
+) -> Result<
+    (
+        HashMap<String, HashMap<NaiveDate, PrayerDayRecord>>,
+        HashMap<String, HashMap<NaiveDate, RawDayOutcome>>,
+    ),
+    AppError,
+>
+where
+    I: Iterator<
+        Item = rusqlite::Result<(
+            String,
+            String,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            String,
+        )>,
+    >,
+{
+    let mut day_records_by_user: HashMap<String, HashMap<NaiveDate, PrayerDayRecord>> =
+        HashMap::new();
+    let mut outcomes_by_user: HashMap<String, HashMap<NaiveDate, RawDayOutcome>> = HashMap::new();
+
+    for row in rows {
+        let (
+            user_id,
+            date_str,
+            logged_count,
+            on_time_count,
+            late_count,
+            same_day_count,
+            isha_logged,
+            is_completed,
+            is_preserved,
+            isha_window_end,
+        ) = row?;
+        let Ok(d) = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d") else {
+            continue;
+        };
+        let rec = PrayerDayRecord {
+            prayer_date: d,
+            logged_count: logged_count.clamp(0, 5) as u8,
+            on_time_count: on_time_count.clamp(0, 5) as u8,
+            late_count: late_count.clamp(0, 5) as u8,
+            same_day_count: same_day_count.clamp(0, 5) as u8,
+            isha_logged: isha_logged != 0,
+            is_completed: is_completed != 0,
+            is_preserved: is_preserved != 0,
+            isha_window_end,
+        };
+        if let Some(outcome) = rec.raw_outcome() {
+            outcomes_by_user
+                .entry(user_id.clone())
+                .or_default()
+                .insert(d, outcome);
+        }
+        day_records_by_user
+            .entry(user_id)
+            .or_default()
+            .insert(d, rec);
+    }
+
+    Ok((day_records_by_user, outcomes_by_user))
+}
+
+fn parse_strict_iso_date(raw: &str, err_msg: &str) -> Result<NaiveDate, AppError> {
+    let parsed = NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map_err(|_| AppError::BadRequest(err_msg.to_string()))?;
+    if parsed.format("%Y-%m-%d").to_string() != raw {
+        return Err(AppError::BadRequest(err_msg.to_string()));
+    }
+    Ok(parsed)
+}
+
+fn encode_logs_cursor(sort: GroupPrayerLogsSort, item: &SortableLogItem) -> String {
+    let payload = match sort {
+        GroupPrayerLogsSort::Recent => LogsCursorPayload::Recent {
+            t: item.logged_at_dt.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            i: item.dto.id.clone(),
+        },
+        GroupPrayerLogsSort::PrayerTime => LogsCursorPayload::PrayerTime {
+            d: item.dto.prayer_date.clone(),
+            t: item.prayed_at_dt.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            i: item.dto.id.clone(),
+        },
+    };
+    let json = serde_json::to_vec(&payload).expect("cursor payload serialization is infallible");
+    URL_SAFE_NO_PAD.encode(json)
+}
+
+fn decode_logs_cursor(
+    raw: &str,
+    expected_sort: GroupPrayerLogsSort,
+) -> Result<DecodedLogsCursor, AppError> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(raw)
+        .map_err(|_| AppError::BadRequest("Invalid cursor".to_string()))?;
+    let payload: LogsCursorPayload = serde_json::from_slice(&bytes)
+        .map_err(|_| AppError::BadRequest("Invalid cursor".to_string()))?;
+
+    match (expected_sort, payload) {
+        (GroupPrayerLogsSort::Recent, LogsCursorPayload::Recent { t, i }) => {
+            if i.is_empty() {
+                return Err(AppError::BadRequest("Invalid cursor".to_string()));
+            }
+            let logged_at = DateTime::parse_from_rfc3339(&t)
+                .map_err(|_| AppError::BadRequest("Invalid cursor".to_string()))?
+                .with_timezone(&Utc);
+            Ok(DecodedLogsCursor::Recent { logged_at, id: i })
+        }
+        (GroupPrayerLogsSort::PrayerTime, LogsCursorPayload::PrayerTime { d, t, i }) => {
+            if i.is_empty() {
+                return Err(AppError::BadRequest("Invalid cursor".to_string()));
+            }
+            let prayer_date = parse_strict_iso_date(&d, "Invalid cursor")?;
+            let prayed_at = DateTime::parse_from_rfc3339(&t)
+                .map_err(|_| AppError::BadRequest("Invalid cursor".to_string()))?
+                .with_timezone(&Utc);
+            Ok(DecodedLogsCursor::PrayerTime {
+                prayer_date,
+                prayed_at,
+                id: i,
+            })
+        }
+        _ => Err(AppError::BadRequest(
+            "Cursor does not match requested sort order".to_string(),
+        )),
+    }
+}
+
+fn parse_logs_query(query: &LeaderboardLogsQuery) -> Result<ParsedLogsQuery, AppError> {
+    let date = match query
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(parse_strict_iso_date(
+            raw,
+            "Invalid date format, expected YYYY-MM-DD",
+        )?),
+        None => None,
+    };
+
+    let user_id = query
+        .user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let prayer = match query
+        .prayer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(PrayerName::parse(raw).ok_or_else(|| {
+            AppError::BadRequest(
+                "Invalid prayer filter, expected one of: fajr, dhuhr, asr, maghrib, isha"
+                    .to_string(),
+            )
+        })?),
+        None => None,
+    };
+
+    let status = match query
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(PrayerTimingStatus::parse(raw).ok_or_else(|| {
+            AppError::BadRequest(
+                "Invalid status filter, expected one of: on_time, late, later_day".to_string(),
+            )
+        })?),
+        None => None,
+    };
+
+    let sort = match query
+        .sort
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => GroupPrayerLogsSort::parse(raw).ok_or_else(|| {
+            AppError::BadRequest(
+                "Invalid sort parameter, expected 'recent' or 'prayer_time'".to_string(),
+            )
+        })?,
+        None => GroupPrayerLogsSort::Recent,
+    };
+
+    let limit = match query
+        .limit
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => {
+            let parsed = raw.parse::<usize>().map_err(|_| {
+                AppError::BadRequest(format!(
+                    "Invalid limit, expected an integer between 1 and {MAX_LOGS_LIMIT}"
+                ))
+            })?;
+            if !(1..=MAX_LOGS_LIMIT).contains(&parsed) {
+                return Err(AppError::BadRequest(format!(
+                    "limit must be between 1 and {MAX_LOGS_LIMIT}"
+                )));
+            }
+            parsed
+        }
+        None => DEFAULT_LOGS_LIMIT,
+    };
+
+    let cursor = match query
+        .cursor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(decode_logs_cursor(raw, sort)?),
+        None => None,
+    };
+
+    Ok(ParsedLogsQuery {
+        date,
+        user_id,
+        prayer,
+        status,
+        sort,
+        limit,
+        cursor,
+    })
+}
+
 pub async fn get_leaderboard(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -85,6 +502,22 @@ pub async fn get_leaderboard(
         &auth.user.id,
         &group_id,
         query.month.as_deref(),
+        Utc::now(),
+    )?;
+    Ok(Json(response))
+}
+
+pub async fn get_leaderboard_logs(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(group_id): Path<String>,
+    Query(query): Query<LeaderboardLogsQuery>,
+) -> Result<Json<GroupPrayerLogsResponse>, AppError> {
+    let response = compute_leaderboard_logs_at(
+        &state,
+        &auth.user.id,
+        &group_id,
+        &query,
         Utc::now(),
     )?;
     Ok(Json(response))
@@ -206,50 +639,7 @@ pub fn compute_leaderboard_at(
                 row.get::<_, String>(9)?,
             ))
         })?;
-
-        let mut day_records_by_user: HashMap<String, HashMap<NaiveDate, PrayerDayRecord>> =
-            HashMap::new();
-        let mut outcomes_by_user: HashMap<String, HashMap<NaiveDate, RawDayOutcome>> =
-            HashMap::new();
-
-        for row in day_rows {
-            let (
-                user_id,
-                date_str,
-                logged_count,
-                on_time_count,
-                late_count,
-                same_day_count,
-                isha_logged,
-                is_completed,
-                is_preserved,
-                isha_window_end,
-            ) = row?;
-            let Ok(d) = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d") else {
-                continue;
-            };
-            let rec = PrayerDayRecord {
-                prayer_date: d,
-                logged_count: logged_count.clamp(0, 5) as u8,
-                on_time_count: on_time_count.clamp(0, 5) as u8,
-                late_count: late_count.clamp(0, 5) as u8,
-                same_day_count: same_day_count.clamp(0, 5) as u8,
-                isha_logged: isha_logged != 0,
-                is_completed: is_completed != 0,
-                is_preserved: is_preserved != 0,
-                isha_window_end,
-            };
-            if let Some(outcome) = rec.raw_outcome() {
-                outcomes_by_user
-                    .entry(user_id.clone())
-                    .or_default()
-                    .insert(d, outcome);
-            }
-            day_records_by_user
-                .entry(user_id)
-                .or_default()
-                .insert(d, rec);
-        }
+        let (day_records_by_user, outcomes_by_user) = collect_prayer_day_maps(day_rows)?;
 
         Ok(LoadedLeaderboardData {
             tz,
@@ -351,7 +741,7 @@ pub fn compute_leaderboard_at(
         );
     }
 
-    // Score each monthly prayer log using that prayer_date's weekly multiplier.
+    // Score each monthly prayer log using the shared per-log scoring helper.
     for log in loaded.logs {
         let Some(entry) = map.get_mut(&log.user_id) else {
             continue;
@@ -372,52 +762,36 @@ pub fn compute_leaderboard_at(
             tracing::warn!(user_id = %log.user_id, prayer = %log.prayer, "Skipping log with unparseable timestamps");
             continue;
         };
-        if window_end <= window_start {
-            tracing::warn!(user_id = %log.user_id, prayer = %log.prayer, "Skipping log with invalid window bounds");
-            continue;
-        }
 
-        let clamped_prayed_at = prayed_at.max(window_start);
-        let rule = loaded.scoring.rule_for(prayer);
-        let outcome = match calculate_points(
-            rule,
-            loaded.scoring.late_points,
+        let outcomes = loaded
+            .outcomes_by_user
+            .get(&log.user_id)
+            .unwrap_or(&empty_outcomes);
+        let scored = match score_prayer_log(
+            &loaded.scoring,
+            prayer,
+            prayer_date,
+            prayed_at,
             window_start,
             window_end,
-            clamped_prayed_at,
+            outcomes,
         ) {
-            Ok(o) => o,
+            Ok(s) => s,
             Err(err) => {
                 tracing::warn!(user_id = %log.user_id, prayer = %log.prayer, error = %err, "Skipping unscorable prayer log");
                 continue;
             }
         };
 
-        let pts = if outcome.is_late {
-            i64::from(outcome.points)
-        } else {
-            let outcomes = loaded
-                .outcomes_by_user
-                .get(&log.user_id)
-                .unwrap_or(&empty_outcomes);
-            let wk_prior = week_prior(prayer_date, outcomes);
-            let mult_pct = weekly_multiplier_pct(
-                wk_prior,
-                loaded.scoring.streak_multiplier_start_pct,
-                loaded.scoring.streak_multiplier_step_pct,
-            );
-            apply_multiplier(outcome.points, mult_pct)
-        };
-
-        entry.total_points += pts;
+        entry.total_points += scored.points;
         entry.prayers_logged += 1;
-        if outcome.is_late {
+        if scored.is_late {
             entry.late_count += 1;
         } else {
             entry.on_time_count += 1;
         }
         if let Some(slot) = entry.per_prayer_points.get_mut(prayer.as_str()) {
-            *slot += pts;
+            *slot += scored.points;
         }
     }
 
@@ -473,4 +847,611 @@ pub fn compute_leaderboard_at(
         winner_user_id,
         entries,
     })
+}
+
+/// Loads group prayer logs and `user_prayer_days` under a single short DB lock, then
+/// computes per-log scoring, 3-tier timing status, full-filtered summary, sorting,
+/// and keyset pagination outside the SQLite mutex.
+pub fn compute_leaderboard_logs_at(
+    state: &AppState,
+    requester_user_id: &str,
+    group_id: &str,
+    query: &LeaderboardLogsQuery,
+    now: DateTime<Utc>,
+) -> Result<GroupPrayerLogsResponse, AppError> {
+    // Parse query parameters before acquiring the DB mutex; unwrap after verifying membership
+    // so unauthorized callers always receive 403/404 first.
+    let parsed_result = parse_logs_query(query);
+
+    let (parsed, loaded) = state.db.with_conn(|conn| {
+        require_member_role(conn, group_id, requester_user_id)?;
+        let parsed = parsed_result?;
+
+        let (tz_str, scoring_json): (String, String) = conn.query_row(
+            "SELECT timezone, scoring_config_json FROM groups WHERE id = ?1",
+            rusqlite::params![group_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let tz: chrono_tz::Tz = tz_str
+            .parse()
+            .map_err(|_| AppError::Internal("Invalid stored timezone".to_string()))?;
+        let scoring: GroupScoringConfig = serde_json::from_str(&scoring_json)?;
+
+        let (month_start, month_end) = parse_month_bounds(query.month.as_deref(), tz)?;
+        let month_label = month_start.format("%Y-%m").to_string();
+
+        // If an explicit `date` falls outside `[month_start, month_end)`, return empty cleanly.
+        if parsed
+            .date
+            .is_some_and(|d| d < month_start || d >= month_end)
+        {
+            return Ok((
+                parsed,
+                LoadedLeaderboardLogsData {
+                    tz,
+                    scoring,
+                    month_end,
+                    month_label,
+                    members_by_id: HashMap::new(),
+                    logs: Vec::new(),
+                    day_records_by_user: HashMap::new(),
+                    outcomes_by_user: HashMap::new(),
+                },
+            ));
+        }
+
+        // Load only non-private member fields (never email/lat/lon/method/madhab/auth IDs).
+        let mut member_stmt = conn.prepare(
+            "SELECT u.id, u.display_name, u.avatar_url, gm.role, u.timezone
+             FROM group_members gm
+             JOIN users u ON u.id = gm.user_id
+             WHERE gm.group_id = ?1",
+        )?;
+        let member_rows = member_stmt.query_map(rusqlite::params![group_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                LoadedLogMember {
+                    display_name: row.get(1)?,
+                    avatar_url: row.get(2)?,
+                    role: row.get(3)?,
+                    timezone: row.get(4)?,
+                },
+            ))
+        })?;
+        let mut members_by_id = HashMap::new();
+        for row in member_rows {
+            let (uid, member) = row?;
+            members_by_id.insert(uid, member);
+        }
+
+        // If filtering to a non-member user_id, return empty cleanly.
+        if let Some(ref uid) = parsed.user_id {
+            if !members_by_id.contains_key(uid) {
+                return Ok((
+                    parsed,
+                    LoadedLeaderboardLogsData {
+                        tz,
+                        scoring,
+                        month_end,
+                        month_label,
+                        members_by_id,
+                        logs: Vec::new(),
+                        day_records_by_user: HashMap::new(),
+                        outcomes_by_user: HashMap::new(),
+                    },
+                ));
+            }
+        }
+
+        let (logs_start, logs_end) = match parsed.date {
+            Some(d) => (d, d.succ_opt().unwrap_or(month_end)),
+            None => (month_start, month_end),
+        };
+        let logs_start_str = logs_start.format("%Y-%m-%d").to_string();
+        let logs_end_str = logs_end.format("%Y-%m-%d").to_string();
+        let prayer_filter_str = parsed.prayer.map(|p| p.as_str().to_string());
+
+        let mut logs_stmt = conn.prepare(
+            "SELECT pl.id, pl.user_id, pl.prayer_date, pl.prayer,
+                    pl.prayed_at, pl.logged_at, pl.window_start, pl.window_end
+             FROM group_members gm
+             JOIN prayer_logs pl ON pl.user_id = gm.user_id
+             WHERE gm.group_id = ?1
+               AND pl.prayer_date >= ?2
+               AND pl.prayer_date < ?3
+               AND (?4 IS NULL OR gm.user_id = ?4)
+               AND (?5 IS NULL OR pl.prayer = ?5)",
+        )?;
+        let log_rows = logs_stmt.query_map(
+            rusqlite::params![
+                group_id,
+                logs_start_str,
+                logs_end_str,
+                parsed.user_id,
+                prayer_filter_str,
+            ],
+            |row| {
+                Ok(LoadedDetailedLog {
+                    id: row.get(0)?,
+                    user_id: row.get(1)?,
+                    prayer_date: row.get(2)?,
+                    prayer: row.get(3)?,
+                    prayed_at: row.get(4)?,
+                    logged_at: row.get(5)?,
+                    window_start: row.get(6)?,
+                    window_end: row.get(7)?,
+                })
+            },
+        )?;
+        let mut logs = Vec::new();
+        for row in log_rows {
+            logs.push(row?);
+        }
+
+        // Load user_prayer_days from min(week_start(month_start), month_start - 1) through month_end
+        // so week-1 weekly multipliers AND effective day_is_preserved on the 1st of the month
+        // match Standings / streak evaluation identically, while also providing day_* stats and
+        // isha_window_end for incomplete days inside the month.
+        let days_start =
+            week_start(month_start).min(month_start.pred_opt().unwrap_or(month_start));
+        let days_start_str = days_start.format("%Y-%m-%d").to_string();
+        let month_end_str = month_end.format("%Y-%m-%d").to_string();
+
+        let mut days_stmt = conn.prepare(
+            "SELECT upd.user_id, upd.prayer_date, upd.logged_count, upd.on_time_count,
+                    upd.late_count, upd.same_day_count, upd.isha_logged,
+                    upd.is_completed, upd.is_preserved, upd.isha_window_end
+             FROM group_members gm
+             JOIN user_prayer_days upd ON upd.user_id = gm.user_id
+             WHERE gm.group_id = ?1
+               AND upd.prayer_date >= ?2
+               AND upd.prayer_date < ?3
+               AND (?4 IS NULL OR gm.user_id = ?4)",
+        )?;
+        let day_rows = days_stmt.query_map(
+            rusqlite::params![group_id, days_start_str, month_end_str, parsed.user_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, i64>(8)?,
+                    row.get::<_, String>(9)?,
+                ))
+            },
+        )?;
+        let (day_records_by_user, outcomes_by_user) = collect_prayer_day_maps(day_rows)?;
+
+        Ok((
+            parsed,
+            LoadedLeaderboardLogsData {
+                tz,
+                scoring,
+                month_end,
+                month_label,
+                members_by_id,
+                logs,
+                day_records_by_user,
+                outcomes_by_user,
+            },
+        ))
+    })?;
+
+    // Compute scoring, timing_status, filtering, summary, sorting, and cursor pagination outside the DB lock.
+    let empty_outcomes: HashMap<NaiveDate, RawDayOutcome> = HashMap::new();
+    let empty_records: HashMap<NaiveDate, PrayerDayRecord> = HashMap::new();
+
+    let mut matching: Vec<SortableLogItem> = Vec::with_capacity(loaded.logs.len());
+
+    for log in loaded.logs {
+        let Some(member) = loaded.members_by_id.get(&log.user_id) else {
+            continue;
+        };
+        let Some(prayer) = PrayerName::parse(&log.prayer) else {
+            tracing::warn!(user_id = %log.user_id, prayer = %log.prayer, "Skipping log with unknown prayer name");
+            continue;
+        };
+        let Ok(prayer_date) = NaiveDate::parse_from_str(&log.prayer_date, "%Y-%m-%d") else {
+            tracing::warn!(user_id = %log.user_id, prayer_date = %log.prayer_date, "Skipping log with unparseable prayer_date");
+            continue;
+        };
+        let (Ok(prayed_at), Ok(logged_at), Ok(window_start), Ok(window_end)) = (
+            DateTime::parse_from_rfc3339(&log.prayed_at).map(|dt| dt.with_timezone(&Utc)),
+            DateTime::parse_from_rfc3339(&log.logged_at).map(|dt| dt.with_timezone(&Utc)),
+            DateTime::parse_from_rfc3339(&log.window_start).map(|dt| dt.with_timezone(&Utc)),
+            DateTime::parse_from_rfc3339(&log.window_end).map(|dt| dt.with_timezone(&Utc)),
+        ) else {
+            tracing::warn!(user_id = %log.user_id, prayer = %log.prayer, "Skipping log with unparseable timestamps");
+            continue;
+        };
+
+        let user_outcomes = loaded
+            .outcomes_by_user
+            .get(&log.user_id)
+            .unwrap_or(&empty_outcomes);
+        let user_records = loaded
+            .day_records_by_user
+            .get(&log.user_id)
+            .unwrap_or(&empty_records);
+        let day_record = user_records.get(&prayer_date);
+
+        let scored = match score_prayer_log(
+            &loaded.scoring,
+            prayer,
+            prayer_date,
+            prayed_at,
+            window_start,
+            window_end,
+            user_outcomes,
+        ) {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::warn!(user_id = %log.user_id, prayer = %log.prayer, error = %err, "Skipping unscorable prayer log");
+                continue;
+            }
+        };
+
+        let timing_status = if !scored.is_late {
+            PrayerTimingStatus::OnTime
+        } else if prayer == PrayerName::Isha {
+            PrayerTimingStatus::LaterDay
+        } else {
+            let isha_window_end = day_record
+                .and_then(|r| DateTime::parse_from_rfc3339(&r.isha_window_end).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            match isha_window_end {
+                Some(isha_end) => {
+                    if is_same_prayer_day_log(true, prayed_at, isha_end) {
+                        PrayerTimingStatus::Late
+                    } else {
+                        PrayerTimingStatus::LaterDay
+                    }
+                }
+                None => PrayerTimingStatus::Late,
+            }
+        };
+
+        if let Some(required_status) = parsed.status {
+            if timing_status != required_status {
+                continue;
+            }
+        }
+
+        let logged_delay_minutes = (logged_at - prayed_at).num_seconds().max(0) / 60;
+        let is_backdated = logged_delay_minutes >= BACKDATED_THRESHOLD_MINUTES;
+
+        let (day_logged_count, day_on_time_count, day_is_completed) = match day_record {
+            Some(rec) => (rec.logged_count, rec.on_time_count, rec.is_completed),
+            None => (0, 0, false),
+        };
+        let day_is_preserved = is_effectively_preserved(prayer_date, user_outcomes);
+        let day_completion_bonus = if day_is_completed {
+            i64::from(loaded.scoring.day_completion_bonus)
+        } else {
+            0
+        };
+
+        matching.push(SortableLogItem {
+            prayer_date_naive: prayer_date,
+            prayed_at_dt: prayed_at,
+            logged_at_dt: logged_at,
+            dto: GroupPrayerLogItemDto {
+                id: log.id,
+                user_id: log.user_id,
+                display_name: member.display_name.clone(),
+                avatar_url: member.avatar_url.clone(),
+                role: member.role.clone(),
+                member_timezone: member.timezone.clone(),
+                prayer_date: log.prayer_date,
+                prayer,
+                prayed_at: log.prayed_at,
+                logged_at: log.logged_at,
+                window_start: log.window_start,
+                window_end: log.window_end,
+                is_late: scored.is_late,
+                timing_status,
+                elapsed_minutes: scored.elapsed_minutes,
+                in_grace_period: scored.in_grace_period,
+                minutes_late: scored.minutes_late,
+                logged_delay_minutes,
+                is_backdated,
+                base_points: scored.base_points,
+                multiplier_pct: scored.multiplier_pct,
+                points: scored.points,
+                day_logged_count,
+                day_on_time_count,
+                day_is_completed,
+                day_is_preserved,
+                day_completion_bonus,
+            },
+        });
+    }
+
+    // Compute summary over the FULL filtered result set BEFORE cursor pagination.
+    let mut on_time_count = 0i64;
+    let mut late_count = 0i64;
+    let mut later_day_count = 0i64;
+    let mut total_prayer_points = 0i64;
+    let mut completed_days: HashSet<(String, NaiveDate)> = HashSet::new();
+
+    for item in &matching {
+        match item.dto.timing_status {
+            PrayerTimingStatus::OnTime => on_time_count += 1,
+            PrayerTimingStatus::Late => late_count += 1,
+            PrayerTimingStatus::LaterDay => later_day_count += 1,
+        }
+        total_prayer_points += item.dto.points;
+        if item.dto.day_is_completed {
+            completed_days.insert((item.dto.user_id.clone(), item.prayer_date_naive));
+        }
+    }
+
+    let completed_days_count = completed_days.len() as i64;
+    let day_completion_bonus_points =
+        completed_days_count * i64::from(loaded.scoring.day_completion_bonus);
+    let summary = GroupPrayerLogsSummaryDto {
+        total_logs: matching.len() as i64,
+        on_time_count,
+        late_count,
+        later_day_count,
+        total_prayer_points,
+        completed_days_count,
+        day_completion_bonus_points,
+    };
+
+    // Deterministic total ordering for keyset pagination.
+    match parsed.sort {
+        GroupPrayerLogsSort::Recent => {
+            matching.sort_by(|a, b| {
+                b.logged_at_dt
+                    .cmp(&a.logged_at_dt)
+                    .then_with(|| b.dto.id.cmp(&a.dto.id))
+            });
+        }
+        GroupPrayerLogsSort::PrayerTime => {
+            matching.sort_by(|a, b| {
+                b.prayer_date_naive
+                    .cmp(&a.prayer_date_naive)
+                    .then_with(|| b.prayed_at_dt.cmp(&a.prayed_at_dt))
+                    .then_with(|| b.dto.id.cmp(&a.dto.id))
+            });
+        }
+    }
+
+    let mut after_cursor = matching.into_iter().filter(|item| match &parsed.cursor {
+        None => true,
+        Some(DecodedLogsCursor::Recent { logged_at, id }) => {
+            (&item.logged_at_dt, item.dto.id.as_str()) < (logged_at, id.as_str())
+        }
+        Some(DecodedLogsCursor::PrayerTime {
+            prayer_date,
+            prayed_at,
+            id,
+        }) => {
+            (&item.prayer_date_naive, &item.prayed_at_dt, item.dto.id.as_str())
+                < (prayer_date, prayed_at, id.as_str())
+        }
+    });
+
+    let page: Vec<SortableLogItem> = after_cursor.by_ref().take(parsed.limit).collect();
+    let has_more = after_cursor.next().is_some();
+    let next_cursor = if has_more {
+        page.last().map(|last| encode_logs_cursor(parsed.sort, last))
+    } else {
+        None
+    };
+    let items: Vec<GroupPrayerLogItemDto> = page.into_iter().map(|i| i.dto).collect();
+
+    let local_today = now.with_timezone(&loaded.tz).date_naive();
+    let is_month_complete = local_today >= loaded.month_end;
+
+    Ok(GroupPrayerLogsResponse {
+        group_id: group_id.to_string(),
+        month: loaded.month_label,
+        timezone: loaded.tz.name().to_string(),
+        is_month_complete,
+        sort: parsed.sort,
+        summary,
+        items,
+        next_cursor,
+        has_more,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{PrayerScoringRule, ScoreStep};
+    use chrono::TimeZone;
+
+    fn sample_sortable(id: &str, prayer_date: &str, prayed_at: &str, logged_at: &str) -> SortableLogItem {
+        let prayer_date_naive = NaiveDate::parse_from_str(prayer_date, "%Y-%m-%d").unwrap();
+        let prayed_at_dt = DateTime::parse_from_rfc3339(prayed_at).unwrap().with_timezone(&Utc);
+        let logged_at_dt = DateTime::parse_from_rfc3339(logged_at).unwrap().with_timezone(&Utc);
+        SortableLogItem {
+            prayer_date_naive,
+            prayed_at_dt,
+            logged_at_dt,
+            dto: GroupPrayerLogItemDto {
+                id: id.to_string(),
+                user_id: "u1".to_string(),
+                display_name: "Test".to_string(),
+                avatar_url: None,
+                role: "member".to_string(),
+                member_timezone: Some("UTC".to_string()),
+                prayer_date: prayer_date.to_string(),
+                prayer: PrayerName::Fajr,
+                prayed_at: prayed_at.to_string(),
+                logged_at: logged_at.to_string(),
+                window_start: prayed_at.to_string(),
+                window_end: prayed_at.to_string(),
+                is_late: false,
+                timing_status: PrayerTimingStatus::OnTime,
+                elapsed_minutes: 0,
+                in_grace_period: true,
+                minutes_late: None,
+                logged_delay_minutes: 0,
+                is_backdated: false,
+                base_points: 150,
+                multiplier_pct: 100,
+                points: 150,
+                day_logged_count: 1,
+                day_on_time_count: 1,
+                day_is_completed: false,
+                day_is_preserved: false,
+                day_completion_bonus: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn cursor_roundtrip_and_sort_mismatch_rejection() {
+        let item = sample_sortable(
+            "log-abc",
+            "2026-12-23",
+            "2026-12-23T04:38:00.123456Z",
+            "2026-12-23T05:16:00.654321Z",
+        );
+
+        let recent_tok = encode_logs_cursor(GroupPrayerLogsSort::Recent, &item);
+        let decoded_recent = decode_logs_cursor(&recent_tok, GroupPrayerLogsSort::Recent).unwrap();
+        assert_eq!(
+            decoded_recent,
+            DecodedLogsCursor::Recent {
+                logged_at: item.logged_at_dt,
+                id: "log-abc".to_string(),
+            }
+        );
+        assert!(decode_logs_cursor(&recent_tok, GroupPrayerLogsSort::PrayerTime).is_err());
+
+        let pt_tok = encode_logs_cursor(GroupPrayerLogsSort::PrayerTime, &item);
+        let decoded_pt = decode_logs_cursor(&pt_tok, GroupPrayerLogsSort::PrayerTime).unwrap();
+        assert_eq!(
+            decoded_pt,
+            DecodedLogsCursor::PrayerTime {
+                prayer_date: item.prayer_date_naive,
+                prayed_at: item.prayed_at_dt,
+                id: "log-abc".to_string(),
+            }
+        );
+        assert!(decode_logs_cursor(&pt_tok, GroupPrayerLogsSort::Recent).is_err());
+
+        assert!(decode_logs_cursor("not-valid-base64!!!", GroupPrayerLogsSort::Recent).is_err());
+        assert!(decode_logs_cursor(&URL_SAFE_NO_PAD.encode(b"{}"), GroupPrayerLogsSort::Recent).is_err());
+    }
+
+    #[test]
+    fn score_prayer_log_grace_period_and_minutes_late_boundaries() {
+        let mut scoring = GroupScoringConfig::default();
+        scoring.late_points = 10;
+        let start = Utc.with_ymd_and_hms(2026, 12, 23, 4, 30, 0).unwrap();
+        let end = start + Duration::minutes(90);
+        let date = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let empty = HashMap::new();
+
+        // Exactly at 15m00s grace boundary (Linear) -> in_grace_period = true
+        let at_grace = score_prayer_log(
+            &scoring,
+            PrayerName::Fajr,
+            date,
+            start + Duration::minutes(15),
+            start,
+            end,
+            &empty,
+        )
+        .unwrap();
+        assert!(at_grace.in_grace_period);
+        assert_eq!(at_grace.elapsed_minutes, 15);
+        assert_eq!(at_grace.base_points, 150);
+        assert_eq!(at_grace.minutes_late, None);
+
+        // 15m01s -> elapsed_minutes is still 15 (floor), but elapsed_secs (901) > grace_secs (900)
+        // so in_grace_period MUST be false (matching scoring.rs L49 in seconds!).
+        let just_past_grace = score_prayer_log(
+            &scoring,
+            PrayerName::Fajr,
+            date,
+            start + Duration::seconds(15 * 60 + 1),
+            start,
+            end,
+            &empty,
+        )
+        .unwrap();
+        assert!(!just_past_grace.in_grace_period);
+        assert_eq!(just_past_grace.elapsed_minutes, 15);
+
+        // 1 second late -> minutes_late = Some(1), multiplier_pct = 100 even with week_prior > 0
+        let mut outcomes = HashMap::new();
+        outcomes.insert(
+            NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),
+            RawDayOutcome::Completed,
+        );
+        outcomes.insert(
+            NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(),
+            RawDayOutcome::Completed,
+        );
+        outcomes.insert(
+            NaiveDate::from_ymd_opt(2026, 12, 22).unwrap(),
+            RawDayOutcome::Completed,
+        );
+        let late_1s = score_prayer_log(
+            &scoring,
+            PrayerName::Fajr,
+            date,
+            end + Duration::seconds(1),
+            start,
+            end,
+            &outcomes,
+        )
+        .unwrap();
+        assert!(late_1s.is_late);
+        assert!(!late_1s.in_grace_period);
+        assert_eq!(late_1s.minutes_late, Some(1));
+        assert_eq!(late_1s.multiplier_pct, 100);
+        assert_eq!(late_1s.base_points, 10);
+        assert_eq!(late_1s.points, 10);
+
+        // 61 seconds late -> ceil(61/60) = 2 minutes late
+        let late_61s = score_prayer_log(
+            &scoring,
+            PrayerName::Fajr,
+            date,
+            end + Duration::seconds(61),
+            start,
+            end,
+            &outcomes,
+        )
+        .unwrap();
+        assert_eq!(late_61s.minutes_late, Some(2));
+
+        // Flat and Stepped curves -> in_grace_period is always false
+        scoring.dhuhr = PrayerScoringRule {
+            max_points: 100,
+            min_points: 20,
+            grace_minutes: 15,
+            curve: DecayCurve::Flat,
+        };
+        scoring.asr = PrayerScoringRule {
+            max_points: 100,
+            min_points: 20,
+            grace_minutes: 15,
+            curve: DecayCurve::Stepped {
+                steps: vec![ScoreStep {
+                    within_minutes: 30,
+                    points: 100,
+                }],
+            },
+        };
+        let flat = score_prayer_log(&scoring, PrayerName::Dhuhr, date, start, start, end, &empty)
+            .unwrap();
+        assert!(!flat.in_grace_period);
+        let stepped =
+            score_prayer_log(&scoring, PrayerName::Asr, date, start, start, end, &empty).unwrap();
+        assert!(!stepped.in_grace_period);
+    }
 }

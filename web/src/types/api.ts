@@ -379,6 +379,73 @@ export interface LeaderboardResponse {
   entries: LeaderboardEntryDto[];
 }
 
+export type PrayerLogTimingStatus = 'on_time' | 'late' | 'later_day';
+
+export type GroupPrayerLogsSort = 'recent' | 'prayer_time';
+
+export interface GroupPrayerLogsQuery {
+  month?: string;
+  date?: string;
+  user_id?: string;
+  prayer?: PrayerName;
+  status?: PrayerLogTimingStatus;
+  sort?: GroupPrayerLogsSort;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface GroupPrayerLogsSummary {
+  total_logs: number;
+  on_time_count: number;
+  late_count: number;
+  later_day_count: number;
+  total_prayer_points: number;
+  completed_days_count: number;
+  day_completion_bonus_points: number;
+}
+
+export interface GroupPrayerLogItem {
+  id: string;
+  user_id: string;
+  display_name: string;
+  avatar_url: string | null;
+  role: MemberRole;
+  member_timezone: string | null;
+  prayer_date: string;
+  prayer: PrayerName;
+  prayed_at: string;
+  logged_at: string;
+  window_start: string;
+  window_end: string;
+  is_late: boolean;
+  timing_status: PrayerLogTimingStatus;
+  elapsed_minutes: number;
+  in_grace_period: boolean;
+  minutes_late: number | null;
+  logged_delay_minutes: number;
+  is_backdated: boolean;
+  base_points: number;
+  multiplier_pct: number;
+  points: number;
+  day_logged_count: number;
+  day_on_time_count: number;
+  day_is_completed: boolean;
+  day_is_preserved: boolean;
+  day_completion_bonus: number;
+}
+
+export interface GroupPrayerLogsResponse {
+  group_id: string;
+  month: string;
+  timezone: string;
+  is_month_complete: boolean;
+  sort: GroupPrayerLogsSort;
+  summary: GroupPrayerLogsSummary;
+  items: GroupPrayerLogItem[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
 export interface CreateGroupRequest {
   name: string;
   timezone?: string;

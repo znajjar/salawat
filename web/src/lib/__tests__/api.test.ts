@@ -203,4 +203,91 @@ describe('ApiClient transport & response validation', () => {
     expect(res.streak?.active_streak).toBe(10);
     expect(res.streak?.week_completed_days).toBe(2);
   });
+
+  it('calls GET /api/groups/{group_id}/leaderboard/logs with filters and parses response', async () => {
+    const seenUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      seenUrls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          group_id: 'grp-1',
+          month: '2026-12',
+          timezone: 'Asia/Amman',
+          is_month_complete: false,
+          sort: 'recent',
+          summary: {
+            total_logs: 1,
+            on_time_count: 1,
+            late_count: 0,
+            later_day_count: 0,
+            total_prayer_points: 240,
+            completed_days_count: 0,
+            day_completion_bonus_points: 0,
+          },
+          items: [
+            {
+              id: 'log-1',
+              user_id: 'u-tariq',
+              display_name: 'Tariq',
+              avatar_url: null,
+              role: 'member',
+              member_timezone: 'Europe/Warsaw',
+              prayer_date: '2026-12-23',
+              prayer: 'fajr',
+              prayed_at: '2026-12-23T04:38:00Z',
+              logged_at: '2026-12-23T05:16:00Z',
+              window_start: '2026-12-23T04:30:00Z',
+              window_end: '2026-12-23T06:42:00Z',
+              is_late: false,
+              timing_status: 'on_time',
+              elapsed_minutes: 8,
+              in_grace_period: true,
+              minutes_late: null,
+              logged_delay_minutes: 38,
+              is_backdated: true,
+              base_points: 150,
+              multiplier_pct: 160,
+              points: 240,
+              day_logged_count: 4,
+              day_on_time_count: 4,
+              day_is_completed: false,
+              day_is_preserved: false,
+              day_completion_bonus: 0,
+            },
+          ],
+          next_cursor: 'cur-2',
+          has_more: true,
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    });
+
+    const api = new ApiClient({
+      baseUrl: 'https://api.example.com',
+      getToken: () => 'tok-123',
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const res = await api.getGroupLeaderboardLogs('grp-1', {
+      month: '2026-12',
+      user_id: 'u-tariq',
+      prayer: 'fajr',
+      status: 'on_time',
+      sort: 'recent',
+      limit: 50,
+      cursor: 'cur-1',
+    });
+
+    expect(seenUrls).toEqual([
+      'https://api.example.com/api/groups/grp-1/leaderboard/logs?month=2026-12&user_id=u-tariq&prayer=fajr&status=on_time&sort=recent&limit=50&cursor=cur-1',
+    ]);
+    expect(res.summary.total_prayer_points).toBe(240);
+    expect(res.items[0].timing_status).toBe('on_time');
+    expect(res.items[0].is_backdated).toBe(true);
+    expect(res.has_more).toBe(true);
+    expect(res.next_cursor).toBe('cur-2');
+  });
 });

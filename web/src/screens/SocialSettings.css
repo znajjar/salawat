@@ -1100,3 +1100,942 @@
   color: var(--color-on-surface-variant);
   white-space: nowrap;
 }
+
+/* ==========================================================================
+   Group Prayer Log View (Desktop Sticky Rail + Mobile Filter Strip + Feed)
+   ========================================================================== */
+
+.log-desktop-rail {
+  display: none;
+}
+
+.log-mobile-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .log-desktop-rail {
+    display: flex;
+  }
+
+  .log-mobile-filters {
+    display: none;
+  }
+}
+
+.log-h-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 1px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.log-h-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Filter chips */
+.log-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-outline-variant);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.log-fchip:hover {
+  background: var(--color-surface-container-low);
+}
+
+.log-fchip.active {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  border-color: var(--color-primary);
+}
+
+.log-fchip.active-amber {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+  border-color: var(--color-secondary);
+}
+
+.log-fchip.active-error {
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+  border-color: var(--color-error);
+}
+
+.log-filter-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--color-outline-variant);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+/* Desktop left rail summary & filter cards */
+.log-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.log-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.log-summary-title {
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.log-badge-muted {
+  background: var(--color-surface-container-high);
+  color: var(--color-on-surface-variant);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+}
+
+.log-summary-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+}
+
+.log-summary-tz {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.log-kbd-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.log-filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+
+.log-filter-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.log-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-on-surface-variant);
+}
+
+.log-clear-btn {
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-primary);
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.log-clear-btn:hover {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+
+.log-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.log-member-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-on-surface);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.log-member-item:hover {
+  background: var(--color-surface-container-low);
+}
+
+.log-member-item.selected {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  border-color: var(--color-primary);
+}
+
+.log-member-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.log-all-members-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-surface-container-high);
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.log-all-members-icon-lg {
+  width: 34px;
+  height: 34px;
+}
+
+.log-member-tz-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--color-surface-container);
+  color: var(--color-on-surface-variant);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.log-member-item.selected .log-member-tz-tag {
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  opacity: 0.85;
+}
+
+.log-member-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.log-member-item.selected .log-member-count {
+  color: var(--color-on-primary-container);
+}
+
+.log-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.log-chip-wrap .log-fchip {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.log-sort-segmented .segmented-item {
+  min-height: 32px;
+  font-size: 12.5px;
+  padding: 4px 8px;
+}
+
+/* Live summary count banner */
+.log-count-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-container-low);
+  border: 1px solid var(--color-outline-variant);
+  font-size: 13px;
+  color: var(--color-on-surface-variant);
+}
+
+.log-count-text strong {
+  color: var(--color-on-surface);
+  font-weight: 700;
+}
+
+/* Loading, Error & Empty States */
+.log-loading-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 30px 16px;
+  color: var(--color-on-surface-variant);
+}
+
+.log-error-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-color: var(--color-error);
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+}
+
+.log-error-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.log-error-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.log-error-sub {
+  font-size: 13px;
+  opacity: 0.9;
+}
+
+.log-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 34px 20px;
+}
+
+.log-empty-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-container-high);
+  color: var(--color-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.log-empty-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--color-on-surface);
+}
+
+.log-empty-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--color-on-surface-variant);
+  max-width: 320px;
+}
+
+/* Day-Grouped Timeline Feed */
+.log-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.log-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.log-day-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 2px 4px;
+  position: sticky;
+  top: var(--safe-top);
+  z-index: 8;
+  background: var(--color-bg);
+}
+
+.log-day-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--color-on-surface);
+  letter-spacing: -0.01em;
+}
+
+.log-day-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-container);
+  color: var(--color-on-surface-variant);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.log-day-perfect {
+  color: var(--color-secondary);
+  font-weight: 700;
+}
+
+.log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Feed Row Card */
+.log-card {
+  width: 100%;
+  text-align: left;
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  transition: transform 0.12s var(--ease-ios), border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.log-card:hover {
+  border-color: var(--color-primary);
+}
+
+.log-card:active {
+  transform: scale(0.99);
+}
+
+.log-card.lb-entry-me {
+  background: var(--color-me-surface);
+  border-color: var(--color-primary);
+}
+
+.log-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.log-card-row1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.log-who-what {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.log-member-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--color-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.log-you-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  white-space: nowrap;
+}
+
+.log-prayer-dot {
+  color: var(--color-outline);
+  font-weight: 700;
+}
+
+.log-prayer-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-primary);
+}
+
+.log-prayer-date-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--color-surface-container-high);
+  color: var(--color-on-surface-variant);
+  white-space: nowrap;
+}
+
+.log-points-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.log-pts {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.log-pts.zero {
+  color: var(--color-on-surface-variant);
+  font-weight: 700;
+}
+
+.log-mult-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1.5px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 800;
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+  white-space: nowrap;
+}
+
+.log-card-row2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.log-time-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--color-on-surface-variant);
+}
+
+.log-prayed-time {
+  font-weight: 600;
+  color: var(--color-on-surface);
+}
+
+.log-prayed-time.log-time-ontime {
+  color: var(--color-primary);
+}
+
+.log-prayed-time.log-time-late {
+  color: var(--color-secondary);
+}
+
+.log-prayed-time.log-time-laterday {
+  color: var(--color-error);
+}
+
+.log-tz-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  background: var(--color-surface-container-high);
+  color: var(--color-on-surface-variant);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.log-status-badge {
+  font-size: 11.5px;
+  padding: 3px 8.5px;
+}
+
+.log-card-row3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+}
+
+.log-meta-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.log-grace-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.log-perfect-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7.5px;
+  border-radius: var(--radius-pill);
+  background: var(--color-secondary-container);
+  border: 1px solid var(--color-secondary);
+  color: var(--color-on-secondary-container);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.log-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 4px;
+}
+
+/* Mobile Member Picker Sheet */
+.log-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.log-picker-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-outline-variant);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  text-align: left;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.log-picker-item:hover {
+  background: var(--color-surface-container-low);
+}
+
+.log-picker-item.selected {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  border-color: var(--color-primary);
+}
+
+.log-picker-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.log-picker-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.log-picker-sub {
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+}
+
+.log-picker-item.selected .log-picker-sub {
+  color: var(--color-on-primary-container);
+  opacity: 0.85;
+}
+
+.log-picker-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* Log Detail SheetModal */
+.log-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.log-detail-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.log-detail-who {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.log-detail-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.log-detail-name {
+  font-size: 15.5px;
+  font-weight: 800;
+}
+
+.log-detail-tz {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+  margin-top: 2px;
+}
+
+.log-detail-window-card {
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-container-low);
+  border: 1px solid var(--color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.log-detail-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.log-window-track {
+  position: relative;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-container-highest);
+}
+
+.log-window-grace {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+  background: var(--color-primary-container);
+}
+
+.log-window-pin {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 2.5px solid var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.log-window-pin.log-pin-ontime {
+  background: var(--color-primary);
+}
+
+.log-window-pin.log-pin-late {
+  background: var(--color-secondary);
+}
+
+.log-window-pin.log-pin-laterday {
+  background: var(--color-error);
+}
+
+.log-window-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--color-on-surface-variant);
+}
+
+.log-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.log-detail-kv {
+  padding: 10px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-container-low);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.log-detail-k {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-on-surface-variant);
+}
+
+.log-detail-v {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--color-on-surface);
+}
+
+.log-detail-v-sub {
+  font-size: 11.5px;
+  color: var(--color-on-surface-variant);
+}
+
+.log-detail-tz-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-container);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--color-on-surface-variant);
+}
+
+.log-score-breakdown {
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-container-low);
+  border: 1px solid var(--color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.log-score-breakdown-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  margin-bottom: 2px;
+}
+
+.log-score-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.log-score-line.total {
+  padding-top: 7px;
+  border-top: 1px solid var(--color-outline-variant);
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--color-primary);
+}
+
+.log-day-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-container-low);
+  border: 1px solid var(--color-outline-variant);
+}
+
+.log-day-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.log-day-segments {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.log-day-segment {
+  height: 8px;
+  border-radius: var(--radius-pill);
+}
+
+.log-day-segment.ontime {
+  background: var(--color-primary);
+}
+
+.log-day-segment.late {
+  background: var(--color-secondary);
+}
+
+.log-day-segment.empty {
+  background: var(--color-surface-container-highest);
+}

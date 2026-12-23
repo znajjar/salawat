@@ -1,13 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowLeftRight,
-  ArrowRight,
   Crown,
   Flame,
   Globe,
   Plus,
   RefreshCw,
+  ScrollText,
   Trophy,
   UserPlus,
   Users,
@@ -15,21 +14,15 @@ import {
 } from 'lucide-react';
 import { CreateGroupModal } from '../components/CreateGroupModal';
 import { GroupSwitcherSheet } from '../components/GroupSwitcherSheet';
+import { LeaderboardMonthDock } from '../components/LeaderboardMonthDock';
 import { UserAvatar } from '../components/ui';
-import { formatMonthHeading, getCurrentMonthInTimezone } from '../lib/prayerTime';
 import { formatMultiplierPct } from '../lib/scoring';
 import { getDeviceTimezone } from '../lib/worldCities';
 import { useApp } from '../state/AppContext';
 import { PRAYER_LABELS, PRAYER_NAMES, type LeaderboardEntryDto } from '../types/api';
+import { GroupPrayerLogView } from './GroupPrayerLogView';
 import { GroupSettingsView } from './GroupSettingsView';
 import './SocialSettings.css';
-
-function monthDiff(fromMonth: string, toMonth: string): number {
-  const [fy, fm] = fromMonth.split('-').map(Number);
-  const [ty, tm] = toMonth.split('-').map(Number);
-  if (!fy || !fm || !ty || !tm) return 0;
-  return (ty - fy) * 12 + (tm - fm);
-}
 
 export const LeaderboardScreen: React.FC = () => {
   const {
@@ -41,6 +34,7 @@ export const LeaderboardScreen: React.FC = () => {
     leaderboard,
     pendingInviteCode,
     showGroupSettings,
+    showGroupPrayerLog,
     isLoading,
     openGroup,
     createGroup,
@@ -49,6 +43,8 @@ export const LeaderboardScreen: React.FC = () => {
     refreshLeaderboard,
     openGroupSettings,
     closeGroupSettings,
+    openGroupPrayerLog,
+    closeGroupPrayerLog,
   } = useApp();
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -62,15 +58,10 @@ export const LeaderboardScreen: React.FC = () => {
   }, [pendingInviteCode]);
 
   const groupTimezone = leaderboard?.timezone || activeGroup?.timezone || getDeviceTimezone();
-  const currentMonth = useMemo(
-    () => getCurrentMonthInTimezone(groupTimezone),
-    [groupTimezone]
-  );
-  const isViewingCurrentMonth = selectedMonth === currentMonth;
 
   // Keyboard shortcuts [ and ] for iPad Magic Keyboard & Desktop
   useEffect(() => {
-    if (showGroupSettings || switcherOpen || createOpen || !activeGroup) return;
+    if (showGroupSettings || showGroupPrayerLog || switcherOpen || createOpen || !activeGroup) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -93,7 +84,7 @@ export const LeaderboardScreen: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeGroup, changeMonth, createOpen, showGroupSettings, switcherOpen]);
+  }, [activeGroup, changeMonth, createOpen, showGroupPrayerLog, showGroupSettings, switcherOpen]);
 
   const winner = useMemo(() => {
     if (!leaderboard || !leaderboard.winner_user_id) return null;
@@ -114,13 +105,6 @@ export const LeaderboardScreen: React.FC = () => {
     };
   }, [leaderboard]);
 
-  const handleJumpToThisMonth = () => {
-    const delta = monthDiff(selectedMonth, currentMonth);
-    if (delta !== 0) {
-      changeMonth(delta);
-    }
-  };
-
   const handleEmptyJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emptyInviteInput.trim() || isLoading) return;
@@ -133,6 +117,11 @@ export const LeaderboardScreen: React.FC = () => {
   // In-tab Group & Admin Settings sub-view
   if (showGroupSettings && activeGroup) {
     return <GroupSettingsView onBack={closeGroupSettings} />;
+  }
+
+  // In-tab Group Prayer Log sub-view
+  if (showGroupPrayerLog && activeGroup) {
+    return <GroupPrayerLogView onBack={closeGroupPrayerLog} />;
   }
 
   // 0-Group Empty State (Create / Join inside Leaderboard tab)
@@ -265,6 +254,16 @@ export const LeaderboardScreen: React.FC = () => {
         </div>
 
         <div className="lb-header-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={openGroupPrayerLog}
+            disabled={!activeGroup}
+            aria-label="Prayer log"
+            title="Prayer log"
+          >
+            <ScrollText size={20} />
+          </button>
           <button
             type="button"
             className="icon-btn"
@@ -461,49 +460,12 @@ export const LeaderboardScreen: React.FC = () => {
       )}
 
       {/* Floating Bottom Month Selector (shown only in active group leaderboard view) */}
-      <div className="lb-month-dock">
-        <nav className="lb-month-bar" aria-label="Month selector">
-          <button
-            type="button"
-            className="lb-month-nav-btn"
-            onClick={() => changeMonth(-1)}
-            aria-label="Previous month"
-            title="Previous month ([)"
-          >
-            <ArrowLeft size={19} aria-hidden="true" />
-          </button>
-
-          <div className="lb-month-center">
-            <div className="lb-month-label truncate">{formatMonthHeading(selectedMonth)}</div>
-            {(leaderboard?.is_month_complete || !isViewingCurrentMonth) && (
-              <div className="lb-month-meta">
-                {leaderboard?.is_month_complete && (
-                  <span className="badge badge-secondary lb-final-badge">Final</span>
-                )}
-                {!isViewingCurrentMonth && (
-                  <button
-                    type="button"
-                    className="btn btn-tonal btn-pill lb-this-month-btn"
-                    onClick={handleJumpToThisMonth}
-                  >
-                    This Month
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className="lb-month-nav-btn"
-            onClick={() => changeMonth(1)}
-            aria-label="Next month"
-            title="Next month (])"
-          >
-            <ArrowRight size={19} aria-hidden="true" />
-          </button>
-        </nav>
-      </div>
+      <LeaderboardMonthDock
+        selectedMonth={selectedMonth}
+        groupTimezone={groupTimezone}
+        isMonthComplete={Boolean(leaderboard?.is_month_complete)}
+        onChangeMonth={changeMonth}
+      />
 
       {/* Switch Group Modal / Sheet */}
       <GroupSwitcherSheet

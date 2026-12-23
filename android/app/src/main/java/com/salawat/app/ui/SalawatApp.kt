@@ -33,6 +33,7 @@ import com.salawat.app.ui.components.AppUpdateDialog
 import com.salawat.app.ui.components.rememberSystemIs24Hour
 import com.salawat.app.ui.screens.AppSettingsScreen
 import com.salawat.app.ui.screens.AvatarCreatorScreen
+import com.salawat.app.ui.screens.GroupPrayerLogScreen
 import com.salawat.app.ui.screens.GroupSettingsScreen
 import com.salawat.app.ui.screens.LeaderboardScreen
 import com.salawat.app.ui.screens.SignInScreen
@@ -68,11 +69,12 @@ fun SalawatApp(viewModel: SalawatViewModel) {
     }
 
     val showingGroupSettings = state.showGroupSettings && state.activeGroup != null
+    val showingGroupPrayerLog = state.showGroupPrayerLog && state.activeGroup != null
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (state.currentUser != null && !state.showAvatarCreator && !showingGroupSettings) {
+            if (state.currentUser != null && !state.showAvatarCreator && !showingGroupSettings && !showingGroupPrayerLog) {
                 NavigationBar {
                     MainTab.entries.forEach { tab ->
                         val icon = when (tab) {
@@ -145,6 +147,21 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onKickMember = viewModel::kickMember
                         )
                     }
+                    showingGroupPrayerLog -> {
+                        GroupPrayerLogScreen(
+                            state = state,
+                            use24Hour = use24Hour,
+                            onClose = viewModel::closeGroupPrayerLog,
+                            onRefresh = viewModel::refreshGroupPrayerLogs,
+                            onChangeMonth = viewModel::changeMonth,
+                            onSelectMember = viewModel::setGroupPrayerLogMemberFilter,
+                            onSelectPrayer = viewModel::setGroupPrayerLogPrayerFilter,
+                            onSelectStatus = viewModel::setGroupPrayerLogStatusFilter,
+                            onSelectSort = viewModel::setGroupPrayerLogSort,
+                            onClearFilters = viewModel::clearGroupPrayerLogFilters,
+                            onLoadMore = viewModel::loadMoreGroupPrayerLogs
+                        )
+                    }
                     else -> {
                         when (state.activeTab) {
                             MainTab.TODAY -> TodayPrayersScreen(
@@ -168,6 +185,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 onOpenGroup = { groupId -> viewModel.openGroup(groupId, switchToLeaderboard = true) },
                                 onCreateGroup = viewModel::createGroup,
                                 onJoinInvite = viewModel::joinInviteInput,
+                                onOpenPrayerLog = viewModel::openGroupPrayerLog,
                                 onOpenGroupSettings = viewModel::openGroupSettings
                             )
                             MainTab.SETTINGS -> AppSettingsScreen(

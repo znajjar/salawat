@@ -431,6 +431,73 @@ class ApiClient(
         )
     }
 
+    suspend fun getGroupLeaderboardLogs(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        month: String? = null,
+        userId: String? = null,
+        prayer: PrayerName? = null,
+        status: TimingStatus? = null,
+        sort: GroupPrayerLogSort = GroupPrayerLogSort.RECENT,
+        limit: Int = 50,
+        cursor: String? = null
+    ): GroupPrayerLogsResponse {
+        val path = buildGroupLeaderboardLogsPath(
+            groupId = groupId,
+            month = month,
+            userId = userId,
+            prayer = prayer,
+            status = status,
+            sort = sort,
+            limit = limit,
+            cursor = cursor
+        )
+        val json = executeJson(
+            method = "GET",
+            baseUrl = baseUrl,
+            path = path,
+            token = token,
+            body = null
+        )
+        return GroupPrayerLogsResponse.fromJson(json)
+    }
+
+    companion object {
+        internal fun buildGroupLeaderboardLogsPath(
+            groupId: String,
+            month: String? = null,
+            userId: String? = null,
+            prayer: PrayerName? = null,
+            status: TimingStatus? = null,
+            sort: GroupPrayerLogSort = GroupPrayerLogSort.RECENT,
+            limit: Int = 50,
+            cursor: String? = null
+        ): String {
+            val encodedGroupId = URLEncoder.encode(groupId.trim(), StandardCharsets.UTF_8.name())
+            val params = buildList {
+                if (!month.isNullOrBlank()) {
+                    add("month=${URLEncoder.encode(month.trim(), StandardCharsets.UTF_8.name())}")
+                }
+                if (!userId.isNullOrBlank()) {
+                    add("user_id=${URLEncoder.encode(userId.trim(), StandardCharsets.UTF_8.name())}")
+                }
+                if (prayer != null) {
+                    add("prayer=${prayer.apiKey}")
+                }
+                if (status != null) {
+                    add("status=${status.apiKey}")
+                }
+                add("sort=${sort.apiKey}")
+                add("limit=${limit.coerceIn(1, 200)}")
+                if (!cursor.isNullOrBlank()) {
+                    add("cursor=${URLEncoder.encode(cursor.trim(), StandardCharsets.UTF_8.name())}")
+                }
+            }
+            return "/api/groups/$encodedGroupId/leaderboard/logs?${params.joinToString("&")}"
+        }
+    }
+
     private fun parseAuthResponse(json: JSONObject): AuthResponse = AuthResponse(
         token = json.getString("token"),
         user = parseUser(json.getJSONObject("user"))

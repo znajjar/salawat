@@ -50,6 +50,7 @@ import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
+import com.salawat.app.data.TimingStatus
 import com.salawat.app.data.WorldCities
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.DayLandscapeBanner
@@ -61,10 +62,11 @@ import com.salawat.app.util.PrayerTimeClassification
 import com.salawat.app.util.buildPrayedAtIso
 import com.salawat.app.util.classifyPrayedAtIso
 import com.salawat.app.util.formatInstantTime
+import com.salawat.app.util.parseIsoInstantOrNull
+import com.salawat.app.util.resolvePrayerLogTimingStatus
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
-import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -483,6 +485,16 @@ private fun PrayerCard(
         formatInstantTime(item.windowEnd, zoneId, use24Hour)
     }
     val log = item.log
+    val timingStatus = remember(item.prayer, log, dayEndIso) {
+        log?.let {
+            resolvePrayerLogTimingStatus(
+                prayer = item.prayer,
+                isLate = it.isLate,
+                prayedAtIso = it.prayedAt,
+                dayEndIso = dayEndIso
+            )
+        }
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -517,24 +529,24 @@ private fun PrayerCard(
                     )
                 }
 
-                if (log != null) {
+                if (timingStatus != null) {
+                    val (badgeBg, badgeFg) = when (timingStatus) {
+                        TimingStatus.ON_TIME ->
+                            MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                        TimingStatus.LATE ->
+                            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                        TimingStatus.LATER_DAY ->
+                            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                    }
                     Surface(
-                        color = if (log.isLate) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
+                        color = badgeBg,
                         shape = MaterialTheme.shapes.small
                     ) {
                         Text(
-                            text = if (log.isLate) "Late" else "On Time",
+                            text = timingStatus.label,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             fontWeight = FontWeight.Bold,
-                            color = if (log.isLate) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            }
+                            color = badgeFg
                         )
                     }
                 }
@@ -542,44 +554,35 @@ private fun PrayerCard(
 
             if (log != null) {
                 val prayedLocal = formatInstantTime(log.prayedAt, zoneId, use24Hour)
-                val loggedDescription = remember(log, selectedDate, dayEndIso, zoneId, prayedLocal, item.windowStart) {
-                    val prayedInstant = try {
-                        Instant.parse(log.prayedAt)
-                    } catch (_: Exception) {
-                        try {
-                            OffsetDateTime.parse(log.prayedAt).toInstant()
-                        } catch (_: Exception) {
-                            null
+                val loggedDescription = remember(log, timingStatus, selectedDate, zoneId, prayedLocal, item.windowStart) {
+                    val prayedInstant = parseIsoInstantOrNull(log.prayedAt)
+                    when (timingStatus) {
+                        TimingStatus.ON_TIME -> {
+                            val elapsed = DayLandscapeEngine.formatElapsedSinceStart(item.windowStart, log.prayedAt)
+                            if (elapsed != null) "Prayed at $prayedLocal ($elapsed)" else "Prayed at $prayedLocal"
                         }
-                    }
-                    val dayEndInstant = dayEndIso?.let {
-                        try {
-                            Instant.parse(it)
-                        } catch (_: Exception) {
-                            try {
-                                OffsetDateTime.parse(it).toInstant()
-                            } catch (_: Exception) {
-                                null
+                        TimingStatus.LATER_DAY -> {
+                            if (prayedInstant != null) {
+                                val madeUpDate = ZonedDateTime.ofInstant(prayedInstant, zoneId)
+                                    .toLocalDate()
+                                    .format(DateTimeFormatter.ofPattern("MMM d"))
+                                "Made up $madeUpDate at $prayedLocal"
+                            } else {
+                                "Made up at $prayedLocal"
                             }
                         }
-                    }
-                    if (!log.isLate) {
-                        val elapsed = DayLandscapeEngine.formatElapsedSinceStart(item.windowStart, log.prayedAt)
-                        if (elapsed != null) "Prayed at $prayedLocal ($elapsed)" else "Prayed at $prayedLocal"
-                    } else if (prayedInstant != null && dayEndInstant != null && !prayedInstant.isBefore(dayEndInstant)) {
-                        val madeUpDate = ZonedDateTime.ofInstant(prayedInstant, zoneId)
-                            .toLocalDate()
-                            .format(DateTimeFormatter.ofPattern("MMM d"))
-                        "Made up $madeUpDate at $prayedLocal (Late)"
-                    } else if (prayedInstant != null) {
-                        val prayedDateLocal = ZonedDateTime.ofInstant(prayedInstant, zoneId).toLocalDate()
-                        if (prayedDateLocal.isAfter(selectedDate)) {
-                            "Logged at $prayedLocal next morning (Late)"
-                        } else {
-                            "Logged at $prayedLocal (Late)"
+                        else -> {
+                            if (prayedInstant != null) {
+                                val prayedDateLocal = ZonedDateTime.ofInstant(prayedInstant, zoneId).toLocalDate()
+                                if (prayedDateLocal.isAfter(selectedDate)) {
+                                    "Logged at $prayedLocal next morning (Late)"
+                                } else {
+                                    "Logged at $prayedLocal (Late)"
+                                }
+                            } else {
+                                "Logged at $prayedLocal (Late)"
+                            }
                         }
-                    } else {
-                        "Logged at $prayedLocal (Late)"
                     }
                 }
                 Row(

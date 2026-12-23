@@ -228,11 +228,12 @@ impl Db {
             // Rebuild legacy group-scoped prayer_logs into per-user prayer_logs (idempotent).
             Self::migrate_prayer_logs_v2(conn)?;
 
-            // Ensure per-user prayer_logs index exists on both fresh and migrated databases.
-            conn.execute(
+            // Ensure per-user prayer_logs indexes exist on both fresh and migrated databases.
+            conn.execute_batch(
                 "CREATE INDEX IF NOT EXISTS idx_prayer_logs_user_date
-                 ON prayer_logs (user_id, prayer_date)",
-                [],
+                     ON prayer_logs (user_id, prayer_date);
+                 CREATE INDEX IF NOT EXISTS idx_prayer_logs_user_logged_at
+                     ON prayer_logs (user_id, logged_at DESC, id DESC);",
             )?;
 
             // Rebuild legacy group-scoped sent_reminders into per-user sent_reminders (idempotent).

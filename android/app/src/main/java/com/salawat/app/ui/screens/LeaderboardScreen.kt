@@ -88,6 +88,7 @@ fun LeaderboardScreen(
     onOpenGroup: (String) -> Unit,
     onCreateGroup: (name: String, timezone: String?) -> Unit,
     onJoinInvite: (String) -> Unit,
+    onOpenPrayerLog: () -> Unit,
     onOpenGroupSettings: () -> Unit
 ) {
     var showGroupSwitcher by remember { mutableStateOf(false) }
@@ -107,6 +108,7 @@ fun LeaderboardScreen(
             onChangeMonth = onChangeMonth,
             onRefresh = onRefresh,
             onOpenSwitcher = { showGroupSwitcher = true },
+            onOpenPrayerLog = onOpenPrayerLog,
             onOpenGroupSettings = onOpenGroupSettings
         )
     }
@@ -255,6 +257,7 @@ private fun ActiveGroupLeaderboardContent(
     onChangeMonth: (Long) -> Unit,
     onRefresh: () -> Unit,
     onOpenSwitcher: () -> Unit,
+    onOpenPrayerLog: () -> Unit,
     onOpenGroupSettings: () -> Unit
 ) {
     val group = state.activeGroup
@@ -319,6 +322,15 @@ private fun ActiveGroupLeaderboardContent(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenPrayerLog,
+                        enabled = group != null
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_prayer_log),
+                            contentDescription = "Prayer Log"
+                        )
+                    }
                     IconButton(
                         onClick = onOpenGroupSettings,
                         enabled = group != null
@@ -439,7 +451,7 @@ private fun ActiveGroupLeaderboardContent(
 }
 
 @Composable
-private fun FloatingMonthSelector(
+internal fun FloatingMonthSelector(
     selectedMonth: YearMonth,
     isCurrentMonth: Boolean,
     isMonthComplete: Boolean,

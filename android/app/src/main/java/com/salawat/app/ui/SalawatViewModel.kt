@@ -25,6 +25,10 @@ import com.salawat.app.data.DailySchedule
 import com.salawat.app.data.GoogleAuthHelper
 import com.salawat.app.data.GoogleSignInResult
 import com.salawat.app.data.GroupDetail
+import com.salawat.app.data.GroupPrayerLogItem
+import com.salawat.app.data.GroupPrayerLogSort
+import com.salawat.app.data.GroupPrayerLogsResponse
+import com.salawat.app.data.GroupPrayerLogsSummary
 import com.salawat.app.data.GroupScoringConfig
 import com.salawat.app.data.GroupSummary
 import com.salawat.app.data.InviteResponse
@@ -35,6 +39,7 @@ import com.salawat.app.data.ServerConfig
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.TimeFormatMode
+import com.salawat.app.data.TimingStatus
 import com.salawat.app.data.User
 import com.salawat.app.data.UserLocation
 import com.salawat.app.data.UserStreakSummary
@@ -75,6 +80,98 @@ data class PendingTimePickerRequest(
     val prayer: PrayerName
 )
 
+data class GroupPrayerLogsFilter(
+    val userId: String? = null,
+    val prayer: PrayerName? = null,
+    val status: TimingStatus? = null,
+    val sort: GroupPrayerLogSort = GroupPrayerLogSort.RECENT
+) {
+    val hasActiveFilters: Boolean
+        get() = userId != null || prayer != null || status != null
+}
+
+data class GroupPrayerLogsUiState(
+    val groupId: String? = null,
+    val month: String? = null,
+    val filter: GroupPrayerLogsFilter = GroupPrayerLogsFilter(),
+    val loadedFilter: GroupPrayerLogsFilter? = null,
+    val response: GroupPrayerLogsResponse? = null,
+    val items: List<GroupPrayerLogItem> = emptyList(),
+    val summary: GroupPrayerLogsSummary = GroupPrayerLogsSummary(),
+    val timezone: String? = null,
+    val isMonthComplete: Boolean = false,
+    val nextCursor: String? = null,
+    val hasMore: Boolean = false,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val errorMessage: String? = null,
+    val loadMoreError: String? = null
+) {
+    /**
+     * Transitions state when starting a prayer-log load:
+     * - Pure same-query refresh (`reset = true` with matching group, month, and filter/sort): keeps
+     *   visible items while refreshing.
+     * - Any group/month/filter/sort change (`reset = true` with changed query): clears items,
+     *   response, summary, cursor, hasMore, and isMonthComplete so stale data or stale cursors can
+     *   never bleed across queries or survive a failed request.
+     * - Pagination (`reset = false`): keeps items and flips [isLoadingMore].
+     */
+    fun beginLoad(
+        targetGroupId: String,
+        targetMonth: String,
+        targetFilter: GroupPrayerLogsFilter,
+        reset: Boolean
+    ): GroupPrayerLogsUiState {
+        if (!reset) {
+            return copy(
+                isLoading = false,
+                isLoadingMore = true,
+                loadMoreError = null
+            )
+        }
+        val sameQuery = groupId == targetGroupId &&
+            month == targetMonth &&
+            loadedFilter == targetFilter
+        return if (sameQuery) {
+            copy(
+                groupId = targetGroupId,
+                month = targetMonth,
+                filter = targetFilter,
+                isLoading = true,
+                isLoadingMore = false,
+                errorMessage = null,
+                loadMoreError = null
+            )
+        } else {
+            copy(
+                groupId = targetGroupId,
+                month = targetMonth,
+                filter = targetFilter,
+                loadedFilter = null,
+                response = null,
+                items = emptyList(),
+                summary = GroupPrayerLogsSummary(),
+                isMonthComplete = false,
+                nextCursor = null,
+                hasMore = false,
+                isLoading = true,
+                isLoadingMore = false,
+                errorMessage = null,
+                loadMoreError = null
+            )
+        }
+    }
+
+    fun canLoadMoreFor(targetGroupId: String, targetMonth: String): Boolean =
+        !isLoading &&
+            !isLoadingMore &&
+            hasMore &&
+            !nextCursor.isNullOrBlank() &&
+            groupId == targetGroupId &&
+            month == targetMonth &&
+            loadedFilter == filter
+}
+
 data class SalawatUiState(
     val serverUrl: String = "",
     val serverConfig: ServerConfig? = null,
@@ -91,12 +188,14 @@ data class SalawatUiState(
     val streak: UserStreakSummary? = null,
     val selectedMonth: YearMonth = YearMonth.now(),
     val leaderboard: LeaderboardResponse? = null,
+    val groupPrayerLogs: GroupPrayerLogsUiState = GroupPrayerLogsUiState(),
     val latestInvite: InviteResponse? = null,
     val pendingInviteCode: String? = null,
     val pendingTimePickerRequest: PendingTimePickerRequest? = null,
     val activeTab: MainTab = MainTab.TODAY,
     val showAvatarCreator: Boolean = false,
     val showGroupSettings: Boolean = false,
+    val showGroupPrayerLog: Boolean = false,
     val savingAvatar: Boolean = false,
     val savingLocation: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -115,6 +214,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     private val tokenManager = TokenManager.getInstance(application)
     private val api = ApiClient(tokenManager = tokenManager)
     private var updateDownloadJob: Job? = null
+    private var prayerLogsJob: Job? = null
+    private var prayerLogsRequestSeq: Long = 0L
     private var pendingNotificationDate: LocalDate? = null
     private var liveConfigLoaded = false
 
@@ -222,10 +323,20 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                             }
                         )
                     }
+                    val patchedPrayerLogs = state.groupPrayerLogs.copy(
+                        items = state.groupPrayerLogs.items.map { item ->
+                            if (item.userId == updatedUser.id) {
+                                item.copy(avatarUrl = updatedUser.avatarUrl)
+                            } else {
+                                item
+                            }
+                        }
+                    )
                     state.copy(
                         currentUser = updatedUser,
                         activeGroup = patchedGroup,
                         leaderboard = patchedLeaderboard,
+                        groupPrayerLogs = patchedPrayerLogs,
                         savingAvatar = false,
                         showAvatarCreator = false,
                         statusMessage = "Avatar saved"
@@ -378,12 +489,213 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun openGroupSettings() {
         if (_uiState.value.activeGroup == null) return
-        _uiState.update { it.copy(showGroupSettings = true, errorMessage = null) }
+        _uiState.update { it.copy(showGroupSettings = true, showGroupPrayerLog = false, errorMessage = null) }
         refreshActiveGroup()
     }
 
     fun closeGroupSettings() {
         _uiState.update { it.copy(showGroupSettings = false) }
+    }
+
+    fun openGroupPrayerLog() {
+        val group = _uiState.value.activeGroup ?: return
+        _uiState.update { state ->
+            val baseLogs = if (state.groupPrayerLogs.groupId == group.id) {
+                state.groupPrayerLogs
+            } else {
+                GroupPrayerLogsUiState(groupId = group.id)
+            }
+            val memberFilterStillValid = baseLogs.filter.userId == null ||
+                group.members.any { it.userId == baseLogs.filter.userId }
+            val currentLogs = if (memberFilterStillValid) {
+                baseLogs
+            } else {
+                baseLogs.copy(
+                    filter = baseLogs.filter.copy(userId = null),
+                    loadedFilter = null,
+                    response = null,
+                    items = emptyList(),
+                    summary = GroupPrayerLogsSummary(),
+                    isMonthComplete = false,
+                    nextCursor = null,
+                    hasMore = false
+                )
+            }
+            state.copy(
+                showGroupPrayerLog = true,
+                showGroupSettings = false,
+                groupPrayerLogs = currentLogs,
+                errorMessage = null
+            )
+        }
+        refreshActiveGroup()
+        loadGroupPrayerLogs(reset = true)
+    }
+
+    fun closeGroupPrayerLog() {
+        _uiState.update { it.copy(showGroupPrayerLog = false) }
+    }
+
+    fun refreshGroupPrayerLogs() {
+        if (_uiState.value.activeGroup == null) return
+        refreshActiveGroup()
+        loadGroupPrayerLogs(reset = true)
+    }
+
+    fun setGroupPrayerLogMemberFilter(userId: String?) {
+        updateGroupPrayerLogsFilter { it.copy(userId = userId) }
+    }
+
+    fun setGroupPrayerLogPrayerFilter(prayer: PrayerName?) {
+        updateGroupPrayerLogsFilter { it.copy(prayer = prayer) }
+    }
+
+    fun setGroupPrayerLogStatusFilter(status: TimingStatus?) {
+        updateGroupPrayerLogsFilter { it.copy(status = status) }
+    }
+
+    fun setGroupPrayerLogSort(sort: GroupPrayerLogSort) {
+        updateGroupPrayerLogsFilter { it.copy(sort = sort) }
+    }
+
+    fun clearGroupPrayerLogFilters() {
+        updateGroupPrayerLogsFilter {
+            it.copy(userId = null, prayer = null, status = null)
+        }
+    }
+
+    private fun updateGroupPrayerLogsFilter(
+        transform: (GroupPrayerLogsFilter) -> GroupPrayerLogsFilter
+    ) {
+        val current = _uiState.value.groupPrayerLogs.filter
+        val next = transform(current)
+        if (next == current) return
+        _uiState.update { state ->
+            state.copy(
+                groupPrayerLogs = state.groupPrayerLogs.copy(
+                    filter = next,
+                    loadedFilter = null,
+                    response = null,
+                    items = emptyList(),
+                    summary = GroupPrayerLogsSummary(),
+                    isMonthComplete = false,
+                    nextCursor = null,
+                    hasMore = false,
+                    errorMessage = null,
+                    loadMoreError = null
+                )
+            )
+        }
+        loadGroupPrayerLogs(reset = true)
+    }
+
+    fun loadMoreGroupPrayerLogs() {
+        val stateSnapshot = _uiState.value
+        val groupId = stateSnapshot.activeGroup?.id ?: return
+        val monthStr = stateSnapshot.selectedMonth.format(DateTimeFormatter.ofPattern("yyyy-MM"))
+        if (!stateSnapshot.groupPrayerLogs.canLoadMoreFor(groupId, monthStr)) {
+            return
+        }
+        loadGroupPrayerLogs(reset = false)
+    }
+
+    private fun loadGroupPrayerLogs(reset: Boolean) {
+        val token = store.authToken ?: return
+        val stateSnapshot = _uiState.value
+        val groupId = stateSnapshot.activeGroup?.id ?: return
+        val monthStr = stateSnapshot.selectedMonth.format(DateTimeFormatter.ofPattern("yyyy-MM"))
+        val filter = stateSnapshot.groupPrayerLogs.filter
+        val cursor = if (reset) null else stateSnapshot.groupPrayerLogs.nextCursor
+
+        prayerLogsJob?.cancel()
+        val requestSeq = ++prayerLogsRequestSeq
+        prayerLogsJob = viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    groupPrayerLogs = state.groupPrayerLogs.beginLoad(
+                        targetGroupId = groupId,
+                        targetMonth = monthStr,
+                        targetFilter = filter,
+                        reset = reset
+                    )
+                )
+            }
+            try {
+                val res = api.getGroupLeaderboardLogs(
+                    baseUrl = _uiState.value.serverUrl,
+                    token = token,
+                    groupId = groupId,
+                    month = monthStr,
+                    userId = filter.userId,
+                    prayer = filter.prayer,
+                    status = filter.status,
+                    sort = filter.sort,
+                    limit = 50,
+                    cursor = cursor
+                )
+                if (requestSeq != prayerLogsRequestSeq || _uiState.value.activeGroup?.id != groupId) {
+                    return@launch
+                }
+                _uiState.update { state ->
+                    val mergedItems = if (reset) {
+                        res.items
+                    } else {
+                        val existingIds = state.groupPrayerLogs.items.asSequence().map { it.id }.toHashSet()
+                        state.groupPrayerLogs.items + res.items.filterNot { it.id in existingIds }
+                    }
+                    state.copy(
+                        groupPrayerLogs = state.groupPrayerLogs.copy(
+                            groupId = res.groupId,
+                            month = res.month,
+                            loadedFilter = filter,
+                            response = res,
+                            items = mergedItems,
+                            summary = res.summary,
+                            timezone = res.timezone,
+                            isMonthComplete = res.isMonthComplete,
+                            nextCursor = res.nextCursor,
+                            hasMore = res.hasMore && !res.nextCursor.isNullOrBlank(),
+                            isLoading = false,
+                            isLoadingMore = false,
+                            errorMessage = null,
+                            loadMoreError = null
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (requestSeq != prayerLogsRequestSeq) return@launch
+                if (e.statusCode == 403 || e.statusCode == 404) {
+                    handleRemovedFromGroup(token, groupId, e.message, requireActiveMatch = true)
+                } else {
+                    val msg = e.message ?: "Failed to load prayer log"
+                    _uiState.update { state ->
+                        state.copy(
+                            groupPrayerLogs = state.groupPrayerLogs.copy(
+                                isLoading = false,
+                                isLoadingMore = false,
+                                errorMessage = if (reset) msg else state.groupPrayerLogs.errorMessage,
+                                loadMoreError = if (!reset) msg else null
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                if (requestSeq != prayerLogsRequestSeq) return@launch
+                val msg = e.message ?: "Failed to load prayer log"
+                _uiState.update { state ->
+                    state.copy(
+                        groupPrayerLogs = state.groupPrayerLogs.copy(
+                            isLoading = false,
+                            isLoadingMore = false,
+                            errorMessage = if (reset) msg else state.groupPrayerLogs.errorMessage,
+                            loadMoreError = if (!reset) msg else null
+                        )
+                    )
+                }
+            }
+        }
     }
 
     fun handleNotificationIntent(
@@ -407,7 +719,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     activeTab = MainTab.TODAY,
                     showAvatarCreator = false,
-                    showGroupSettings = false
+                    showGroupSettings = false,
+                    showGroupPrayerLog = false
                 )
             }
         }
@@ -595,6 +908,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun handleSessionExpired(message: String) {
+        prayerLogsJob?.cancel()
         val appContext = getApplication<Application>()
         PrayerReminderScheduler.cancelAll(appContext)
         _uiState.update { state ->
@@ -947,6 +1261,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 selectedDate = today,
                 activeTab = MainTab.TODAY,
                 showGroupSettings = false,
+                showGroupPrayerLog = false,
+                groupPrayerLogs = GroupPrayerLogsUiState(),
                 isLoading = false,
                 authError = null,
                 configLoadError = null,
@@ -969,6 +1285,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun signOut() {
+        prayerLogsJob?.cancel()
         val token = store.authToken
         val refreshToken = store.refreshToken
         val providerMode = store.authProviderMode
@@ -1009,7 +1326,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(activeTab = tab, showGroupSettings = false) }
+        _uiState.update { it.copy(activeTab = tab, showGroupSettings = false, showGroupPrayerLog = false) }
         when (tab) {
             MainTab.TODAY -> loadSchedule(_uiState.value.selectedDate)
             MainTab.LEADERBOARD -> {
@@ -1072,13 +1389,16 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     "You left \"${group.name}\""
                 }
+                prayerLogsJob?.cancel()
                 _uiState.update {
                     it.copy(
                         groups = remainingGroups,
                         activeGroup = null,
                         leaderboard = null,
+                        groupPrayerLogs = GroupPrayerLogsUiState(),
                         latestInvite = null,
                         showGroupSettings = false,
+                        showGroupPrayerLog = false,
                         isLoading = false,
                         statusMessage = msg
                     )
@@ -1107,9 +1427,24 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val updated = api.kickMember(_uiState.value.serverUrl, token, group.id, userId)
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val updatedLogs = if (state.groupPrayerLogs.filter.userId == userId) {
+                        state.groupPrayerLogs.copy(
+                            filter = state.groupPrayerLogs.filter.copy(userId = null),
+                            loadedFilter = null,
+                            response = null,
+                            items = emptyList(),
+                            summary = GroupPrayerLogsSummary(),
+                            isMonthComplete = false,
+                            nextCursor = null,
+                            hasMore = false
+                        )
+                    } else {
+                        state.groupPrayerLogs
+                    }
+                    state.copy(
                         activeGroup = updated,
+                        groupPrayerLogs = updatedLogs,
                         isLoading = false,
                         statusMessage = "Removed $targetName from \"${updated.name}\""
                     )
@@ -1157,15 +1492,18 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.timezone)
                 val month = YearMonth.now(tz)
+                prayerLogsJob?.cancel()
                 _uiState.update {
                     it.copy(
                         groups = groups,
                         activeGroup = group,
                         selectedMonth = month,
                         leaderboard = null,
+                        groupPrayerLogs = GroupPrayerLogsUiState(),
                         latestInvite = null,
                         activeTab = MainTab.LEADERBOARD,
                         showGroupSettings = false,
+                        showGroupPrayerLog = false,
                         isLoading = false,
                         statusMessage = "Group \"${group.name}\" created"
                     )
@@ -1200,6 +1538,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.timezone)
                 val month = YearMonth.now(tz)
+                prayerLogsJob?.cancel()
                 _uiState.update {
                     it.copy(
                         pendingInviteCode = null,
@@ -1207,9 +1546,11 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         activeGroup = group,
                         selectedMonth = month,
                         leaderboard = null,
+                        groupPrayerLogs = GroupPrayerLogsUiState(),
                         latestInvite = null,
                         activeTab = MainTab.LEADERBOARD,
                         showGroupSettings = false,
+                        showGroupPrayerLog = false,
                         isLoading = false,
                         statusMessage = "Joined \"${group.name}\""
                     )
@@ -1237,13 +1578,20 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.timezone)
                 val month = YearMonth.now(tz)
+                prayerLogsJob?.cancel()
                 _uiState.update {
                     it.copy(
                         activeGroup = group,
                         selectedMonth = month,
                         leaderboard = it.leaderboard?.takeIf { lb -> lb.groupId == group.id },
+                        groupPrayerLogs = if (it.groupPrayerLogs.groupId == group.id) {
+                            it.groupPrayerLogs
+                        } else {
+                            GroupPrayerLogsUiState()
+                        },
                         latestInvite = null,
                         showGroupSettings = false,
+                        showGroupPrayerLog = false,
                         activeTab = if (switchToLeaderboard) MainTab.LEADERBOARD else it.activeTab,
                         isLoading = false
                     )
@@ -1298,12 +1646,15 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
         // Detach immediately so concurrent 403/404s from refreshActiveGroup + loadLeaderboard
         // only execute recovery once.
+        prayerLogsJob?.cancel()
         _uiState.update {
             it.copy(
                 activeGroup = null,
                 leaderboard = null,
+                groupPrayerLogs = GroupPrayerLogsUiState(),
                 latestInvite = null,
-                showGroupSettings = false
+                showGroupSettings = false,
+                showGroupPrayerLog = false
             )
         }
         val remainingGroups = try {
@@ -1319,8 +1670,10 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 groups = remainingGroups,
                 activeGroup = null,
                 leaderboard = null,
+                groupPrayerLogs = GroupPrayerLogsUiState(),
                 latestInvite = null,
                 showGroupSettings = false,
+                showGroupPrayerLog = false,
                 isLoading = false,
                 errorMessage = message ?: "You are no longer a member of this group"
             )
@@ -1483,6 +1836,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         val next = _uiState.value.selectedMonth.plusMonths(deltaMonths)
         _uiState.update { it.copy(selectedMonth = next) }
         loadLeaderboard(groupId, next)
+        if (_uiState.value.showGroupPrayerLog) {
+            loadGroupPrayerLogs(reset = true)
+        }
     }
 
     fun refreshLeaderboard() {

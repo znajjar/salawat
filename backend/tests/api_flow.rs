@@ -4251,3 +4251,884 @@ async fn multi_timezone_leaderboard_and_cross_month_week_multiplier() {
     assert_eq!(ny_dec.day_completion_bonus_points, 50);
     assert_eq!(ny_dec.total_points, 875);
 }
+
+fn assert_no_forbidden_keys(val: &Value, forbidden: &[&str]) {
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map {
+                assert!(
+                    !forbidden.contains(&k.as_str()),
+                    "forbidden private key '{k}' leaked in JSON response: {val}"
+                );
+                assert_no_forbidden_keys(v, forbidden);
+            }
+        }
+        Value::Array(arr) => {
+            for elem in arr {
+                assert_no_forbidden_keys(elem, forbidden);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[tokio::test]
+async fn leaderboard_logs_auth_validation_filters_pagination_privacy_and_reconciliation() {
+    let (state, app) = test_app_with_config(base_config());
+
+    // Verify new covering index exists on fresh DB
+    let has_index: bool = state
+        .db
+        .with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_prayer_logs_user_logged_at'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok(count == 1)
+        })
+        .unwrap();
+    assert!(has_index, "idx_prayer_logs_user_logged_at must exist");
+
+    // 1. Create admin (Warsaw), member (Amman), and outsider (not in group)
+    let (_, admin_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Tariq", "email": "tariq-secret@example.com" })),
+    )
+    .await;
+    let admin_token = admin_auth["token"].as_str().unwrap().to_string();
+    let admin_uid = admin_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, member_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Nadia", "email": "nadia-secret@example.com" })),
+    )
+    .await;
+    let member_token = member_auth["token"].as_str().unwrap().to_string();
+    let member_uid = member_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, outsider_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Outsider", "email": "outsider@example.com" })),
+    )
+    .await;
+    let outsider_token = outsider_auth["token"].as_str().unwrap().to_string();
+
+    // Set avatars & multi-timezone personal locations
+    let avatar_url = "https://api.dicebear.com/9.x/avataaars/png?seed=Tariq";
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me",
+        Some(&admin_token),
+        Some(json!({ "avatar_url": avatar_url })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&admin_token),
+        Some(json!({
+            "latitude": 52.2297,
+            "longitude": 21.0122,
+            "timezone": "Europe/Warsaw",
+            "calculation_method": "muslim_world_league",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&member_token),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Create group anchored to Asia/Amman, with late_points = 10 to test non-multiplied late scoring too
+    let (st, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&admin_token),
+        Some(json!({ "name": "Reconcile Family", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let mut cfg = group["scoring_config"].clone();
+    cfg["late_points"] = json!(10);
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/scoring"),
+        Some(&admin_token),
+        Some(cfg),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (_, invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({})),
+    )
+    .await;
+    let code = invite["code"].as_str().unwrap();
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{code}/join"),
+        Some(&member_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // 2. Auth & access checks: 401 unauth, 404 missing group, 403 non-member
+    let (st, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    let (st, _) = send_json(
+        &app,
+        Method::GET,
+        "/api/groups/does-not-exist/leaderboard/logs",
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (st, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs"),
+        Some(&outsider_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // 3. Query parameter validation checks (all must return 400)
+    for bad_qs in [
+        "month=not-a-month",
+        "date=2025-12-1",
+        "date=invalid",
+        "prayer=witr",
+        "status=missed",
+        "sort=points",
+        "limit=0",
+        "limit=201",
+        "limit=-5",
+        "limit=abc",
+        "cursor=%%%invalid%%%",
+    ] {
+        let (st, _) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/groups/{group_id}/leaderboard/logs?{bad_qs}"),
+            Some(&admin_token),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "expected 400 for ?{bad_qs}");
+    }
+
+    // 4. Populate rich logs across cross-month boundary & all 3 timing statuses!
+    // Tariq (Warsaw):
+    // - Sun 2025-11-30 (prev month!): Completed -> gives week_prior=1 (150%) on Mon 2025-12-01!
+    log_day_prayers(&app, &admin_token, "2025-11-30", &[]).await;
+    // - Mon 2025-12-01: Completed (5/5 on time, 150% mult + 50 day bonus)
+    let tariq_mon = log_day_prayers(&app, &admin_token, "2025-12-01", &[]).await;
+    // - Tue 2025-12-02: Preserved (Dhuhr late same-day -> week_prior=2 -> 160% on on-time, 100% on late, NO bonus)
+    let tariq_tue =
+        log_day_prayers(&app, &admin_token, "2025-12-02", &[("dhuhr", "late_same_day")]).await;
+    // - Wed 2025-12-03: 2nd consecutive late day (Dhuhr late same-day -> day_is_preserved MUST be false!)
+    let tariq_wed =
+        log_day_prayers(&app, &admin_token, "2025-12-03", &[("dhuhr", "late_same_day")]).await;
+
+    // Nadia (Amman):
+    // - Tue 2025-12-02:
+    //   * Fajr: on-time after grace (25m after start) -> in_grace_period = false
+    //   * Dhuhr: late same-day (+10m after window_end) -> timing_status = "late"
+    //   * Asr: made up on later day (2025-12-03T12:00:00Z >= isha_window_end) -> timing_status = "later_day"
+    //   * Maghrib: skipped
+    //   * Isha: late (+12m after isha window_end) -> ALWAYS timing_status = "later_day"!
+    let (st, nadia_sched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/schedule?date=2025-12-02",
+        Some(&member_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let nadia_prayers = nadia_sched["prayers"].as_array().unwrap();
+    let n_fajr_start =
+        DateTime::parse_from_rfc3339(nadia_prayers[0]["window_start"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+    let n_dhuhr_end =
+        DateTime::parse_from_rfc3339(nadia_prayers[1]["window_end"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+    let n_isha_end =
+        DateTime::parse_from_rfc3339(nadia_prayers[4]["window_end"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+
+    let nadia_fajr_prayed = n_fajr_start + Duration::minutes(25);
+    let nadia_dhuhr_prayed = n_dhuhr_end + Duration::minutes(10);
+    let nadia_asr_prayed = DateTime::parse_from_rfc3339("2025-12-03T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let nadia_isha_prayed = n_isha_end + Duration::minutes(12);
+
+    let mut nadia_ids = Vec::new();
+    for (prayer, prayed_dt) in [
+        ("fajr", nadia_fajr_prayed),
+        ("dhuhr", nadia_dhuhr_prayed),
+        ("asr", nadia_asr_prayed),
+        ("isha", nadia_isha_prayed),
+    ] {
+        let (st, resp) = send_json(
+            &app,
+            Method::POST,
+            "/api/me/logs",
+            Some(&member_token),
+            Some(json!({
+                "prayer_date": "2025-12-02",
+                "prayer": prayer,
+                "prayed_at": prayed_dt.to_rfc3339()
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "failed logging nadia {prayer}: {resp}");
+        nadia_ids.push((prayer.to_string(), resp["id"].as_str().unwrap().to_string()));
+    }
+
+    // Set deterministic logged_at values on selected rows to test:
+    // - Backdate threshold (0m, 4m59s -> false; 5m00s, 38m15s -> true; clock skew -2m -> 0, false)
+    // - Identical logged_at tie-breaking by id DESC
+    let t_mon_fajr_id = tariq_mon[0].1["id"].as_str().unwrap().to_string();
+    let t_mon_dhuhr_id = tariq_mon[1].1["id"].as_str().unwrap().to_string();
+    let t_mon_asr_id = tariq_mon[2].1["id"].as_str().unwrap().to_string();
+    let t_mon_maghrib_id = tariq_mon[3].1["id"].as_str().unwrap().to_string();
+    let t_mon_isha_id = tariq_mon[4].1["id"].as_str().unwrap().to_string();
+    let t_mon_fajr_prayed =
+        DateTime::parse_from_rfc3339(tariq_mon[0].1["prayed_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+    let t_mon_dhuhr_prayed =
+        DateTime::parse_from_rfc3339(tariq_mon[1].1["prayed_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+    let t_mon_asr_prayed =
+        DateTime::parse_from_rfc3339(tariq_mon[2].1["prayed_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+    let t_mon_maghrib_prayed =
+        DateTime::parse_from_rfc3339(tariq_mon[3].1["prayed_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+    let t_mon_isha_prayed =
+        DateTime::parse_from_rfc3339(tariq_mon[4].1["prayed_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+
+    // Also tie two logs on the exact same logged_at timestamp to verify deterministic id DESC tie-break!
+    let tied_logged_at = "2025-12-10T10:00:00Z";
+    let t_tue_fajr_id = tariq_tue[0].1["id"].as_str().unwrap().to_string();
+    let t_wed_fajr_id = tariq_wed[0].1["id"].as_str().unwrap().to_string();
+
+    state
+        .db
+        .with_conn(|conn| {
+            // 0m delay -> not backdated
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![t_mon_fajr_prayed.to_rfc3339(), t_mon_fajr_id],
+            )?;
+            // 4m59s delay -> 4 min, NOT backdated
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![
+                    (t_mon_dhuhr_prayed + Duration::seconds(299)).to_rfc3339(),
+                    t_mon_dhuhr_id
+                ],
+            )?;
+            // 5m00s delay -> 5 min, backdated!
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![
+                    (t_mon_asr_prayed + Duration::seconds(300)).to_rfc3339(),
+                    t_mon_asr_id
+                ],
+            )?;
+            // 38m15s delay -> 38 min, backdated!
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![
+                    (t_mon_maghrib_prayed + Duration::seconds(38 * 60 + 15)).to_rfc3339(),
+                    t_mon_maghrib_id
+                ],
+            )?;
+            // Negative clock skew (-2m) -> clamped to 0, NOT backdated
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![
+                    (t_mon_isha_prayed - Duration::minutes(2)).to_rfc3339(),
+                    t_mon_isha_id
+                ],
+            )?;
+            // Tie two logs on exact same logged_at
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![tied_logged_at, t_tue_fajr_id],
+            )?;
+            conn.execute(
+                "UPDATE prayer_logs SET logged_at = ?1 WHERE id = ?2",
+                rusqlite::params![tied_logged_at, t_wed_fajr_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    // 5. Fetch unfiltered logs as admin AND as regular member -> MUST be identical!
+    let (st_a, admin_logs) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&limit=200"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st_a, StatusCode::OK);
+    let (st_m, member_logs) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&limit=200"),
+        Some(&member_token),
+        None,
+    )
+    .await;
+    assert_eq!(st_m, StatusCode::OK);
+    assert_eq!(admin_logs, member_logs);
+
+    // Top-level contract fields
+    assert_eq!(admin_logs["group_id"], group_id);
+    assert_eq!(admin_logs["month"], "2025-12");
+    assert_eq!(admin_logs["timezone"], "Asia/Amman");
+    assert_eq!(admin_logs["sort"], "recent");
+    assert_eq!(admin_logs["has_more"], false);
+    assert!(admin_logs["next_cursor"].is_null());
+
+    // Privacy check: NEVER leak private fields or emails anywhere in the JSON!
+    assert_no_forbidden_keys(
+        &admin_logs,
+        &[
+            "email",
+            "latitude",
+            "longitude",
+            "calculation_method",
+            "madhab",
+            "auth_user_id",
+            "google_sub",
+        ],
+    );
+    let serialized = admin_logs.to_string();
+    assert!(!serialized.contains("tariq-secret@example.com"));
+    assert!(!serialized.contains("nadia-secret@example.com"));
+
+    // Total logs in 2025-12: Tariq 15 (Mon+Tue+Wed) + Nadia 4 (Tue) = 19 (Sun Nov 30 excluded!)
+    let all_recent_items = admin_logs["items"].as_array().unwrap();
+    assert_eq!(all_recent_items.len(), 19);
+    assert_eq!(admin_logs["summary"]["total_logs"], 19);
+    // On time: Tariq 5 (Mon) + 4 (Tue) + 4 (Wed) + Nadia 1 (Fajr) = 14
+    // Late (same-day): Tariq 1 (Tue Dhuhr) + 1 (Wed Dhuhr) + Nadia 1 (Tue Dhuhr) = 3
+    // Later day: Nadia 1 (Tue Asr qada) + 1 (Tue Isha late) = 2
+    assert_eq!(admin_logs["summary"]["on_time_count"], 14);
+    assert_eq!(admin_logs["summary"]["late_count"], 3);
+    assert_eq!(admin_logs["summary"]["later_day_count"], 2);
+    // Only Tariq Mon 2025-12-01 is Completed -> 1 completed day * 50 = 50 bonus
+    assert_eq!(admin_logs["summary"]["completed_days_count"], 1);
+    assert_eq!(admin_logs["summary"]["day_completion_bonus_points"], 50);
+
+    // Check individual item semantics (backdating, avatar, role, member_timezone, day_*, grace, late)
+    let find_item = |id: &str| -> &Value {
+        all_recent_items
+            .iter()
+            .find(|i| i["id"].as_str() == Some(id))
+            .expect("item not found")
+    };
+
+    let mon_fajr = find_item(&t_mon_fajr_id);
+    assert_eq!(mon_fajr["display_name"], "Tariq");
+    assert_eq!(mon_fajr["avatar_url"], avatar_url);
+    assert_eq!(mon_fajr["role"], "admin");
+    assert_eq!(mon_fajr["member_timezone"], "Europe/Warsaw");
+    assert_eq!(mon_fajr["timing_status"], "on_time");
+    assert_eq!(mon_fajr["is_late"], false);
+    assert_eq!(mon_fajr["in_grace_period"], true);
+    assert_eq!(mon_fajr["elapsed_minutes"], 0);
+    assert!(mon_fajr["minutes_late"].is_null());
+    assert_eq!(mon_fajr["logged_delay_minutes"], 0);
+    assert_eq!(mon_fajr["is_backdated"], false);
+    // Cross-month week-1 multiplier from Sun Nov 30 -> 150%! 150 * 1.5 = 225
+    assert_eq!(mon_fajr["base_points"], 150);
+    assert_eq!(mon_fajr["multiplier_pct"], 150);
+    assert_eq!(mon_fajr["points"], 225);
+    assert_eq!(mon_fajr["day_logged_count"], 5);
+    assert_eq!(mon_fajr["day_on_time_count"], 5);
+    assert_eq!(mon_fajr["day_is_completed"], true);
+    assert_eq!(mon_fajr["day_is_preserved"], false);
+    assert_eq!(mon_fajr["day_completion_bonus"], 50);
+
+    // Backdating boundary assertions
+    let mon_dhuhr = find_item(&t_mon_dhuhr_id);
+    assert_eq!(mon_dhuhr["logged_delay_minutes"], 4);
+    assert_eq!(mon_dhuhr["is_backdated"], false);
+
+    let mon_asr = find_item(&t_mon_asr_id);
+    assert_eq!(mon_asr["logged_delay_minutes"], 5);
+    assert_eq!(mon_asr["is_backdated"], true);
+
+    let mon_maghrib = find_item(&t_mon_maghrib_id);
+    assert_eq!(mon_maghrib["logged_delay_minutes"], 38);
+    assert_eq!(mon_maghrib["is_backdated"], true);
+
+    let mon_isha = find_item(&t_mon_isha_id);
+    assert_eq!(mon_isha["logged_delay_minutes"], 0);
+    assert_eq!(mon_isha["is_backdated"], false);
+
+    // Tariq Tue (preserved) vs Wed (2nd consecutive late -> NOT preserved!)
+    let tue_fajr = find_item(&t_tue_fajr_id);
+    assert_eq!(tue_fajr["multiplier_pct"], 160);
+    assert_eq!(tue_fajr["base_points"], 150);
+    assert_eq!(tue_fajr["points"], 240);
+    assert_eq!(tue_fajr["day_is_completed"], false);
+    assert_eq!(tue_fajr["day_is_preserved"], true);
+    assert_eq!(tue_fajr["day_completion_bonus"], 0);
+
+    let tue_dhuhr = find_item(tariq_tue[1].1["id"].as_str().unwrap());
+    assert_eq!(tue_dhuhr["timing_status"], "late");
+    assert_eq!(tue_dhuhr["is_late"], true);
+    assert_eq!(tue_dhuhr["in_grace_period"], false);
+    assert_eq!(tue_dhuhr["minutes_late"], 10);
+    assert_eq!(tue_dhuhr["base_points"], 10);
+    assert_eq!(tue_dhuhr["multiplier_pct"], 100);
+    assert_eq!(tue_dhuhr["points"], 10);
+
+    let wed_fajr = find_item(&t_wed_fajr_id);
+    assert_eq!(wed_fajr["day_is_completed"], false);
+    assert_eq!(wed_fajr["day_is_preserved"], false);
+
+    // Nadia (Amman) 3-tier statuses + member_timezone + partial day stats + post-grace
+    let nadia_fajr = find_item(&nadia_ids[0].1);
+    assert_eq!(nadia_fajr["role"], "member");
+    assert_eq!(nadia_fajr["member_timezone"], "Asia/Amman");
+    assert_eq!(nadia_fajr["timing_status"], "on_time");
+    assert_eq!(nadia_fajr["elapsed_minutes"], 25);
+    assert_eq!(nadia_fajr["in_grace_period"], false);
+    assert_eq!(nadia_fajr["day_logged_count"], 4);
+    assert_eq!(nadia_fajr["day_on_time_count"], 1);
+    assert_eq!(nadia_fajr["day_is_completed"], false);
+    assert_eq!(nadia_fajr["day_is_preserved"], false);
+
+    let nadia_dhuhr = find_item(&nadia_ids[1].1);
+    assert_eq!(nadia_dhuhr["timing_status"], "late");
+    assert_eq!(nadia_dhuhr["minutes_late"], 10);
+
+    let nadia_asr = find_item(&nadia_ids[2].1);
+    assert_eq!(nadia_asr["timing_status"], "later_day");
+    assert_eq!(nadia_asr["is_late"], true);
+    assert!(nadia_asr["minutes_late"].as_i64().unwrap() > 60);
+
+    let nadia_isha = find_item(&nadia_ids[3].1);
+    assert_eq!(nadia_isha["timing_status"], "later_day");
+    assert_eq!(nadia_isha["is_late"], true);
+    assert_eq!(nadia_isha["minutes_late"], 12);
+
+    // Verify tied logged_at order is id DESC
+    let tied_positions: Vec<&str> = all_recent_items
+        .iter()
+        .filter(|i| i["logged_at"].as_str() == Some(tied_logged_at))
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(tied_positions.len(), 2);
+    assert!(tied_positions[0] > tied_positions[1]);
+
+    // 6. Verify sort=prayer_time ordering (prayer_date DESC, prayed_at DESC, id DESC)
+    let (st, pt_logs) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&sort=prayer_time&limit=200"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(pt_logs["sort"], "prayer_time");
+    let all_pt_items = pt_logs["items"].as_array().unwrap();
+    assert_eq!(all_pt_items.len(), 19);
+    for w in all_pt_items.windows(2) {
+        let a_date = w[0]["prayer_date"].as_str().unwrap();
+        let b_date = w[1]["prayer_date"].as_str().unwrap();
+        let a_prayed = DateTime::parse_from_rfc3339(w[0]["prayed_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+        let b_prayed = DateTime::parse_from_rfc3339(w[1]["prayed_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+        let a_id = w[0]["id"].as_str().unwrap();
+        let b_id = w[1]["id"].as_str().unwrap();
+        assert!(
+            (a_date, a_prayed, a_id) > (b_date, b_prayed, b_id),
+            "prayer_time sort violated between {a_id} and {b_id}"
+        );
+    }
+
+    // 7. Keyset pagination without skips/duplicates for BOTH sort modes + stable summary + mismatch 400
+    for (sort_mode, expected_items, expected_summary) in [
+        ("recent", all_recent_items, &admin_logs["summary"]),
+        ("prayer_time", all_pt_items, &pt_logs["summary"]),
+    ] {
+        let mut cursor: Option<String> = None;
+        let mut collected_ids: Vec<String> = Vec::new();
+        let mut first_cursor: Option<String> = None;
+        loop {
+            let mut uri = format!(
+                "/api/groups/{group_id}/leaderboard/logs?month=2025-12&sort={sort_mode}&limit=4"
+            );
+            if let Some(ref c) = cursor {
+                uri.push_str(&format!("&cursor={c}"));
+            }
+            let (st, page) = send_json(&app, Method::GET, &uri, Some(&admin_token), None).await;
+            assert_eq!(st, StatusCode::OK);
+            // Summary MUST remain identical on every page (full filtered set before cursor)
+            assert_eq!(&page["summary"], expected_summary);
+
+            let items = page["items"].as_array().unwrap();
+            assert!(!items.is_empty() && items.len() <= 4);
+            for item in items {
+                collected_ids.push(item["id"].as_str().unwrap().to_string());
+            }
+
+            if page["has_more"].as_bool().unwrap() {
+                let next_c = page["next_cursor"].as_str().unwrap().to_string();
+                if first_cursor.is_none() {
+                    first_cursor = Some(next_c.clone());
+                }
+                cursor = Some(next_c);
+            } else {
+                assert!(page["next_cursor"].is_null());
+                break;
+            }
+        }
+
+        let expected_ids: Vec<String> = expected_items
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            collected_ids, expected_ids,
+            "keyset pagination mismatch for sort={sort_mode}"
+        );
+
+        // Passing cursor from this sort mode into the opposite sort mode MUST return 400!
+        let opposite = if sort_mode == "recent" {
+            "prayer_time"
+        } else {
+            "recent"
+        };
+        let (st, _) = send_json(
+            &app,
+            Method::GET,
+            &format!(
+                "/api/groups/{group_id}/leaderboard/logs?month=2025-12&sort={opposite}&cursor={}",
+                first_cursor.unwrap()
+            ),
+            Some(&admin_token),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    // 8. Filters: user_id, prayer, status (all 3 tiers), date (in-month and out-of-month), non-member user_id
+    let (st, only_late) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&status=late"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(only_late["summary"]["total_logs"], 3);
+    assert_eq!(only_late["summary"]["late_count"], 3);
+    assert_eq!(only_late["summary"]["on_time_count"], 0);
+    assert_eq!(only_late["summary"]["later_day_count"], 0);
+    assert_eq!(only_late["summary"]["completed_days_count"], 0);
+    assert_eq!(only_late["summary"]["day_completion_bonus_points"], 0);
+
+    let (st, only_later_day) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&status=later_day"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(only_later_day["summary"]["total_logs"], 2);
+    assert_eq!(only_later_day["summary"]["later_day_count"], 2);
+    for item in only_later_day["items"].as_array().unwrap() {
+        assert_eq!(item["timing_status"], "later_day");
+        assert_eq!(item["user_id"], member_uid);
+    }
+
+    let (st, only_fajr) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&prayer=fajr"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    // 3 Tariq Fajrs (Mon/Tue/Wed) + 1 Nadia Fajr (Tue) = 4
+    assert_eq!(only_fajr["summary"]["total_logs"], 4);
+    assert_eq!(only_fajr["summary"]["completed_days_count"], 1);
+    assert_eq!(only_fajr["summary"]["day_completion_bonus_points"], 50);
+    for item in only_fajr["items"].as_array().unwrap() {
+        assert_eq!(item["prayer"], "fajr");
+    }
+
+    let (st, only_date) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&date=2025-12-01"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(only_date["summary"]["total_logs"], 5);
+    assert_eq!(only_date["summary"]["completed_days_count"], 1);
+    assert_eq!(only_date["summary"]["day_completion_bonus_points"], 50);
+
+    // Date outside month -> empty 200 OK
+    let (st, out_of_month) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&date=2025-11-30"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(out_of_month["items"].as_array().unwrap().len(), 0);
+    assert_eq!(out_of_month["summary"]["total_logs"], 0);
+    assert_eq!(out_of_month["has_more"], false);
+    assert!(out_of_month["next_cursor"].is_null());
+
+    // Non-member user_id -> empty 200 OK
+    let (st, unknown_user) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&user_id=nonexistent-user"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(unknown_user["items"].as_array().unwrap().len(), 0);
+    assert_eq!(unknown_user["summary"]["total_logs"], 0);
+
+    // 9. EXACT reconciliation against GET /api/groups/{group_id}/leaderboard?month=2025-12!
+    let (st, lb) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2025-12"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let lb_entries = lb["entries"].as_array().unwrap();
+    assert_eq!(lb_entries.len(), 2);
+
+    for entry in lb_entries {
+        let uid = entry["user_id"].as_str().unwrap();
+        let (st, u_logs) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&user_id={uid}&limit=200"),
+            Some(&admin_token),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        let items = u_logs["items"].as_array().unwrap();
+        let summary = &u_logs["summary"];
+
+        assert_eq!(summary["total_logs"], entry["prayers_logged"]);
+        assert_eq!(summary["on_time_count"], entry["on_time_count"]);
+        assert_eq!(
+            summary["late_count"].as_i64().unwrap() + summary["later_day_count"].as_i64().unwrap(),
+            entry["late_count"].as_i64().unwrap()
+        );
+        assert_eq!(summary["completed_days_count"], entry["completed_days_count"]);
+        assert_eq!(
+            summary["day_completion_bonus_points"],
+            entry["day_completion_bonus_points"]
+        );
+
+        let sum_item_pts: i64 = items.iter().map(|i| i["points"].as_i64().unwrap()).sum();
+        assert_eq!(sum_item_pts, summary["total_prayer_points"].as_i64().unwrap());
+        assert_eq!(
+            sum_item_pts + summary["day_completion_bonus_points"].as_i64().unwrap(),
+            entry["total_points"].as_i64().unwrap()
+        );
+
+        for prayer in ["fajr", "dhuhr", "asr", "maghrib", "isha"] {
+            let per_prayer_sum: i64 = items
+                .iter()
+                .filter(|i| i["prayer"].as_str() == Some(prayer))
+                .map(|i| i["points"].as_i64().unwrap())
+                .sum();
+            assert_eq!(
+                per_prayer_sum,
+                entry["per_prayer_points"][prayer].as_i64().unwrap(),
+                "per_prayer_points mismatch for user={uid} prayer={prayer}"
+            );
+        }
+    }
+
+    // 10. Live-logging cursor stability: fetch page 1 of sort=recent, insert a brand new log
+    //     (newer logged_at), fetch page 2 using page 1's cursor -> NO duplicate items from page 1!
+    let (st, p1) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&sort=recent&limit=3"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let p1_ids: Vec<String> = p1["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_string())
+        .collect();
+    let p1_cursor = p1["next_cursor"].as_str().unwrap().to_string();
+
+    // Insert a brand new log (Nadia logs 2025-12-05 Fajr with current Utc::now() logged_at!)
+    let (st, dec5_sched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/schedule?date=2025-12-05",
+        Some(&member_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let dec5_fajr_start = dec5_sched["prayers"][0]["window_start"].as_str().unwrap();
+    let (st, new_log) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(&member_token),
+        Some(json!({
+            "prayer_date": "2025-12-05",
+            "prayer": "fajr",
+            "prayed_at": dec5_fajr_start
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let new_log_id = new_log["id"].as_str().unwrap().to_string();
+
+    let (st, p2) = send_json(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/groups/{group_id}/leaderboard/logs?month=2025-12&sort=recent&limit=3&cursor={p1_cursor}"
+        ),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let p2_ids: Vec<String> = p2["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_string())
+        .collect();
+    for id in &p2_ids {
+        assert!(!p1_ids.contains(id), "page 2 duplicated item {id} from page 1");
+        assert_ne!(id, &new_log_id, "newer inserted log should not appear after older cursor");
+    }
+
+    // 11. Kicking a member immediately removes their logs from BOTH /leaderboard and /leaderboard/logs
+    let (st, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/groups/{group_id}/members/{member_uid}"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, after_kick) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2025-12&limit=200"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(after_kick["summary"]["total_logs"], 15);
+    for item in after_kick["items"].as_array().unwrap() {
+        assert_eq!(item["user_id"], admin_uid);
+    }
+}
