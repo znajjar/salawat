@@ -4,6 +4,7 @@ import type {
   CreateGroupRequest,
   CreateInviteRequest,
   DailyScheduleResponse,
+  DeletePrayerLogResponse,
   GroupDetailDto,
   GroupScoringConfig,
   GroupSummaryDto,
@@ -16,6 +17,7 @@ import type {
   LeaveGroupResponse,
   LogPrayerRequest,
   PrayerLogDto,
+  PrayerLogMutationResponse,
   PublicConfigResponse,
   PushSubscriptionPayload,
   ReminderSettingsDto,
@@ -27,6 +29,7 @@ import type {
   UpdateReminderSettingsRequest,
   UserDto,
   UserLocationResponse,
+  UserStreakResponse,
 } from '../types/api';
 
 export class ApiError extends Error {
@@ -168,6 +171,10 @@ export class ApiClient {
     return this.request('GET', `/api/me/schedule${q}`, { auth: true });
   }
 
+  getMyStreak(): Promise<UserStreakResponse> {
+    return this.request('GET', '/api/me/streak', { auth: true });
+  }
+
   getUpcomingSchedule(days = 7): Promise<UpcomingScheduleResponse> {
     return this.request('GET', `/api/me/schedule/upcoming?days=${encodeURIComponent(String(days))}`, {
       auth: true,
@@ -179,14 +186,14 @@ export class ApiClient {
     return this.request('GET', `/api/me/logs${q}`, { auth: true });
   }
 
-  logPrayer(payload: LogPrayerRequest): Promise<PrayerLogDto> {
+  logPrayer(payload: LogPrayerRequest): Promise<PrayerLogMutationResponse> {
     return this.request('POST', '/api/me/logs', {
       auth: true,
       body: payload,
     });
   }
 
-  deleteLog(logId: string): Promise<{ ok: boolean }> {
+  deleteLog(logId: string): Promise<DeletePrayerLogResponse> {
     return this.request('DELETE', `/api/me/logs/${encodeURIComponent(logId)}`, {
       auth: true,
     });

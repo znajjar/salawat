@@ -12,11 +12,15 @@ use uuid::Uuid;
 use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::models::{
-    DailyScheduleResponse, PrayerLogDto, PrayerName, PrayerWindowDto, UpcomingScheduleResponse,
-    UserLocationDto, UserLocationResponse,
+    DailyScheduleResponse, DeleteLogResponse, PrayerLogDto, PrayerLogMutationResponse, PrayerName,
+    PrayerWindowDto, UpcomingScheduleResponse, UserLocationDto, UserLocationResponse,
+    UserStreakResponse,
 };
 use crate::prayer_times::compute_day_windows;
 use crate::routes::AppState;
+use crate::streaks::{
+    load_day_effective_flags, load_user_streak_summary, recompute_user_prayer_day,
+};
 
 #[derive(Deserialize)]
 pub struct ScheduleQuery {
@@ -136,6 +140,9 @@ pub async fn get_schedule(
             timezone: None,
             location: None,
             prayers: Vec::new(),
+            day_completed: false,
+            day_preserved: false,
+            streak: None,
         }));
     };
 
@@ -144,15 +151,16 @@ pub async fn get_schedule(
         .parse()
         .map_err(|_| AppError::Internal("Stored timezone is invalid".to_string()))?;
 
+    let now = Utc::now();
     let date = match query.date.as_deref() {
         Some(s) => NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").map_err(|_| {
             AppError::BadRequest("Invalid date format, expected YYYY-MM-DD".to_string())
         })?,
-        None => Utc::now().with_timezone(&tz).date_naive(),
+        None => now.with_timezone(&tz).date_naive(),
     };
 
     let date_str = date.format("%Y-%m-%d").to_string();
-    let existing_logs = state.db.with_conn(|conn| {
+    let (existing_logs, day_completed, day_preserved, streak) = state.db.with_conn(|conn| {
         let mut stmt = conn.prepare(
             "SELECT id, user_id, prayer_date, prayer, prayed_at, logged_at, window_start, window_end, is_late
              FROM prayer_logs
@@ -164,7 +172,9 @@ pub async fn get_schedule(
             let log = r?;
             map.insert(log.prayer, log);
         }
-        Ok(map)
+        let (completed, preserved) = load_day_effective_flags(conn, &auth.user.id, date)?;
+        let streak = load_user_streak_summary(conn, &auth.user.id, &loc, now)?;
+        Ok((map, completed, preserved, streak))
     })?;
 
     let windows = compute_day_windows(
@@ -192,6 +202,31 @@ pub async fn get_schedule(
         timezone: Some(tz.name().to_string()),
         location: Some(loc),
         prayers,
+        day_completed,
+        day_preserved,
+        streak: Some(streak),
+    }))
+}
+
+pub async fn get_streak(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<UserStreakResponse>, AppError> {
+    let Some(loc) = auth.user.location else {
+        return Ok(Json(UserStreakResponse {
+            location_configured: false,
+            streak: None,
+        }));
+    };
+
+    let now = Utc::now();
+    let streak = state
+        .db
+        .with_conn(|conn| load_user_streak_summary(conn, &auth.user.id, &loc, now))?;
+
+    Ok(Json(UserStreakResponse {
+        location_configured: true,
+        streak: Some(streak),
     }))
 }
 
@@ -224,7 +259,13 @@ pub async fn get_upcoming_schedule(
     let start_str = start_date.format("%Y-%m-%d").to_string();
     let end_str = end_date_exclusive.format("%Y-%m-%d").to_string();
 
-    let logs_by_date = state.db.with_conn(|conn| {
+    let prev_before_start_str = start_date
+        .pred_opt()
+        .unwrap_or(start_date)
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let (logs_by_date, day_flags) = state.db.with_conn(|conn| {
         let mut stmt = conn.prepare(
             "SELECT id, user_id, prayer_date, prayer, prayed_at, logged_at, window_start, window_end, is_late
              FROM prayer_logs
@@ -239,7 +280,30 @@ pub async fn get_upcoming_schedule(
             let log = r?;
             map.insert((log.prayer_date.clone(), log.prayer), log);
         }
-        Ok(map)
+
+        let mut day_stmt = conn.prepare(
+            "SELECT prayer_date, is_completed, is_preserved
+             FROM user_prayer_days
+             WHERE user_id = ?1 AND prayer_date >= ?2 AND prayer_date < ?3",
+        )?;
+        let day_rows = day_stmt.query_map(
+            rusqlite::params![auth.user.id, prev_before_start_str, end_str],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)? != 0,
+                    row.get::<_, i64>(2)? != 0,
+                ))
+            },
+        )?;
+        let mut flags: HashMap<NaiveDate, (bool, bool)> = HashMap::new();
+        for dr in day_rows {
+            let (d_str, completed, preserved) = dr?;
+            if let Ok(d) = NaiveDate::parse_from_str(&d_str, "%Y-%m-%d") {
+                flags.insert(d, (completed, preserved));
+            }
+        }
+        Ok((map, flags))
     })?;
 
     let mut days = Vec::new();
@@ -264,12 +328,22 @@ pub async fn get_upcoming_schedule(
             })
             .collect();
 
+        let (raw_completed, raw_preserved) = day_flags.get(&current).copied().unwrap_or((false, false));
+        let prev_preserved = current
+            .pred_opt()
+            .and_then(|p| day_flags.get(&p))
+            .map(|&(_, p)| p)
+            .unwrap_or(false);
+
         days.push(DailyScheduleResponse {
             location_configured: true,
             date: date_str,
             timezone: Some(tz.name().to_string()),
             location: Some(loc.clone()),
             prayers,
+            day_completed: raw_completed,
+            day_preserved: raw_preserved && !prev_preserved,
+            streak: None,
         });
 
         match current.succ_opt() {
@@ -289,7 +363,7 @@ pub async fn upsert_log(
     State(state): State<AppState>,
     auth: AuthUser,
     Json(body): Json<CreateLogRequest>,
-) -> Result<Json<PrayerLogDto>, AppError> {
+) -> Result<Json<PrayerLogMutationResponse>, AppError> {
     let loc = auth.user.location.ok_or_else(|| {
         AppError::BadRequest(
             "Please configure your prayer location before logging prayers".to_string(),
@@ -327,6 +401,12 @@ pub async fn upsert_log(
         date,
     )?;
 
+    let isha_window_end = windows
+        .iter()
+        .find(|w| w.prayer == PrayerName::Isha)
+        .map(|w| w.window_end)
+        .ok_or_else(|| AppError::Internal("Isha prayer window missing".to_string()))?;
+
     let window = windows
         .into_iter()
         .find(|w| w.prayer == body.prayer)
@@ -349,8 +429,12 @@ pub async fn upsert_log(
     let window_end_str = window.window_end.to_rfc3339();
     let is_late_int: i64 = if is_late { 1 } else { 0 };
 
-    let dto = state.db.with_conn(|conn| {
-        let existing_id: Option<String> = conn
+    let response = state.db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+
+        let (was_completed, was_preserved) = load_day_effective_flags(&tx, &auth.user.id, date)?;
+
+        let existing_id: Option<String> = tx
             .query_row(
                 "SELECT id FROM prayer_logs WHERE user_id = ?1 AND prayer_date = ?2 AND prayer = ?3",
                 rusqlite::params![auth.user.id, date_str, body.prayer.as_str()],
@@ -359,7 +443,7 @@ pub async fn upsert_log(
             .optional()?;
 
         let id = existing_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        conn.execute(
+        tx.execute(
             "INSERT INTO prayer_logs (id, user_id, prayer_date, prayer, prayed_at, logged_at, window_start, window_end, is_late)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(user_id, prayer_date, prayer) DO UPDATE SET
@@ -381,38 +465,134 @@ pub async fn upsert_log(
             ],
         )?;
 
-        Ok(PrayerLogDto {
-            id,
-            user_id: auth.user.id,
-            prayer_date: date_str,
-            prayer: body.prayer,
-            prayed_at: prayed_at_str,
-            logged_at: logged_at_str,
-            window_start: window_start_str,
-            window_end: window_end_str,
-            is_late,
+        recompute_user_prayer_day(&tx, &auth.user.id, date, isha_window_end, now)?;
+        let (day_completed, day_preserved) = load_day_effective_flags(&tx, &auth.user.id, date)?;
+        tx.commit()?;
+
+        let streak = load_user_streak_summary(conn, &auth.user.id, &loc, now)?;
+
+        Ok(PrayerLogMutationResponse {
+            log: PrayerLogDto {
+                id,
+                user_id: auth.user.id,
+                prayer_date: date_str,
+                prayer: body.prayer,
+                prayed_at: prayed_at_str,
+                logged_at: logged_at_str,
+                window_start: window_start_str,
+                window_end: window_end_str,
+                is_late,
+            },
+            day_completed,
+            day_preserved,
+            day_just_completed: !was_completed && day_completed,
+            day_just_preserved: !was_preserved && day_preserved,
+            streak: Some(streak),
         })
     })?;
 
-    Ok(Json(dto))
+    Ok(Json(response))
 }
 
 pub async fn delete_log(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(log_id): Path<String>,
-) -> Result<Json<serde_json::Value>, AppError> {
-    state.db.with_conn(|conn| {
-        let affected = conn.execute(
+) -> Result<Json<DeleteLogResponse>, AppError> {
+    let now = Utc::now();
+    let loc = auth.user.location;
+
+    let response = state.db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+
+        let existing: Option<(String, String, String)> = tx
+            .query_row(
+                "SELECT prayer_date, prayer, window_end
+                 FROM prayer_logs
+                 WHERE id = ?1 AND user_id = ?2",
+                rusqlite::params![log_id, auth.user.id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+
+        let (prayer_date_str, prayer_str, log_window_end_str) =
+            existing.ok_or_else(|| AppError::NotFound("Prayer log not found".to_string()))?;
+
+        let parsed_date = NaiveDate::parse_from_str(&prayer_date_str, "%Y-%m-%d")
+            .map_err(|_| AppError::Internal("Stored prayer_date is invalid".to_string()))?;
+
+        let stored_isha_end: Option<String> = tx
+            .query_row(
+                "SELECT isha_window_end
+                 FROM user_prayer_days
+                 WHERE user_id = ?1 AND prayer_date = ?2",
+                rusqlite::params![auth.user.id, prayer_date_str],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let isha_window_end = stored_isha_end
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc))
+            .or_else(|| {
+                let l = loc.as_ref()?;
+                let tz: chrono_tz::Tz = l.timezone.parse().ok()?;
+                let windows = compute_day_windows(
+                    l.latitude,
+                    l.longitude,
+                    tz,
+                    l.calculation_method,
+                    l.madhab,
+                    parsed_date,
+                )
+                .ok()?;
+                windows
+                    .into_iter()
+                    .find(|w| w.prayer == PrayerName::Isha)
+                    .map(|w| w.window_end)
+            })
+            .or_else(|| {
+                if PrayerName::parse(&prayer_str) == Some(PrayerName::Isha) {
+                    DateTime::parse_from_rfc3339(&log_window_end_str)
+                        .ok()
+                        .map(|dt| dt.with_timezone(&Utc))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| {
+                let next_day = parsed_date.succ_opt().unwrap_or(parsed_date);
+                next_day
+                    .and_hms_opt(6, 0, 0)
+                    .expect("valid fallback time")
+                    .and_utc()
+            });
+
+        tx.execute(
             "DELETE FROM prayer_logs WHERE id = ?1 AND user_id = ?2",
             rusqlite::params![log_id, auth.user.id],
         )?;
-        if affected == 0 {
-            return Err(AppError::NotFound("Prayer log not found".to_string()));
-        }
-        Ok(())
+
+        recompute_user_prayer_day(&tx, &auth.user.id, parsed_date, isha_window_end, now)?;
+        let (day_completed, day_preserved) =
+            load_day_effective_flags(&tx, &auth.user.id, parsed_date)?;
+        tx.commit()?;
+
+        let streak = match loc.as_ref() {
+            Some(l) => Some(load_user_streak_summary(conn, &auth.user.id, l, now)?),
+            None => None,
+        };
+
+        Ok(DeleteLogResponse {
+            ok: true,
+            day_completed,
+            day_preserved,
+            streak,
+        })
     })?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+
+    Ok(Json(response))
 }
 
 pub async fn list_logs(

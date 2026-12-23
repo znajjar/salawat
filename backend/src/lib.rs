@@ -8,6 +8,7 @@ pub mod reminders;
 pub mod routes;
 pub mod scoring;
 pub mod state;
+pub mod streaks;
 pub mod web_push;
 
 use std::collections::HashMap;

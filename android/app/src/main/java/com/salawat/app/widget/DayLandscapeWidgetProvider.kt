@@ -166,7 +166,7 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
                         val patched = DayLandscapeWidgetStateResolver.applyLoggedPrayer(
                             upcoming = currentUpcoming,
                             prayerDate = prayerDate,
-                            log = logged
+                            log = logged.log
                         )
                         store.cachedUpcomingScheduleJson = patched.toJson().toString()
                         updatedCompletedCount = patched.days

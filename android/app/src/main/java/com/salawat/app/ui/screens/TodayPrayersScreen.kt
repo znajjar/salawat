@@ -54,12 +54,17 @@ import com.salawat.app.data.WorldCities
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.DayLandscapeBanner
 import com.salawat.app.ui.components.LocationEditorFields
+import com.salawat.app.ui.components.PrayerStreakCard
 import com.salawat.app.ui.components.UserAvatar
 import com.salawat.app.util.DayLandscapeEngine
+import com.salawat.app.util.PrayerTimeClassification
+import com.salawat.app.util.buildPrayedAtIso
+import com.salawat.app.util.classifyPrayedAtIso
 import com.salawat.app.util.formatInstantTime
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -70,6 +75,7 @@ fun TodayPrayersScreen(
     state: SalawatUiState,
     use24Hour: Boolean = true,
     onChangeDate: (Long) -> Unit,
+    onSelectDate: (LocalDate) -> Unit = {},
     onRefresh: () -> Unit,
     onPrayedNow: (PrayerName) -> Unit,
     onLogAtTime: (PrayerName, Int, Int) -> Unit,
@@ -86,6 +92,7 @@ fun TodayPrayersScreen(
     onConsumePendingTimePicker: () -> Unit = {}
 ) {
     val schedule = state.schedule
+    val streak = schedule?.streak ?: state.streak
     val location = schedule?.location ?: state.userLocation
     val locationConfigured = schedule?.locationConfigured ?: (location != null)
     val effectiveTimezone = schedule?.timezone ?: location?.timezone ?: ZoneId.systemDefault().id
@@ -124,6 +131,20 @@ fun TodayPrayersScreen(
 
     val todayInZone = remember(now, zoneId) { now.atZone(zoneId).toLocalDate() }
     val isToday = state.selectedDate == todayInZone
+    val activePrayerDate = remember(streak?.activePrayerDate) {
+        streak?.activePrayerDate?.takeIf { it.isNotBlank() }?.let {
+            try {
+                LocalDate.parse(it)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    val isActivePrayerDay = activePrayerDate != null && state.selectedDate == activePrayerDate
+    val isFutureDate = state.selectedDate.isAfter(todayInZone)
+    val dayEndIso = remember(schedule) {
+        schedule?.prayers?.firstOrNull { it.prayer == PrayerName.ISHA }?.windowEnd
+    }
     val completedCount = schedule?.prayers?.count { it.log != null } ?: 0
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -186,9 +207,22 @@ fun TodayPrayersScreen(
                     prayers = schedule?.prayers,
                     completedCount = completedCount,
                     use24Hour = use24Hour,
-                    isToday = isToday,
+                    isToday = isToday || isActivePrayerDay,
                     selectedDate = state.selectedDate
                 )
+
+                // Personal Prayer Streak Card (Sun-Sat tracker; strictly group-agnostic)
+                if (streak != null) {
+                    PrayerStreakCard(
+                        streak = streak,
+                        selectedDate = state.selectedDate,
+                        now = now,
+                        onSelectDate = onSelectDate,
+                        showOpenActiveDayHint = activePrayerDate != null &&
+                            activePrayerDate.isBefore(todayInZone) &&
+                            !isActivePrayerDay
+                    )
+                }
 
                 if (schedule == null) {
                     Text(
@@ -200,9 +234,12 @@ fun TodayPrayersScreen(
                     schedule.prayers.forEach { item ->
                         PrayerCard(
                             item = item,
+                            selectedDate = state.selectedDate,
+                            dayEndIso = dayEndIso,
                             zoneId = zoneId,
                             use24Hour = use24Hour,
-                            isToday = isToday,
+                            isCurrentPrayerDay = isToday || isActivePrayerDay,
+                            isFutureDate = isFutureDate,
                             isLoading = state.isLoading,
                             onPrayedNow = { onPrayedNow(item.prayer) },
                             onPickTime = { pickerTarget = item },
@@ -218,6 +255,7 @@ fun TodayPrayersScreen(
             FloatingDaySelector(
                 selectedDate = state.selectedDate,
                 isToday = isToday,
+                isActivePrayerDay = isActivePrayerDay,
                 effectiveTimezone = effectiveTimezone,
                 onPreviousDay = { onChangeDate(-1) },
                 onNextDay = { onChangeDate(1) },
@@ -233,11 +271,15 @@ fun TodayPrayersScreen(
     }
 
     pickerTarget?.let { target ->
-        key(target.prayer, use24Hour) {
+        key(target.prayer, use24Hour, state.selectedDate) {
             PrayerTimePickerDialog(
                 item = target,
+                prayerDate = state.selectedDate,
+                dayEndIso = dayEndIso,
                 zoneId = zoneId,
+                now = now,
                 use24Hour = use24Hour,
+                isPastDay = !isToday && !isActivePrayerDay && !isFutureDate,
                 onDismiss = { pickerTarget = null },
                 onConfirm = { hour, minute ->
                     pickerTarget = null
@@ -252,6 +294,7 @@ fun TodayPrayersScreen(
 private fun FloatingDaySelector(
     selectedDate: LocalDate,
     isToday: Boolean,
+    isActivePrayerDay: Boolean,
     effectiveTimezone: String,
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
@@ -314,9 +357,13 @@ private fun FloatingDaySelector(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isToday) "Today ($effectiveTimezone)" else effectiveTimezone,
+                        text = when {
+                            isToday -> "Today ($effectiveTimezone)"
+                            isActivePrayerDay -> "Active Prayer Day ($effectiveTimezone)"
+                            else -> effectiveTimezone
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isToday) {
+                        color = if (isToday || isActivePrayerDay) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -415,9 +462,12 @@ private fun InlineLocationSetupCard(
 @Composable
 private fun PrayerCard(
     item: PrayerScheduleItem,
+    selectedDate: LocalDate,
+    dayEndIso: String?,
     zoneId: ZoneId,
     use24Hour: Boolean,
-    isToday: Boolean,
+    isCurrentPrayerDay: Boolean,
+    isFutureDate: Boolean,
     isLoading: Boolean,
     onPrayedNow: () -> Unit,
     onPickTime: () -> Unit,
@@ -489,11 +539,44 @@ private fun PrayerCard(
 
             if (log != null) {
                 val prayedLocal = formatInstantTime(log.prayedAt, zoneId, use24Hour)
-                val elapsed = remember(item.windowStart, log.prayedAt, log.isLate) {
+                val loggedDescription = remember(log, selectedDate, dayEndIso, zoneId, prayedLocal, item.windowStart) {
+                    val prayedInstant = try {
+                        Instant.parse(log.prayedAt)
+                    } catch (_: Exception) {
+                        try {
+                            OffsetDateTime.parse(log.prayedAt).toInstant()
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    val dayEndInstant = dayEndIso?.let {
+                        try {
+                            Instant.parse(it)
+                        } catch (_: Exception) {
+                            try {
+                                OffsetDateTime.parse(it).toInstant()
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
                     if (!log.isLate) {
-                        DayLandscapeEngine.formatElapsedSinceStart(item.windowStart, log.prayedAt)
+                        val elapsed = DayLandscapeEngine.formatElapsedSinceStart(item.windowStart, log.prayedAt)
+                        if (elapsed != null) "Prayed at $prayedLocal ($elapsed)" else "Prayed at $prayedLocal"
+                    } else if (prayedInstant != null && dayEndInstant != null && !prayedInstant.isBefore(dayEndInstant)) {
+                        val madeUpDate = ZonedDateTime.ofInstant(prayedInstant, zoneId)
+                            .toLocalDate()
+                            .format(DateTimeFormatter.ofPattern("MMM d"))
+                        "Made up $madeUpDate at $prayedLocal (Late)"
+                    } else if (prayedInstant != null) {
+                        val prayedDateLocal = ZonedDateTime.ofInstant(prayedInstant, zoneId).toLocalDate()
+                        if (prayedDateLocal.isAfter(selectedDate)) {
+                            "Logged at $prayedLocal next morning (Late)"
+                        } else {
+                            "Logged at $prayedLocal (Late)"
+                        }
                     } else {
-                        null
+                        "Logged at $prayedLocal (Late)"
                     }
                 }
                 Row(
@@ -502,11 +585,7 @@ private fun PrayerCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = when {
-                            log.isLate -> "Logged at $prayedLocal (Late)"
-                            elapsed != null -> "Prayed at $prayedLocal ($elapsed)"
-                            else -> "Prayed at $prayedLocal"
-                        },
+                        text = loggedDescription,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.primary,
@@ -526,21 +605,48 @@ private fun PrayerCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (isToday) {
-                        Button(
-                            onClick = onPrayedNow,
-                            enabled = !isLoading,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Prayed Now")
+                    when {
+                        isCurrentPrayerDay -> {
+                            Button(
+                                onClick = onPrayedNow,
+                                enabled = !isLoading,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Prayed Now")
+                            }
+                            OutlinedButton(
+                                onClick = onPickTime,
+                                enabled = !isLoading,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Earlier Time")
+                            }
                         }
-                    }
-                    OutlinedButton(
-                        onClick = onPickTime,
-                        enabled = !isLoading,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (isToday) "Earlier Time" else "Log Time")
+                        !isFutureDate -> {
+                            Button(
+                                onClick = onPickTime,
+                                enabled = !isLoading,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Log Time")
+                            }
+                            OutlinedButton(
+                                onClick = onPrayedNow,
+                                enabled = !isLoading,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Made Up Now")
+                            }
+                        }
+                        else -> {
+                            OutlinedButton(
+                                onClick = onPickTime,
+                                enabled = !isLoading,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Log Time")
+                            }
+                        }
                     }
                 }
             }
@@ -552,8 +658,12 @@ private fun PrayerCard(
 @Composable
 private fun PrayerTimePickerDialog(
     item: PrayerScheduleItem,
+    prayerDate: LocalDate,
+    dayEndIso: String?,
     zoneId: ZoneId,
+    now: Instant,
     use24Hour: Boolean,
+    isPastDay: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (Int, Int) -> Unit
 ) {
@@ -570,15 +680,94 @@ private fun PrayerTimePickerDialog(
         initialMinute = initialTime.minute,
         is24Hour = use24Hour
     )
+    val previewIso = remember(
+        prayerDate,
+        pickerState.hour,
+        pickerState.minute,
+        zoneId,
+        item.windowStart,
+        item.windowEnd,
+        dayEndIso,
+        now
+    ) {
+        buildPrayedAtIso(
+            prayerDate = prayerDate,
+            hour = pickerState.hour,
+            minute = pickerState.minute,
+            zone = zoneId,
+            windowStartIso = item.windowStart,
+            windowEndIso = item.windowEnd,
+            dayEndIso = dayEndIso,
+            now = now
+        )
+    }
+    val classification = remember(previewIso, prayerDate, zoneId, item.windowStart, item.windowEnd, dayEndIso, now) {
+        classifyPrayedAtIso(
+            prayedAtIso = previewIso,
+            prayerDate = prayerDate,
+            zone = zoneId,
+            windowStartIso = item.windowStart,
+            windowEndIso = item.windowEnd,
+            dayEndIso = dayEndIso,
+            now = now
+        )
+    }
+    val (statusLabel, statusBg, statusFg) = when (classification) {
+        PrayerTimeClassification.ON_TIME -> Triple(
+            "On Time",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer
+        )
+        PrayerTimeClassification.LATE_SAME_DAY -> Triple(
+            "Late · same prayer day",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        PrayerTimeClassification.LATE_SAME_DAY_NEXT_MORNING -> Triple(
+            "Late · post-midnight (before next Fajr)",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        PrayerTimeClassification.BEFORE_WINDOW -> Triple(
+            "Before prayer window",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+        PrayerTimeClassification.IN_FUTURE -> Triple(
+            "Selected time is in the future",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("When did you pray ${item.prayer.label}?") },
         text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 TimePicker(state = pickerState)
+                Surface(
+                    color = statusBg,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Text(
+                        text = statusLabel,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusFg
+                    )
+                }
                 Text(
-                    text = "Timezone: ${zoneId.id}",
+                    text = if (isPastDay) {
+                        val dateLabel = prayerDate.format(DateTimeFormatter.ofPattern("MMM d"))
+                        "Logs time on $dateLabel (or before next Fajr). Made up today? Use Made Up Now."
+                    } else {
+                        "Timezone: ${zoneId.id}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

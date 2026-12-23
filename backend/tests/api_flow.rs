@@ -3489,3 +3489,765 @@ async fn custom_token_verifier_plugs_in_via_build_app_state_with_verifier() {
     let (status, _) = send_json(&app, Method::GET, "/api/me", Some("custom.jwt.bad"), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+async fn log_day_prayers(
+    app: &axum::Router,
+    token: &str,
+    date: &str,
+    overrides: &[(&str, &str)],
+) -> Vec<(String, Value)> {
+    let (status, sched) = send_json(
+        app,
+        Method::GET,
+        &format!("/api/me/schedule?date={date}"),
+        Some(token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let prayers = sched["prayers"].as_array().unwrap();
+    let mut results = Vec::new();
+    for p in prayers {
+        let name = p["prayer"].as_str().unwrap();
+        let override_mode = overrides
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, mode)| *mode);
+        if override_mode == Some("skip") {
+            continue;
+        }
+        let prayed_at = match override_mode {
+            Some("late_same_day") => {
+                let end = DateTime::parse_from_rfc3339(p["window_end"].as_str().unwrap())
+                    .unwrap()
+                    .with_timezone(&Utc);
+                (end + Duration::minutes(10)).to_rfc3339()
+            }
+            Some(explicit_iso) => explicit_iso.to_string(),
+            None => p["window_start"].as_str().unwrap().to_string(),
+        };
+        let (st, resp) = send_json(
+            app,
+            Method::POST,
+            "/api/me/logs",
+            Some(token),
+            Some(json!({
+                "prayer_date": date,
+                "prayer": name,
+                "prayed_at": prayed_at
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "failed logging {name} on {date}: {resp}");
+        results.push((name.to_string(), resp));
+    }
+    results
+}
+
+#[tokio::test]
+async fn streak_api_is_group_agnostic_and_bonus_is_idempotent() {
+    let app = test_app();
+
+    let (status, auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Zaid", "email": "zaid@example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = auth["token"].as_str().unwrap().to_string();
+
+    // Unconfigured location -> /api/me/streak returns location_configured = false, streak = null
+    let (status, unconf_streak) =
+        send_json(&app, Method::GET, "/api/me/streak", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unconf_streak["location_configured"], false);
+    assert!(unconf_streak["streak"].is_null());
+
+    // Configure Amman location
+    let (status, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&token),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Personal endpoints must NEVER expose multiplier or bonus fields
+    let (status, my_streak) =
+        send_json(&app, Method::GET, "/api/me/streak", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(my_streak["location_configured"], true);
+    let streak_obj = &my_streak["streak"];
+    assert_eq!(streak_obj["week_days"].as_array().unwrap().len(), 7);
+    assert_eq!(streak_obj["week_days"][0]["weekday"], "sun");
+    assert_eq!(streak_obj["week_days"][6]["weekday"], "sat");
+    assert!(streak_obj.get("weekly_multiplier").is_none());
+    assert!(streak_obj.get("weekly_multiplier_pct").is_none());
+    assert!(streak_obj.get("day_completion_bonus").is_none());
+    assert!(streak_obj.get("default_day_completion_bonus").is_none());
+
+    // Create group with default scoring (Fajr 150, others 100, day_completion_bonus 50, start 150%, step 10%)
+    let (status, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&token),
+        Some(json!({ "name": "Streak Family", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+    assert_eq!(group["scoring_config"]["day_completion_bonus"], 50);
+    assert_eq!(group["scoring_config"]["streak_multiplier_start_pct"], 150);
+    assert_eq!(group["scoring_config"]["streak_multiplier_step_pct"], 10);
+
+    // Complete all 5 prayers on Sunday 2025-11-02 (Day 1 -> 1.0x multiplier)
+    let logs = log_day_prayers(&app, &token, "2025-11-02", &[]).await;
+    assert_eq!(logs[3].1["day_completed"], false);
+    assert_eq!(logs[3].1["day_just_completed"], false);
+    assert_eq!(logs[4].1["day_completed"], true);
+    assert_eq!(logs[4].1["day_just_completed"], true);
+    assert_eq!(logs[4].1["day_preserved"], false);
+    assert!(logs[4].1.get("points").is_none());
+    assert!(logs[4].1.get("group_id").is_none());
+    assert!(logs[4].1["streak"].get("weekly_multiplier").is_none());
+
+    // Schedule for 2025-11-02 reports day_completed = true
+    let (status, sched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/schedule?date=2025-11-02",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sched["day_completed"], true);
+    assert_eq!(sched["day_preserved"], false);
+    assert!(sched["streak"].get("weekly_multiplier").is_none());
+
+    // Leaderboard for 2025-11: 150 + 4*100 = 550 prayer pts + 50 day bonus = 600
+    let (status, lb) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2025-11"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let entry = &lb["entries"][0];
+    assert_eq!(entry["total_points"], 600);
+    assert_eq!(entry["completed_days_count"], 1);
+    assert_eq!(entry["day_completion_bonus_points"], 50);
+
+    // Delete Isha -> bonus revoked cleanly
+    let isha_id = logs[4].1["id"].as_str().unwrap();
+    let (status, del_resp) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/me/logs/{isha_id}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(del_resp["ok"], true);
+    assert_eq!(del_resp["day_completed"], false);
+    assert_eq!(del_resp["day_preserved"], false);
+
+    let (_, lb_after_del) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2025-11"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(lb_after_del["entries"][0]["total_points"], 450);
+    assert_eq!(lb_after_del["entries"][0]["completed_days_count"], 0);
+    assert_eq!(lb_after_del["entries"][0]["day_completion_bonus_points"], 0);
+
+    // Re-log Isha -> bonus awarded ONCE (idempotent, never doubled)
+    let isha_start = logs[4].1["window_start"].as_str().unwrap();
+    let (status, relog) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(&token),
+        Some(json!({
+            "prayer_date": "2025-11-02",
+            "prayer": "isha",
+            "prayed_at": isha_start
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(relog["day_completed"], true);
+    assert_eq!(relog["day_just_completed"], true);
+
+    let (_, lb_relogged) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2025-11"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(lb_relogged["entries"][0]["total_points"], 600);
+    assert_eq!(lb_relogged["entries"][0]["completed_days_count"], 1);
+    assert_eq!(lb_relogged["entries"][0]["day_completion_bonus_points"], 50);
+}
+
+#[tokio::test]
+async fn weekly_multiplier_preserved_day_and_two_consecutive_preserved_break_end_to_end() {
+    use chrono::TimeZone;
+    use salawat_backend::routes::leaderboard::compute_leaderboard_at;
+
+    let (state, app) = test_app_with_config(base_config());
+
+    let (_, auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Layla", "email": "layla@example.com" })),
+    )
+    .await;
+    let token = auth["token"].as_str().unwrap().to_string();
+    let user_id = auth["user"]["id"].as_str().unwrap().to_string();
+
+    send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&token),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+
+    let (_, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&token),
+        Some(json!({ "name": "Curve Group", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    // Sun 2025-11-02: Completed -> 1.0x -> 550 + 50 = 600
+    log_day_prayers(&app, &token, "2025-11-02", &[]).await;
+
+    // Mon 2025-11-03: Completed -> week_prior=1 -> 1.5x -> (225 + 4*150) + 50 = 875
+    log_day_prayers(&app, &token, "2025-11-03", &[]).await;
+
+    // Tue 2025-11-04: Preserved (Dhuhr late same-day) -> week_prior=2 -> 1.6x on 4 on-time prayers, NO bonus
+    // Fajr 150*1.6=240, Dhuhr late=0, Asr/Maghrib/Isha 3*100*1.6=480 -> 720 pts
+    let tue_logs = log_day_prayers(&app, &token, "2025-11-04", &[("dhuhr", "late_same_day")]).await;
+    assert_eq!(tue_logs[4].1["day_completed"], false);
+    assert_eq!(tue_logs[4].1["day_preserved"], true);
+    assert_eq!(tue_logs[4].1["day_just_preserved"], true);
+
+    // Wed 2025-11-05: Completed -> Tue Preserved held week_prior at 2 -> stays 1.6x!
+    // (240 + 4*160) + 50 = 930 pts
+    log_day_prayers(&app, &token, "2025-11-05", &[]).await;
+
+    // Thu 2025-11-06: 1st Preserved (Dhuhr late same-day) -> week_prior=3 -> 1.7x on 4 on-time prayers, NO bonus
+    // Fajr 150*1.7=255, Asr/Maghrib/Isha 3*100*1.7=510 -> 765 pts
+    let thu_logs = log_day_prayers(&app, &token, "2025-11-06", &[("dhuhr", "late_same_day")]).await;
+    assert_eq!(thu_logs[4].1["day_preserved"], true);
+    assert_eq!(thu_logs[4].1["day_just_preserved"], true);
+
+    // Fri 2025-11-07: 2nd consecutive late day (Dhuhr late same-day) -> CANNOT hold!
+    // Effective day_preserved MUST be false! On-time prayers on Fri still get week_prior(Fri)=3 (1.7x): 765 pts
+    let fri_logs = log_day_prayers(&app, &token, "2025-11-07", &[("dhuhr", "late_same_day")]).await;
+    assert_eq!(fri_logs[4].1["day_completed"], false);
+    assert_eq!(fri_logs[4].1["day_preserved"], false);
+    assert_eq!(fri_logs[4].1["day_just_preserved"], false);
+
+    // Live check on Fri evening BEFORE Fri Isha ends: streak quietly held at 3 (Sun+Mon+Wed), 1.7x!
+    let fri_evening = Utc.with_ymd_and_hms(2025, 11, 7, 19, 0, 0).unwrap();
+    let lb_fri = compute_leaderboard_at(&state, &user_id, &group_id, Some("2025-11"), fri_evening)
+        .unwrap();
+    assert_eq!(lb_fri.entries[0].active_streak, 3);
+    assert_eq!(lb_fri.entries[0].weekly_multiplier_pct, 170);
+
+    // Live check on Sat morning AFTER Fri Isha ends (before Sat logs): 2 consecutive P broke streak to 0 and 1.0x!
+    let sat_morning = Utc.with_ymd_and_hms(2025, 11, 8, 6, 0, 0).unwrap();
+    let lb_sat_before =
+        compute_leaderboard_at(&state, &user_id, &group_id, Some("2025-11"), sat_morning).unwrap();
+    assert_eq!(lb_sat_before.entries[0].active_streak, 0);
+    assert_eq!(lb_sat_before.entries[0].weekly_multiplier_pct, 100);
+    assert_eq!(lb_sat_before.entries[0].weekly_multiplier, 1.0);
+
+    // Sat 2025-11-08: Completed -> streak broke on Fri so week_prior(Sat)=0 -> 1.0x! 550 + 50 = 600 pts
+    log_day_prayers(&app, &token, "2025-11-08", &[]).await;
+
+    let lb_final = compute_leaderboard_at(
+        &state,
+        &user_id,
+        &group_id,
+        Some("2025-11"),
+        Utc.with_ymd_and_hms(2025, 11, 8, 20, 0, 0).unwrap(),
+    )
+    .unwrap();
+    let e = &lb_final.entries[0];
+    // Total = 600 (Sun) + 875 (Mon) + 720 (Tue) + 930 (Wed) + 765 (Thu) + 765 (Fri) + 600 (Sat) = 5255
+    assert_eq!(e.completed_days_count, 4); // Sun, Mon, Wed, Sat (NOT Tue, Thu, Fri!)
+    assert_eq!(e.day_completion_bonus_points, 200);
+    assert_eq!(e.total_points, 5255);
+    assert_eq!(
+        e.per_prayer_points.values().sum::<i64>() + e.day_completion_bonus_points,
+        e.total_points
+    );
+    assert_eq!(e.active_streak, 1); // Only Sat after Fri break
+    assert_eq!(e.weekly_multiplier_pct, 100);
+}
+
+#[tokio::test]
+async fn later_day_qada_does_not_restore_streak_but_same_day_honor_system_does() {
+    use chrono::TimeZone;
+    use salawat_backend::routes::leaderboard::compute_leaderboard_at;
+
+    let (state, app) = test_app_with_config(base_config());
+
+    let (_, auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Omar", "email": "omar@example.com" })),
+    )
+    .await;
+    let token = auth["token"].as_str().unwrap().to_string();
+    let user_id = auth["user"]["id"].as_str().unwrap().to_string();
+
+    send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&token),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+
+    let (_, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&token),
+        Some(json!({ "name": "Honor Group", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    // Sun & Mon completed; Tue skips Maghrib; Wed completed
+    log_day_prayers(&app, &token, "2025-11-02", &[]).await;
+    log_day_prayers(&app, &token, "2025-11-03", &[]).await;
+    log_day_prayers(&app, &token, "2025-11-04", &[("maghrib", "skip")]).await;
+    log_day_prayers(&app, &token, "2025-11-05", &[]).await;
+
+    let thu_morning = Utc.with_ymd_and_hms(2025, 11, 6, 8, 0, 0).unwrap();
+    let lb1 = compute_leaderboard_at(&state, &user_id, &group_id, Some("2025-11"), thu_morning)
+        .unwrap();
+    assert_eq!(lb1.entries[0].active_streak, 1); // Only Wed
+
+    // 1. Log Tue Maghrib as made up on a LATER day (Wed 12:00 UTC) -> does NOT restore streak!
+    let (st, qada_resp) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(&token),
+        Some(json!({
+            "prayer_date": "2025-11-04",
+            "prayer": "maghrib",
+            "prayed_at": "2025-11-05T12:00:00Z"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(qada_resp["is_late"], true);
+    assert_eq!(qada_resp["day_completed"], false);
+    assert_eq!(qada_resp["day_preserved"], false);
+
+    let lb2 = compute_leaderboard_at(&state, &user_id, &group_id, Some("2025-11"), thu_morning)
+        .unwrap();
+    assert_eq!(lb2.entries[0].active_streak, 1); // Still broken across Tue!
+
+    // 2. Honor-system edit: user actually prayed Tue Maghrib late ON Tue (same day, before Wed Fajr)
+    let maghrib_end = DateTime::parse_from_rfc3339(qada_resp["window_end"].as_str().unwrap())
+        .unwrap()
+        .with_timezone(&Utc);
+    let (st, same_day_late) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(&token),
+        Some(json!({
+            "prayer_date": "2025-11-04",
+            "prayer": "maghrib",
+            "prayed_at": (maghrib_end + Duration::minutes(15)).to_rfc3339()
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(same_day_late["is_late"], true);
+    assert_eq!(same_day_late["day_preserved"], true);
+    assert_eq!(same_day_late["day_just_preserved"], true);
+
+    let lb3 = compute_leaderboard_at(&state, &user_id, &group_id, Some("2025-11"), thu_morning)
+        .unwrap();
+    assert_eq!(lb3.entries[0].active_streak, 3); // Sun + Mon + Wed restored across preserved Tue!
+
+    // 3. Honor-system edit: prayed on time on Tue -> streak becomes 4!
+    let maghrib_start = qada_resp["window_start"].as_str().unwrap();
+    let (st, on_time) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(&token),
+        Some(json!({
+            "prayer_date": "2025-11-04",
+            "prayer": "maghrib",
+            "prayed_at": maghrib_start
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(on_time["is_late"], false);
+    assert_eq!(on_time["day_completed"], true);
+    assert_eq!(on_time["day_preserved"], false);
+
+    let lb4 = compute_leaderboard_at(&state, &user_id, &group_id, Some("2025-11"), thu_morning)
+        .unwrap();
+    assert_eq!(lb4.entries[0].active_streak, 4);
+}
+
+#[tokio::test]
+async fn group_scoring_streak_config_validation_legacy_json_and_backfill_migration() {
+    use salawat_backend::models::GroupScoringConfig;
+
+    // 1. Legacy scoring_config_json (without the 3 streak fields) deserializes with defaults
+    let legacy_json = json!({
+        "fajr": { "max_points": 150, "min_points": 30, "grace_minutes": 15, "curve": { "type": "linear" } },
+        "dhuhr": { "max_points": 100, "min_points": 20, "grace_minutes": 15, "curve": { "type": "linear" } },
+        "asr": { "max_points": 100, "min_points": 20, "grace_minutes": 15, "curve": { "type": "linear" } },
+        "maghrib": { "max_points": 100, "min_points": 20, "grace_minutes": 15, "curve": { "type": "linear" } },
+        "isha": { "max_points": 100, "min_points": 20, "grace_minutes": 15, "curve": { "type": "linear" } },
+        "late_points": 0
+    });
+    let parsed: GroupScoringConfig = serde_json::from_value(legacy_json).unwrap();
+    assert_eq!(parsed.day_completion_bonus, 50);
+    assert_eq!(parsed.streak_multiplier_start_pct, 150);
+    assert_eq!(parsed.streak_multiplier_step_pct, 10);
+    assert!(parsed.validate().is_ok());
+
+    // 2. PATCH /api/groups/{id}/scoring validates bounds and applies custom streak config
+    let app = test_app();
+    let (_, auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Admin", "email": "admin-streak@example.com" })),
+    )
+    .await;
+    let token = auth["token"].as_str().unwrap().to_string();
+
+    let (_, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&token),
+        Some(json!({ "name": "Custom Scoring", "timezone": "UTC" })),
+    )
+    .await;
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let mut bad_cfg = group["scoring_config"].clone();
+    bad_cfg["streak_multiplier_start_pct"] = json!(90);
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/scoring"),
+        Some(&token),
+        Some(bad_cfg),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let mut bad_step = group["scoring_config"].clone();
+    bad_step["streak_multiplier_step_pct"] = json!(501);
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/scoring"),
+        Some(&token),
+        Some(bad_step),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let mut good_cfg = group["scoring_config"].clone();
+    good_cfg["day_completion_bonus"] = json!(100);
+    good_cfg["streak_multiplier_start_pct"] = json!(125);
+    good_cfg["streak_multiplier_step_pct"] = json!(25);
+    let (st, updated) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/scoring"),
+        Some(&token),
+        Some(good_cfg),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["scoring_config"]["day_completion_bonus"], 100);
+    assert_eq!(updated["scoring_config"]["streak_multiplier_start_pct"], 125);
+    assert_eq!(updated["scoring_config"]["streak_multiplier_step_pct"], 25);
+
+    // 3. Backfill migration test on a real temporary SQLite DB with pre-existing prayer_logs
+    let db_path = std::env::temp_dir().join(format!("salawat_backfill_{}.db", Uuid::new_v4()));
+    let db_path_str = db_path.to_str().unwrap().to_string();
+    {
+        let conn = Connection::open(&db_path_str).unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY,
+                google_sub TEXT UNIQUE NOT NULL,
+                email TEXT,
+                display_name TEXT NOT NULL,
+                avatar_url TEXT,
+                latitude REAL,
+                longitude REAL,
+                timezone TEXT,
+                calculation_method TEXT,
+                madhab TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE prayer_logs (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                prayer_date TEXT NOT NULL,
+                prayer TEXT NOT NULL,
+                prayed_at TEXT NOT NULL,
+                logged_at TEXT NOT NULL,
+                window_start TEXT NOT NULL,
+                window_end TEXT NOT NULL,
+                is_late INTEGER NOT NULL DEFAULT 0,
+                UNIQUE (user_id, prayer_date, prayer)
+            );
+            INSERT INTO users (id, google_sub, display_name, latitude, longitude, timezone, calculation_method, madhab, created_at)
+            VALUES ('u1', 'sub1', 'Backfill User', 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', '2025-01-01T00:00:00Z');
+            -- 2025-11-02: 5/5 on time -> Completed
+            INSERT INTO prayer_logs VALUES ('c1','u1','2025-11-02','fajr','2025-11-02T03:00:00Z','2025-11-02T03:00:00Z','2025-11-02T02:50:00Z','2025-11-02T04:00:00Z',0);
+            INSERT INTO prayer_logs VALUES ('c2','u1','2025-11-02','dhuhr','2025-11-02T10:00:00Z','2025-11-02T10:00:00Z','2025-11-02T09:30:00Z','2025-11-02T12:00:00Z',0);
+            INSERT INTO prayer_logs VALUES ('c3','u1','2025-11-02','asr','2025-11-02T12:30:00Z','2025-11-02T12:30:00Z','2025-11-02T12:00:00Z','2025-11-02T14:30:00Z',0);
+            INSERT INTO prayer_logs VALUES ('c4','u1','2025-11-02','maghrib','2025-11-02T14:40:00Z','2025-11-02T14:40:00Z','2025-11-02T14:30:00Z','2025-11-02T16:00:00Z',0);
+            INSERT INTO prayer_logs VALUES ('c5','u1','2025-11-02','isha','2025-11-02T17:00:00Z','2025-11-02T17:00:00Z','2025-11-02T16:00:00Z','2025-11-03T02:51:00Z',0);
+            -- 2025-11-03: Dhuhr late same-day (before 2025-11-04T02:52:00Z) -> Preserved
+            INSERT INTO prayer_logs VALUES ('p1','u1','2025-11-03','fajr','2025-11-03T03:00:00Z','2025-11-03T03:00:00Z','2025-11-03T02:51:00Z','2025-11-03T04:00:00Z',0);
+            INSERT INTO prayer_logs VALUES ('p2','u1','2025-11-03','dhuhr','2025-11-03T13:00:00Z','2025-11-03T13:00:00Z','2025-11-03T09:30:00Z','2025-11-03T12:00:00Z',1);
+            INSERT INTO prayer_logs VALUES ('p3','u1','2025-11-03','asr','2025-11-03T12:30:00Z','2025-11-03T12:30:00Z','2025-11-03T12:00:00Z','2025-11-03T14:30:00Z',0);
+            INSERT INTO prayer_logs VALUES ('p4','u1','2025-11-03','maghrib','2025-11-03T14:40:00Z','2025-11-03T14:40:00Z','2025-11-03T14:30:00Z','2025-11-03T16:00:00Z',0);
+            INSERT INTO prayer_logs VALUES ('p5','u1','2025-11-03','isha','2025-11-03T17:00:00Z','2025-11-03T17:00:00Z','2025-11-03T16:00:00Z','2025-11-04T02:52:00Z',0);
+            -- 2025-11-04: Dhuhr made up on later day (2025-11-05T10:00:00Z >= isha_end) -> Incomplete (same_day_count = 4)
+            INSERT INTO prayer_logs VALUES ('q1','u1','2025-11-04','fajr','2025-11-04T03:00:00Z','2025-11-04T03:00:00Z','2025-11-04T02:52:00Z','2025-11-04T04:00:00Z',0);
+            INSERT INTO prayer_logs VALUES ('q2','u1','2025-11-04','dhuhr','2025-11-05T10:00:00Z','2025-11-05T10:00:00Z','2025-11-04T09:30:00Z','2025-11-04T12:00:00Z',1);
+            INSERT INTO prayer_logs VALUES ('q3','u1','2025-11-04','asr','2025-11-04T12:30:00Z','2025-11-04T12:30:00Z','2025-11-04T12:00:00Z','2025-11-04T14:30:00Z',0);
+            INSERT INTO prayer_logs VALUES ('q4','u1','2025-11-04','maghrib','2025-11-04T14:40:00Z','2025-11-04T14:40:00Z','2025-11-04T14:30:00Z','2025-11-04T16:00:00Z',0);
+            INSERT INTO prayer_logs VALUES ('q5','u1','2025-11-04','isha','2025-11-04T17:00:00Z','2025-11-04T17:00:00Z','2025-11-04T16:00:00Z','2025-11-05T02:53:00Z',0);
+            ",
+        )
+        .unwrap();
+    }
+
+    let db = Db::open(&db_path_str).unwrap();
+    db.with_conn(|conn| {
+        let row_c: (i64, i64, i64, i64) = conn.query_row(
+            "SELECT same_day_count, isha_logged, is_completed, is_preserved FROM user_prayer_days WHERE user_id = 'u1' AND prayer_date = '2025-11-02'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        assert_eq!(row_c, (5, 1, 1, 0));
+
+        let row_p: (i64, i64, i64, i64) = conn.query_row(
+            "SELECT same_day_count, isha_logged, is_completed, is_preserved FROM user_prayer_days WHERE user_id = 'u1' AND prayer_date = '2025-11-03'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        assert_eq!(row_p, (5, 1, 0, 1));
+
+        let row_q: (i64, i64, i64, i64) = conn.query_row(
+            "SELECT same_day_count, isha_logged, is_completed, is_preserved FROM user_prayer_days WHERE user_id = 'u1' AND prayer_date = '2025-11-04'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        assert_eq!(row_q, (4, 1, 0, 0));
+        Ok(())
+    })
+    .unwrap();
+
+    drop(db);
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{db_path_str}-wal"));
+    let _ = std::fs::remove_file(format!("{db_path_str}-shm"));
+}
+
+#[tokio::test]
+async fn multi_timezone_leaderboard_and_cross_month_week_multiplier() {
+    use chrono::TimeZone;
+    use salawat_backend::routes::leaderboard::compute_leaderboard_at;
+
+    let (state, app) = test_app_with_config(base_config());
+
+    let (_, amman_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "AmmanUser", "email": "amman-tz@example.com" })),
+    )
+    .await;
+    let amman_token = amman_auth["token"].as_str().unwrap().to_string();
+    let amman_uid = amman_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, ny_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "NyUser", "email": "ny-tz@example.com" })),
+    )
+    .await;
+    let ny_token = ny_auth["token"].as_str().unwrap().to_string();
+    let ny_uid = ny_auth["user"]["id"].as_str().unwrap().to_string();
+
+    send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&amman_token),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&ny_token),
+        Some(json!({
+            "latitude": 40.7128,
+            "longitude": -74.0059,
+            "timezone": "America/New_York",
+            "calculation_method": "north_america",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+
+    let (_, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&amman_token),
+        Some(json!({ "name": "Global Siblings", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    let group_id = group["id"].as_str().unwrap().to_string();
+    let (_, invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&amman_token),
+        Some(json!({})),
+    )
+    .await;
+    let code = invite["code"].as_str().unwrap();
+    send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{code}/join"),
+        Some(&ny_token),
+        None,
+    )
+    .await;
+
+    // Both complete Sunday 2025-11-30 (last day of November!).
+    // Neither logs Monday 2025-12-01 yet.
+    log_day_prayers(&app, &amman_token, "2025-11-30", &[]).await;
+    log_day_prayers(&app, &ny_token, "2025-11-30", &[]).await;
+
+    // At 2025-12-02 04:00 UTC:
+    // - Amman (UTC+3): 07:00 AM Tue Dec 2 -> Mon Dec 1 is CLOSED (missed!) -> streak = 0, mult = 1.0x
+    // - New York (UTC-5): 11:00 PM Mon Dec 1 -> Mon Dec 1 is STILL OPEN -> streak = 1, mult = 1.5x!
+    let split_instant = Utc.with_ymd_and_hms(2025, 12, 2, 4, 0, 0).unwrap();
+    let lb_split =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-11"), split_instant)
+            .unwrap();
+    let amman_e = lb_split
+        .entries
+        .iter()
+        .find(|e| e.user_id == amman_uid)
+        .unwrap();
+    let ny_e = lb_split
+        .entries
+        .iter()
+        .find(|e| e.user_id == ny_uid)
+        .unwrap();
+    assert_eq!(amman_e.active_streak, 0);
+    assert_eq!(amman_e.weekly_multiplier_pct, 100);
+    assert_eq!(ny_e.active_streak, 1);
+    assert_eq!(ny_e.weekly_multiplier_pct, 150);
+
+    // Cross-month lookback: NY user completes Mon 2025-12-01 (in December!).
+    // Because Sun 2025-11-30 was completed in November, Mon Dec 1 earns 1.5x (825 + 50 = 875) in 2025-12,
+    // while Sun Nov 30's +50 bonus stays strictly in 2025-11!
+    log_day_prayers(&app, &ny_token, "2025-12-01", &[]).await;
+    let lb_dec = compute_leaderboard_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        Some("2025-12"),
+        Utc.with_ymd_and_hms(2025, 12, 10, 12, 0, 0).unwrap(),
+    )
+    .unwrap();
+    let ny_dec = lb_dec
+        .entries
+        .iter()
+        .find(|e| e.user_id == ny_uid)
+        .unwrap();
+    assert_eq!(ny_dec.completed_days_count, 1);
+    assert_eq!(ny_dec.day_completion_bonus_points, 50);
+    assert_eq!(ny_dec.total_points, 875);
+}

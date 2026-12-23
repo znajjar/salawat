@@ -146,4 +146,61 @@ describe('ApiClient transport & response validation', () => {
     });
     expect(await apiInjected.getHealth()).toEqual({ status: 'ok' });
   });
+
+  it('calls GET /api/me/streak with auth header and parses streak summary payload', async () => {
+    const seen: Array<{ url: string; method?: string; auth?: string | null }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seen.push({
+        url: String(input),
+        method: init?.method,
+        auth: headers.get('Authorization'),
+      });
+      return new Response(
+        JSON.stringify({
+          location_configured: true,
+          streak: {
+            active_streak: 10,
+            streak_status: 'active',
+            streak_at_risk: false,
+            active_prayer_date: '2026-12-22',
+            active_day_completed: false,
+            active_day_preserved: false,
+            active_day_isha_logged: false,
+            active_day_isha_start: '2026-12-22T15:30:00Z',
+            active_day_isha_end: '2026-12-23T02:30:00Z',
+            at_risk_window_minutes: 60,
+            week_start: '2026-12-20',
+            week_end: '2026-12-26',
+            week_completed_days: 2,
+            week_preserved_days: 0,
+            week_streak_days: 2,
+            week_days: [],
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    });
+
+    const api = new ApiClient({
+      baseUrl: 'https://api.example.com',
+      getToken: () => 'secret-tok',
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const res = await api.getMyStreak();
+    expect(seen).toEqual([
+      {
+        url: 'https://api.example.com/api/me/streak',
+        method: 'GET',
+        auth: 'Bearer secret-tok',
+      },
+    ]);
+    expect(res.location_configured).toBe(true);
+    expect(res.streak?.active_streak).toBe(10);
+    expect(res.streak?.week_completed_days).toBe(2);
+  });
 });

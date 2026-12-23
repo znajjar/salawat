@@ -5,6 +5,7 @@ import {
   formatElapsedAfterStart,
   formatHourMinute,
   formatTimeInTimezone,
+  formatTimeUntilIso,
   getActivePrayerWindow,
   hour12To24,
   hour24To12,
@@ -87,6 +88,32 @@ describe('buildPrayedAtIso (parity with Android PrayerTimeInputTest)', () => {
     });
     expect(warsaw).toBe('2026-12-19T06:05:00+01:00');
     expect(amman).toBe('2026-12-19T06:05:00+03:00');
+  });
+
+  it('rolls post-midnight same-day late prayers to next calendar day when before dayEndIso', () => {
+    // Maghrib 18:00..19:30 local (+03:00), Isha ends next day at 05:30 local
+    const maghribLate = buildPrayedAtIso({
+      prayerDate: '2026-12-18',
+      hour: 1,
+      minute: 15,
+      timezone: 'Asia/Riyadh',
+      windowStartIso: '2026-12-18T15:00:00Z', // 18:00 local
+      windowEndIso: '2026-12-18T16:30:00Z', // 19:30 local
+      dayEndIso: '2026-12-19T02:30:00Z', // 05:30 local next day
+    });
+    expect(maghribLate).toBe('2026-12-19T01:15:00+03:00');
+
+    // Picking 05:00 for Fajr (windowStart 05:42) must NOT roll to next day despite dayEndIso
+    const fajrEarly = buildPrayedAtIso({
+      prayerDate: '2026-12-18',
+      hour: 5,
+      minute: 0,
+      timezone: 'Asia/Riyadh',
+      windowStartIso: '2026-12-18T02:42:37Z', // 05:42:37 local
+      windowEndIso: '2026-12-18T04:00:00Z', // 07:00 local
+      dayEndIso: '2026-12-19T02:43:00Z', // 05:43 local next day
+    });
+    expect(fajrEarly).toBe('2026-12-18T05:00:00+03:00');
   });
 });
 
@@ -193,6 +220,26 @@ describe('date, time, active window, and group-agnostic timing helpers', () => {
       elapsedMinutes: null,
       label: 'Late · after window ended',
     });
+
+    const dayEnd = '2026-12-19T02:45:00Z';
+    expect(evaluatePrayerLogTiming('2026-12-18T22:15:00Z', start, end, dayEnd)).toEqual({
+      kind: 'late',
+      elapsedMinutes: null,
+      label: 'Late · same day',
+    });
+    expect(evaluatePrayerLogTiming('2026-12-19T03:00:00Z', start, end, dayEnd)).toEqual({
+      kind: 'late',
+      elapsedMinutes: null,
+      label: 'Late · later day',
+    });
+  });
+
+  it('formats remaining time until an ISO deadline cleanly', () => {
+    const deadline = '2026-12-19T02:30:00Z';
+    expect(formatTimeUntilIso(deadline, Date.parse('2026-12-19T01:48:00Z'))).toBe('42m');
+    expect(formatTimeUntilIso(deadline, Date.parse('2026-12-19T01:15:00Z'))).toBe('1h 15m');
+    expect(formatTimeUntilIso(deadline, Date.parse('2026-12-19T02:30:00Z'))).toBeNull();
+    expect(formatTimeUntilIso(deadline, Date.parse('2026-12-19T02:35:00Z'))).toBeNull();
   });
 
   it('formats elapsed time after start cleanly', () => {

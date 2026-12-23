@@ -37,6 +37,7 @@ import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.TimeFormatMode
 import com.salawat.app.data.User
 import com.salawat.app.data.UserLocation
+import com.salawat.app.data.UserStreakSummary
 import com.salawat.app.notifications.MAX_REMINDER_MINUTES
 import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.PrayerReminderNotifications
@@ -57,6 +58,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -86,6 +88,7 @@ data class SalawatUiState(
     val activeGroup: GroupDetail? = null,
     val selectedDate: LocalDate = LocalDate.now(),
     val schedule: DailySchedule? = null,
+    val streak: UserStreakSummary? = null,
     val selectedMonth: YearMonth = YearMonth.now(),
     val leaderboard: LeaderboardResponse? = null,
     val latestInvite: InviteResponse? = null,
@@ -1334,6 +1337,15 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         loadSchedule(next)
     }
 
+    fun selectDate(date: LocalDate) {
+        if (_uiState.value.currentUser == null) return
+        if (_uiState.value.selectedDate == date && _uiState.value.schedule?.date == date.format(DateTimeFormatter.ISO_LOCAL_DATE)) {
+            return
+        }
+        _uiState.update { it.copy(selectedDate = date) }
+        loadSchedule(date)
+    }
+
     fun refreshSchedule() {
         if (_uiState.value.currentUser == null) return
         loadSchedule(_uiState.value.selectedDate)
@@ -1357,6 +1369,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     }
                     state.copy(
                         schedule = sched,
+                        streak = if (sched.locationConfigured) (sched.streak ?: state.streak) else null,
                         userLocation = nextLocation,
                         currentUser = state.currentUser?.copy(location = nextLocation),
                         isLoading = false
@@ -1378,16 +1391,20 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun logPrayerAtLocalTime(prayer: PrayerName, hour: Int, minute: Int) {
         if (_uiState.value.currentUser == null) return
-        val zone = safeZoneId(_uiState.value.schedule?.timezone ?: _uiState.value.userLocation?.timezone)
+        val schedule = _uiState.value.schedule
+        val zone = safeZoneId(schedule?.timezone ?: _uiState.value.userLocation?.timezone)
         val date = _uiState.value.selectedDate
-        val scheduleItem = _uiState.value.schedule?.prayers?.firstOrNull { it.prayer == prayer }
+        val scheduleItem = schedule?.prayers?.firstOrNull { it.prayer == prayer }
+        val dayEndIso = schedule?.prayers?.firstOrNull { it.prayer == PrayerName.ISHA }?.windowEnd
         val iso = buildPrayedAtIso(
             prayerDate = date,
             hour = hour,
             minute = minute,
             zone = zone,
             windowStartIso = scheduleItem?.windowStart,
-            windowEndIso = scheduleItem?.windowEnd
+            windowEndIso = scheduleItem?.windowEnd,
+            dayEndIso = dayEndIso,
+            now = Instant.now()
         )
         submitLog(date.format(DateTimeFormatter.ISO_LOCAL_DATE), prayer, iso)
     }
@@ -1397,22 +1414,29 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val log = api.logPrayer(
+                val res = api.logPrayer(
                     _uiState.value.serverUrl,
                     token,
                     dateStr,
                     prayer,
                     prayedAtIso
                 )
+                if (res.streak != null) {
+                    _uiState.update { it.copy(streak = res.streak) }
+                }
                 val sched = api.getSchedule(_uiState.value.serverUrl, token, dateStr)
-                val msg = if (log.isLate) {
-                    "${prayer.label} logged (late)"
-                } else {
-                    "${prayer.label} logged"
+                val msg = when {
+                    res.dayJustCompleted -> "All 5 prayers on time! Day completed."
+                    res.dayJustPreserved && (res.streak?.activeStreak ?: 0) > 0 ->
+                        "All 5 prayers logged — streak held for today."
+                    res.dayJustPreserved -> "All 5 prayers logged (with late prayer)"
+                    res.log.isLate -> "${prayer.label} logged (late)"
+                    else -> "${prayer.label} logged"
                 }
                 _uiState.update {
                     it.copy(
                         schedule = sched,
+                        streak = sched.streak ?: res.streak ?: it.streak,
                         isLoading = false,
                         statusMessage = msg
                     )
@@ -1432,10 +1456,18 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                api.deleteLog(_uiState.value.serverUrl, token, logId)
+                val res = api.deleteLog(_uiState.value.serverUrl, token, logId)
+                if (res.streak != null) {
+                    _uiState.update { it.copy(streak = res.streak) }
+                }
                 val sched = api.getSchedule(_uiState.value.serverUrl, token, dateStr)
                 _uiState.update {
-                    it.copy(schedule = sched, isLoading = false, statusMessage = "Log removed")
+                    it.copy(
+                        schedule = sched,
+                        streak = sched.streak ?: res.streak ?: it.streak,
+                        isLoading = false,
+                        statusMessage = "Log removed"
+                    )
                 }
                 refreshUpcomingReminders()
             } catch (e: Exception) {
@@ -1540,6 +1572,24 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     fun saveScoringConfig(config: GroupScoringConfig) {
         val token = store.authToken ?: return
         val groupId = _uiState.value.activeGroup?.id ?: return
+        if (config.dayCompletionBonus !in 0..GroupScoringConfig.MAX_DAY_COMPLETION_BONUS) {
+            _uiState.update {
+                it.copy(errorMessage = "Full-day bonus must be between 0 and ${GroupScoringConfig.MAX_DAY_COMPLETION_BONUS}")
+            }
+            return
+        }
+        if (config.streakMultiplierStartPct !in GroupScoringConfig.MIN_STREAK_MULTIPLIER_START_PCT..GroupScoringConfig.MAX_STREAK_MULTIPLIER_START_PCT) {
+            _uiState.update {
+                it.copy(errorMessage = "Day 2 multiplier must be between 1.0× and 10.0×")
+            }
+            return
+        }
+        if (config.streakMultiplierStepPct !in GroupScoringConfig.MIN_STREAK_MULTIPLIER_STEP_PCT..GroupScoringConfig.MAX_STREAK_MULTIPLIER_STEP_PCT) {
+            _uiState.update {
+                it.copy(errorMessage = "Daily step must be between 0.0× and 5.0×")
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {

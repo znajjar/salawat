@@ -166,6 +166,299 @@
   font-size: 11.5px;
 }
 
+/* Personal Weekly Streak Card (Group-Agnostic) */
+.streak-card {
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-lg);
+  padding: 13px 15px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.streak-card.state-complete {
+  border-color: var(--color-primary);
+  background: linear-gradient(180deg, rgba(167, 242, 217, 0.22) 0%, var(--color-surface) 56%);
+}
+
+:root[data-theme='dark'] .streak-card.state-complete {
+  background: linear-gradient(180deg, rgba(0, 81, 64, 0.42) 0%, var(--color-surface) 58%);
+}
+
+.streak-card.state-preserved,
+.streak-card.state-at-risk {
+  border-color: var(--color-secondary);
+  background: linear-gradient(180deg, rgba(255, 229, 180, 0.24) 0%, var(--color-surface) 54%);
+}
+
+:root[data-theme='dark'] .streak-card.state-preserved,
+:root[data-theme='dark'] .streak-card.state-at-risk {
+  background: linear-gradient(180deg, rgba(91, 67, 0, 0.40) 0%, var(--color-surface) 56%);
+}
+
+.streak-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.streak-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.streak-flame-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--color-primary-container);
+  color: var(--color-primary);
+}
+
+.streak-flame-badge.amber {
+  background: var(--color-secondary-container);
+  color: var(--color-secondary);
+}
+
+.streak-flame-badge.broken {
+  background: var(--color-surface-container-high);
+  color: var(--color-outline);
+}
+
+.streak-count-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.streak-count-num {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+  color: var(--color-on-surface);
+}
+
+.streak-status-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.streak-status-chip.amber {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+}
+
+.streak-week-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-on-surface-variant);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.week-day-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 2px 7px;
+  border-radius: 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.week-day-col.clickable {
+  cursor: pointer;
+}
+
+.week-day-col.clickable:hover {
+  background: var(--color-surface-container);
+}
+
+.week-day-col.is-today {
+  background: var(--color-surface-container-low);
+  box-shadow: inset 0 0 0 1px var(--color-outline-variant);
+}
+
+.week-day-col.is-today.is-amber {
+  background: rgba(255, 229, 180, 0.34);
+  box-shadow: inset 0 0 0 1px rgba(197, 147, 44, 0.45);
+}
+
+:root[data-theme='dark'] .week-day-col.is-today.is-amber {
+  background: rgba(91, 67, 0, 0.42);
+}
+
+.week-day-col.is-selected {
+  background: var(--color-surface-container);
+  box-shadow: inset 0 0 0 1.5px var(--color-primary);
+}
+
+.week-day-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-on-surface-variant);
+  line-height: 1;
+}
+
+.week-day-col.is-today .week-day-label,
+.week-day-col.is-selected .week-day-label {
+  color: var(--color-primary);
+  font-weight: 800;
+}
+
+.week-day-col.is-today.is-amber .week-day-label {
+  color: var(--color-secondary);
+}
+
+.week-day-node {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  transition: all 0.2s var(--ease-spring);
+}
+
+.week-day-node.done {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: 0 2px 6px rgba(15, 107, 86, 0.22);
+}
+
+.week-day-node.done-today {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-container);
+}
+
+.week-day-node.preserved {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+  border: 1.8px solid var(--color-secondary);
+}
+
+.week-day-node.preserved-today {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+  border: 2px solid var(--color-secondary);
+  box-shadow: 0 0 0 3px rgba(197, 147, 44, 0.20);
+}
+
+.week-day-node.in-progress {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  border: 2px solid var(--color-primary);
+  font-size: 10.5px;
+}
+
+.week-day-node.at-risk {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+  border: 2px dashed var(--color-secondary);
+  font-size: 10.5px;
+}
+
+.week-day-node.missed {
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+  border: 1px solid rgba(179, 38, 30, 0.28);
+}
+
+:root[data-theme='dark'] .week-day-node.missed {
+  border-color: rgba(242, 184, 181, 0.32);
+}
+
+.week-day-node.before-signup {
+  background: var(--color-surface-container);
+  color: var(--color-outline);
+  font-weight: 700;
+}
+
+.week-day-node.future {
+  background: var(--color-surface-container-low);
+  color: var(--color-outline);
+  border: 1px dashed var(--color-outline-variant);
+  font-weight: 600;
+}
+
+.streak-post-midnight-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--color-surface-container-low);
+  border: 1px solid var(--color-outline-variant);
+}
+
+.streak-post-midnight-text {
+  font-size: 12.5px;
+  color: var(--color-on-surface-variant);
+  font-weight: 500;
+}
+
+.streak-at-risk-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+  border: 1px solid rgba(197, 147, 44, 0.42);
+  font-size: 12.5px;
+  line-height: 1.38;
+}
+
+.streak-at-risk-title {
+  font-weight: 700;
+  font-size: 12.8px;
+  margin-bottom: 1px;
+}
+
+.streak-at-risk-sub {
+  font-size: 12px;
+  opacity: 0.92;
+}
+
+.badge-later-day {
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+}
+
 /* Prayer cards */
 .prayer-list {
   display: flex;

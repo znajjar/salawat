@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Copy,
+  Flame,
   LogOut,
   Plus,
   Share2,
@@ -22,12 +23,20 @@ import { copyToClipboard, shareOrCopy } from '../lib/platform';
 import {
   CURVE_KINDS,
   CURVE_KIND_LABELS,
+  MAX_DAY_COMPLETION_BONUS,
+  MAX_STREAK_MULTIPLIER_START_PCT,
+  MAX_STREAK_MULTIPLIER_STEP_PCT,
+  MIN_STREAK_MULTIPLIER_START_PCT,
+  applyMultiplierPoints,
   buildPreviewCheckpoints,
+  buildWeeklyMultiplierCurve,
   defaultStepsForRule,
   formatCurveLabel,
+  formatMultiplierPct,
   formatScoringPreviewLine,
   getCurveKind,
   getRuleForPrayer,
+  normalizeScoringConfig,
   previewPoints,
   setRuleForPrayer,
   type CurveKind,
@@ -61,6 +70,27 @@ const ADMIN_SECTIONS: readonly SectionDef[] = [
 function validateScoringConfig(config: GroupScoringConfig): string | null {
   if (!Number.isInteger(config.late_points) || config.late_points < 0) {
     return 'Late points must be a whole number of 0 or more.';
+  }
+  if (
+    !Number.isInteger(config.day_completion_bonus) ||
+    config.day_completion_bonus < 0 ||
+    config.day_completion_bonus > MAX_DAY_COMPLETION_BONUS
+  ) {
+    return `Full-day completion bonus must be a whole number between 0 and ${MAX_DAY_COMPLETION_BONUS.toLocaleString()}.`;
+  }
+  if (
+    !Number.isInteger(config.streak_multiplier_start_pct) ||
+    config.streak_multiplier_start_pct < MIN_STREAK_MULTIPLIER_START_PCT ||
+    config.streak_multiplier_start_pct > MAX_STREAK_MULTIPLIER_START_PCT
+  ) {
+    return 'Day 2 multiplier must be between 1.0× and 10.0×.';
+  }
+  if (
+    !Number.isInteger(config.streak_multiplier_step_pct) ||
+    config.streak_multiplier_step_pct < 0 ||
+    config.streak_multiplier_step_pct > MAX_STREAK_MULTIPLIER_STEP_PCT
+  ) {
+    return 'Daily multiplier step must be between 0.0× and 5.0×.';
   }
   for (const prayer of PRAYER_NAMES) {
     const label = PRAYER_LABELS[prayer];
@@ -146,9 +176,15 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
   const [groupDetailsError, setGroupDetailsError] = useState<string | null>(null);
 
   // --- Admin Scoring draft ---
+  const normalizedServerScoring = useMemo(
+    () => (activeGroup ? normalizeScoringConfig(activeGroup.scoring_config) : null),
+    [activeGroup]
+  );
   const [scoringDraft, setScoringDraft] = useState<GroupScoringConfig | null>(null);
   const [scoringError, setScoringError] = useState<string | null>(null);
   const [exponentInputError, setExponentInputError] = useState<string | null>(null);
+  const [streakInputError, setStreakInputError] = useState<string | null>(null);
+  const [scoringResetVersion, setScoringResetVersion] = useState(0);
 
   // --- Leave Group & Kick Member confirmation modals ---
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
@@ -164,11 +200,13 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
 
   // Sync scoring draft when group or server scoring_config changes
   useEffect(() => {
-    if (!activeGroup) return;
-    setScoringDraft(activeGroup.scoring_config);
+    if (!normalizedServerScoring) return;
+    setScoringDraft(normalizedServerScoring);
     setScoringError(null);
     setExponentInputError(null);
-  }, [activeGroup?.id, activeGroup?.scoring_config]);
+    setStreakInputError(null);
+    setScoringResetVersion((v) => v + 1);
+  }, [activeGroup?.id, normalizedServerScoring]);
 
   // Reset selected section if switching groups
   useEffect(() => {
@@ -176,13 +214,16 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
   }, [activeGroup?.id]);
 
   const hasScoringChanges = useMemo(() => {
-    if (!activeGroup || !scoringDraft) return false;
-    return JSON.stringify(scoringDraft) !== JSON.stringify(activeGroup.scoring_config);
-  }, [activeGroup, scoringDraft]);
+    if (!normalizedServerScoring || !scoringDraft) return false;
+    return (
+      Boolean(exponentInputError || streakInputError) ||
+      JSON.stringify(scoringDraft) !== JSON.stringify(normalizedServerScoring)
+    );
+  }, [exponentInputError, normalizedServerScoring, scoringDraft, streakInputError]);
 
-  if (!activeGroup) return null;
+  if (!activeGroup || !normalizedServerScoring) return null;
 
-  const effectiveScoring = scoringDraft ?? activeGroup.scoring_config;
+  const effectiveScoring = scoringDraft ?? normalizedServerScoring;
 
   const handleSaveGroupDetails = async () => {
     if (!groupName.trim()) {
@@ -203,6 +244,10 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
   const handleSaveScoring = async () => {
     if (exponentInputError) {
       setScoringError(exponentInputError);
+      return;
+    }
+    if (streakInputError) {
+      setScoringError(streakInputError);
       return;
     }
     const err = validateScoringConfig(effectiveScoring);
@@ -320,8 +365,16 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
 
           <ReadOnlyScoringSummary
             prayer={selectedPrayer}
-            rule={getRuleForPrayer(activeGroup.scoring_config, selectedPrayer)}
-            latePoints={activeGroup.scoring_config.late_points}
+            rule={getRuleForPrayer(normalizedServerScoring, selectedPrayer)}
+            latePoints={normalizedServerScoring.late_points}
+          />
+
+          <hr className="ss-divider" />
+
+          <ReadOnlyStreakScoringSummary
+            dayCompletionBonus={normalizedServerScoring.day_completion_bonus}
+            startPct={normalizedServerScoring.streak_multiplier_start_pct}
+            stepPct={normalizedServerScoring.streak_multiplier_step_pct}
           />
         </section>
       )}
@@ -445,8 +498,11 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
                 className="btn btn-ghost btn-sm"
                 style={{ minHeight: 30, padding: '0 8px', fontSize: 12.5 }}
                 onClick={() => {
-                  setScoringDraft(activeGroup.scoring_config);
+                  setScoringDraft(normalizedServerScoring);
                   setScoringError(null);
+                  setExponentInputError(null);
+                  setStreakInputError(null);
+                  setScoringResetVersion((v) => v + 1);
                 }}
               >
                 Discard
@@ -475,6 +531,7 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
         </div>
 
         <PrayerScoringEditor
+          key={`${activeGroup.id}-${scoringResetVersion}`}
           prayer={selectedPrayer}
           rule={getRuleForPrayer(effectiveScoring, selectedPrayer)}
           latePoints={effectiveScoring.late_points}
@@ -487,6 +544,28 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
             setScoringError(null);
           }}
           onExponentErrorChange={setExponentInputError}
+        />
+
+        <hr className="ss-divider" />
+
+        <StreakScoringEditor
+          resetVersion={scoringResetVersion}
+          dayCompletionBonus={effectiveScoring.day_completion_bonus}
+          startPct={effectiveScoring.streak_multiplier_start_pct}
+          stepPct={effectiveScoring.streak_multiplier_step_pct}
+          onBonusChange={(day_completion_bonus) => {
+            setScoringDraft({ ...effectiveScoring, day_completion_bonus });
+            setScoringError(null);
+          }}
+          onStartPctChange={(streak_multiplier_start_pct) => {
+            setScoringDraft({ ...effectiveScoring, streak_multiplier_start_pct });
+            setScoringError(null);
+          }}
+          onStepPctChange={(streak_multiplier_step_pct) => {
+            setScoringDraft({ ...effectiveScoring, streak_multiplier_step_pct });
+            setScoringError(null);
+          }}
+          onErrorChange={setStreakInputError}
         />
 
         {scoringError && (
@@ -1265,5 +1344,443 @@ const DecayCurveChart: React.FC<DecayCurveChartProps> = ({ rule, sampleWindow = 
         </text>
       ))}
     </svg>
+  );
+};
+
+/* ================= STREAK BONUS & WEEKLY MULTIPLIER EDITOR ================= */
+
+function formatPctAsInput(pct: number): string {
+  const val = pct / 100;
+  return pct % 10 === 0 ? val.toFixed(1) : val.toFixed(2);
+}
+
+interface StreakScoringEditorProps {
+  resetVersion: number;
+  dayCompletionBonus: number;
+  startPct: number;
+  stepPct: number;
+  onBonusChange: (bonus: number) => void;
+  onStartPctChange: (pct: number) => void;
+  onStepPctChange: (pct: number) => void;
+  onErrorChange: (error: string | null) => void;
+}
+
+const StreakScoringEditor: React.FC<StreakScoringEditorProps> = ({
+  resetVersion,
+  dayCompletionBonus,
+  startPct,
+  stepPct,
+  onBonusChange,
+  onStartPctChange,
+  onStepPctChange,
+  onErrorChange,
+}) => {
+  const [bonusText, setBonusText] = useState(String(dayCompletionBonus));
+  const [startText, setStartText] = useState(formatPctAsInput(startPct));
+  const [stepText, setStepText] = useState(formatPctAsInput(stepPct));
+  const [startErr, setStartErr] = useState<string | null>(null);
+  const [stepErr, setStepErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBonusText(String(dayCompletionBonus));
+    setStartText(formatPctAsInput(startPct));
+    setStepText(formatPctAsInput(stepPct));
+    setStartErr(null);
+    setStepErr(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetVersion]);
+
+  useEffect(() => {
+    if (bonusText !== '' && Number.parseInt(bonusText, 10) !== dayCompletionBonus) {
+      setBonusText(String(dayCompletionBonus));
+    }
+  }, [bonusText, dayCompletionBonus]);
+
+  useEffect(() => {
+    const parsed = Number.parseFloat(startText.replace(',', '.'));
+    if (!Number.isFinite(parsed) || Math.round(parsed * 100) !== startPct) {
+      setStartText(formatPctAsInput(startPct));
+      setStartErr(null);
+    }
+  }, [startPct]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const parsed = Number.parseFloat(stepText.replace(',', '.'));
+    if (!Number.isFinite(parsed) || Math.round(parsed * 100) !== stepPct) {
+      setStepText(formatPctAsInput(stepPct));
+      setStepErr(null);
+    }
+  }, [stepPct]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    onErrorChange(startErr || stepErr);
+  }, [onErrorChange, startErr, stepErr]);
+
+  const curvePoints = useMemo(
+    () => buildWeeklyMultiplierCurve(startPct, stepPct),
+    [startPct, stepPct]
+  );
+
+  const monPts = applyMultiplierPoints(100, curvePoints[1].multiplierPct);
+  const satPts = applyMultiplierPoints(100, curvePoints[6].multiplierPct);
+
+  return (
+    <div className="settings-card-stack">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <Flame size={16} className="text-primary" aria-hidden="true" />
+        <h3 className="ss-section-title" style={{ fontSize: 15.5 }}>
+          Streak Bonus &amp; Weekly Multiplier
+        </h3>
+      </div>
+
+      <p className="field-hint" style={{ margin: 0 }}>
+        Award a flat bonus when all 5 prayers are completed on time, and scale prayer points over
+        the Sun–Sat week as continuous on-time days accumulate.
+      </p>
+
+      <div className="scoring-num-grid">
+        <label className="field">
+          <span className="field-label">Full-Day Bonus</span>
+          <div className="input-wrap">
+            <input
+              type="text"
+              inputMode="numeric"
+              className="input input-with-unit ss-tabular"
+              value={bonusText}
+              onChange={(e) => {
+                const cleaned = e.target.value.replace(/[^\d]/g, '');
+                setBonusText(cleaned);
+                if (cleaned !== '') {
+                  const parsed = Number.parseInt(cleaned, 10);
+                  if (!Number.isNaN(parsed) && parsed >= 0) {
+                    onBonusChange(Math.min(MAX_DAY_COMPLETION_BONUS, parsed));
+                  }
+                }
+              }}
+              onBlur={() => setBonusText(String(dayCompletionBonus))}
+            />
+            <span className="input-unit" aria-hidden="true">
+              pts
+            </span>
+          </div>
+        </label>
+
+        <label className="field">
+          <span className="field-label">Day 2 Mult.</span>
+          <div className="input-wrap">
+            <input
+              type="text"
+              inputMode="decimal"
+              className="input input-with-unit ss-tabular"
+              value={startText}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setStartText(raw);
+                const parsed = Number.parseFloat(raw.replace(',', '.'));
+                const pct = Math.round(parsed * 100);
+                if (
+                  Number.isFinite(parsed) &&
+                  pct >= MIN_STREAK_MULTIPLIER_START_PCT &&
+                  pct <= MAX_STREAK_MULTIPLIER_START_PCT
+                ) {
+                  setStartErr(null);
+                  onStartPctChange(pct);
+                } else {
+                  setStartErr('Day 2 multiplier must be between 1.0× and 10.0×.');
+                }
+              }}
+              onBlur={() => {
+                if (!startErr) setStartText(formatPctAsInput(startPct));
+              }}
+              placeholder="1.5"
+            />
+            <span className="input-unit" aria-hidden="true">
+              ×
+            </span>
+          </div>
+        </label>
+
+        <label className="field">
+          <span className="field-label">Daily Step</span>
+          <div className="input-wrap">
+            <input
+              type="text"
+              inputMode="decimal"
+              className="input input-with-unit ss-tabular"
+              value={stepText}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setStepText(raw);
+                const parsed = Number.parseFloat(raw.replace(',', '.'));
+                const pct = Math.round(parsed * 100);
+                if (
+                  Number.isFinite(parsed) &&
+                  pct >= 0 &&
+                  pct <= MAX_STREAK_MULTIPLIER_STEP_PCT
+                ) {
+                  setStepErr(null);
+                  onStepPctChange(pct);
+                } else {
+                  setStepErr('Daily multiplier step must be between 0.0× and 5.0×.');
+                }
+              }}
+              onBlur={() => {
+                if (!stepErr) setStepText(formatPctAsInput(stepPct));
+              }}
+              placeholder="0.1"
+            />
+            <span className="input-unit" aria-hidden="true">
+              +×
+            </span>
+          </div>
+        </label>
+      </div>
+
+      {(startErr || stepErr) && (
+        <p className="field-hint text-error" role="alert" style={{ margin: 0 }}>
+          {startErr || stepErr}
+        </p>
+      )}
+
+      <WeeklyMultiplierPreviewBox
+        dayCompletionBonus={dayCompletionBonus}
+        startPct={startPct}
+        stepPct={stepPct}
+        monPts={monPts}
+        satPts={satPts}
+      />
+
+      <p className="field-hint" style={{ margin: 0 }}>
+        Same-day late prayers hold the streak without bonus or advancing the multiplier. Set Day 2
+        to 1.0× and Step to 0.0× to disable multipliers.
+      </p>
+    </div>
+  );
+};
+
+interface ReadOnlyStreakScoringSummaryProps {
+  dayCompletionBonus: number;
+  startPct: number;
+  stepPct: number;
+}
+
+const ReadOnlyStreakScoringSummary: React.FC<ReadOnlyStreakScoringSummaryProps> = ({
+  dayCompletionBonus,
+  startPct,
+  stepPct,
+}) => {
+  const curvePoints = useMemo(
+    () => buildWeeklyMultiplierCurve(startPct, stepPct),
+    [startPct, stepPct]
+  );
+  const monPts = applyMultiplierPoints(100, curvePoints[1].multiplierPct);
+  const satPts = applyMultiplierPoints(100, curvePoints[6].multiplierPct);
+
+  return (
+    <div className="settings-card-stack">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <Flame size={16} className="text-primary" aria-hidden="true" />
+        <h3 className="ss-section-title" style={{ fontSize: 15.5 }}>
+          Streak Bonus &amp; Weekly Multiplier
+        </h3>
+      </div>
+
+      <div className="scoring-summary-grid streak-summary-3">
+        <div className="scoring-summary-cell">
+          <span className="lb-stat-label">Full-Day Bonus</span>
+          <span className="ss-tabular" style={{ fontWeight: 700, fontSize: 15 }}>
+            +{dayCompletionBonus.toLocaleString()} pts
+          </span>
+        </div>
+        <div className="scoring-summary-cell">
+          <span className="lb-stat-label">Day 2 Mult.</span>
+          <span className="ss-tabular" style={{ fontWeight: 700, fontSize: 15 }}>
+            {formatMultiplierPct(startPct)}
+          </span>
+        </div>
+        <div className="scoring-summary-cell">
+          <span className="lb-stat-label">Daily Step</span>
+          <span className="ss-tabular" style={{ fontWeight: 700, fontSize: 15 }}>
+            +{formatMultiplierPct(stepPct)}
+          </span>
+        </div>
+      </div>
+
+      <WeeklyMultiplierPreviewBox
+        dayCompletionBonus={dayCompletionBonus}
+        startPct={startPct}
+        stepPct={stepPct}
+        monPts={monPts}
+        satPts={satPts}
+      />
+    </div>
+  );
+};
+
+interface WeeklyMultiplierPreviewBoxProps {
+  dayCompletionBonus: number;
+  startPct: number;
+  stepPct: number;
+  monPts: number;
+  satPts: number;
+}
+
+const WeeklyMultiplierPreviewBox: React.FC<WeeklyMultiplierPreviewBoxProps> = ({
+  dayCompletionBonus,
+  startPct,
+  stepPct,
+  monPts,
+  satPts,
+}) => {
+  const gradId = useId();
+  const points = useMemo(
+    () => buildWeeklyMultiplierCurve(startPct, stepPct),
+    [startPct, stepPct]
+  );
+
+  const width = 320;
+  const height = 104;
+  const padLeft = 36;
+  const padRight = 14;
+  const padTop = 12;
+  const padBottom = 20;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const { linePath, areaPath, coords, yMinPct, yMaxPct } = useMemo(() => {
+    const peakPct = points.reduce((acc, p) => Math.max(acc, p.multiplierPct), 100);
+    const minPct = 100;
+    const maxPct = Math.max(150, Math.ceil((peakPct + 10) / 50) * 50);
+    const span = Math.max(50, maxPct - minPct);
+
+    const xFor = (idx: number) => padLeft + (idx / 6) * plotW;
+    const yFor = (pct: number) => padTop + plotH - ((pct - minPct) / span) * plotH;
+
+    const mapped = points.map((pt, idx) => ({
+      ...pt,
+      cx: xFor(idx),
+      cy: yFor(pt.multiplierPct),
+    }));
+
+    const dLine = mapped
+      .map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${pt.cx.toFixed(1)},${pt.cy.toFixed(1)}`)
+      .join(' ');
+    const baseY = (padTop + plotH).toFixed(1);
+    const dArea = `${dLine} L${mapped[mapped.length - 1].cx.toFixed(1)},${baseY} L${mapped[0].cx.toFixed(1)},${baseY} Z`;
+
+    return {
+      linePath: dLine,
+      areaPath: dArea,
+      coords: mapped,
+      yMinPct: minPct,
+      yMaxPct: maxPct,
+    };
+  }, [plotH, plotW, points]);
+
+  const yBottom = padTop + plotH;
+
+  return (
+    <div className="scoring-chart-box">
+      <div className="curve-preview-header">
+        <span>Weekly Multiplier Curve</span>
+        <span>Resets every Sunday</span>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        width="100%"
+        role="img"
+        aria-label="Weekly streak multiplier curve from Sunday to Saturday"
+        style={{ display: 'block', height: 'auto', overflow: 'visible' }}
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--color-secondary)" stopOpacity="0.30" />
+            <stop offset="100%" stopColor="var(--color-secondary)" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {[
+          { y: padTop, label: formatMultiplierPct(yMaxPct) },
+          { y: yBottom, label: formatMultiplierPct(yMinPct) },
+        ].map((grid) => (
+          <g key={grid.y}>
+            <line
+              x1={padLeft}
+              y1={grid.y}
+              x2={width - padRight}
+              y2={grid.y}
+              stroke="var(--color-outline-variant)"
+              strokeWidth="1"
+              strokeDasharray={grid.y === yBottom ? undefined : '3 3'}
+            />
+            <text
+              x={padLeft - 6}
+              y={grid.y + 3.5}
+              textAnchor="end"
+              fontSize="10"
+              fill="var(--color-on-surface-variant)"
+              fontFamily="var(--font-mono)"
+            >
+              {grid.label}
+            </text>
+          </g>
+        ))}
+
+        <path d={areaPath} fill={`url(#${gradId})`} />
+        <path
+          d={linePath}
+          fill="none"
+          stroke="var(--color-secondary)"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+
+        {coords.map((pt) => (
+          <g key={pt.weekday}>
+            <circle
+              cx={pt.cx}
+              cy={pt.cy}
+              r="3.6"
+              fill="var(--color-surface)"
+              stroke={pt.isBoosted ? 'var(--color-secondary)' : 'var(--color-outline)'}
+              strokeWidth="2"
+            >
+              <title>{`${pt.weekday}: ${formatMultiplierPct(pt.multiplierPct)}`}</title>
+            </circle>
+            <text
+              x={pt.cx}
+              y={height - 4}
+              textAnchor="middle"
+              fontSize="9.5"
+              fill="var(--color-on-surface-variant)"
+              fontFamily="var(--font-mono)"
+            >
+              {pt.weekday}
+            </text>
+          </g>
+        ))}
+      </svg>
+
+      <div className="curve-week-grid">
+        {points.map((pt) => (
+          <div
+            key={pt.weekday}
+            className={`curve-day-tile ${pt.isBoosted ? 'boosted' : ''}`.trim()}
+          >
+            <span className="curve-day-name">{pt.weekday}</span>
+            <span className="curve-day-val ss-tabular">
+              {formatMultiplierPct(pt.multiplierPct)}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <span className="scoring-preview-text ss-tabular">
+        100-pt prayer: Sun 100 → Mon {monPts} → Sat {satPts} pts · Full-day bonus: +
+        {dayCompletionBonus.toLocaleString()} pts
+      </span>
+    </div>
   );
 };

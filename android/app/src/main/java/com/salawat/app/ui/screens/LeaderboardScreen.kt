@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -65,14 +66,19 @@ import com.salawat.app.R
 import com.salawat.app.data.GroupSummary
 import com.salawat.app.data.LeaderboardEntry
 import com.salawat.app.data.PrayerName
+import com.salawat.app.data.formatMultiplierPct
 import com.salawat.app.data.formatZoneSummary
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.StreakFlameIcon
+import com.salawat.app.ui.components.StreakInlineBadge
 import com.salawat.app.ui.components.TimezonePickerSheet
 import com.salawat.app.ui.components.UserAvatar
+import java.text.NumberFormat
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 @Composable
 fun LeaderboardScreen(
@@ -356,18 +362,47 @@ private fun ActiveGroupLeaderboardContent(
                                 size = 52.dp,
                                 borderColor = MaterialTheme.colorScheme.secondary
                             )
-                            Column {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = if (lb.isMonthComplete) "Month Winner" else "Current Leader",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
-                                    text = "${winner.displayName} — ${winner.totalPoints} pts",
+                                    text = "${winner.displayName} — ${formatPoints(winner.totalPoints)} pts",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (winner.activeStreak > 0) {
+                                        StreakFlameIcon(
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "${winner.activeStreak}d streak · ${formatMultiplierPct(winner.weeklyMultiplierPct)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.88f)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = formatMultiplierPct(winner.weeklyMultiplierPct),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -764,6 +799,7 @@ fun CreateGroupDialog(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
+    val isMultiplierBoosted = entry.weeklyMultiplierPct > 100
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -781,7 +817,7 @@ private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -806,25 +842,71 @@ private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
                         size = 40.dp,
                         borderColor = if (isMe) MaterialTheme.colorScheme.primary else null
                     )
-                    Column {
-                        Text(
-                            text = entry.displayName + if (isMe) " (You)" else "",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = entry.displayName + if (isMe) " (You)" else "",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            StreakInlineBadge(
+                                activeStreak = entry.activeStreak,
+                                streakStatus = entry.streakStatus
+                            )
+                        }
                         Text(
                             text = "${entry.prayersLogged} logged • ${entry.onTimeCount} on-time • ${entry.lateCount} late",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Text(
-                    text = "${entry.totalPoints} pts",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "${formatPoints(entry.totalPoints)} pts",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Surface(
+                        color = if (isMultiplierBoosted) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = formatMultiplierPct(entry.weeklyMultiplierPct),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isMultiplierBoosted) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
 
             FlowRow(
@@ -835,10 +917,32 @@ private fun LeaderboardRow(entry: LeaderboardEntry, isMe: Boolean) {
                     val pts = entry.perPrayerPoints[p] ?: 0
                     AssistChip(
                         onClick = {},
-                        label = { Text("${p.label}: $pts") }
+                        label = { Text("${p.label}: ${formatPoints(pts)}") }
+                    )
+                }
+                if (entry.dayCompletionBonusPoints > 0) {
+                    AssistChip(
+                        onClick = {},
+                        label = {
+                            Text(
+                                text = "Bonus: +${formatPoints(entry.dayCompletionBonusPoints)}",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            labelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        border = AssistChipDefaults.assistChipBorder(
+                            enabled = true,
+                            borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                        )
                     )
                 }
             }
         }
     }
 }
+
+private fun formatPoints(points: Int): String =
+    NumberFormat.getIntegerInstance(Locale.US).format(points)

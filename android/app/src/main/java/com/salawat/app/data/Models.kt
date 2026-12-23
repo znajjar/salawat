@@ -284,7 +284,10 @@ data class GroupScoringConfig(
     val asr: PrayerScoringRule,
     val maghrib: PrayerScoringRule,
     val isha: PrayerScoringRule,
-    val latePoints: Int
+    val latePoints: Int,
+    val dayCompletionBonus: Int = DEFAULT_DAY_COMPLETION_BONUS,
+    val streakMultiplierStartPct: Int = DEFAULT_STREAK_MULTIPLIER_START_PCT,
+    val streakMultiplierStepPct: Int = DEFAULT_STREAK_MULTIPLIER_STEP_PCT
 ) {
     fun ruleFor(prayer: PrayerName): PrayerScoringRule = when (prayer) {
         PrayerName.FAJR -> fajr
@@ -309,15 +312,36 @@ data class GroupScoringConfig(
         .put("maghrib", maghrib.toJson())
         .put("isha", isha.toJson())
         .put("late_points", latePoints)
+        .put("day_completion_bonus", dayCompletionBonus)
+        .put("streak_multiplier_start_pct", streakMultiplierStartPct)
+        .put("streak_multiplier_step_pct", streakMultiplierStepPct)
 
     companion object {
+        const val DEFAULT_DAY_COMPLETION_BONUS = 50
+        const val MAX_DAY_COMPLETION_BONUS = 100_000
+        const val DEFAULT_STREAK_MULTIPLIER_START_PCT = 150
+        const val MIN_STREAK_MULTIPLIER_START_PCT = 100
+        const val MAX_STREAK_MULTIPLIER_START_PCT = 1000
+        const val DEFAULT_STREAK_MULTIPLIER_STEP_PCT = 10
+        const val MIN_STREAK_MULTIPLIER_STEP_PCT = 0
+        const val MAX_STREAK_MULTIPLIER_STEP_PCT = 500
+
         fun fromJson(obj: JSONObject): GroupScoringConfig = GroupScoringConfig(
             fajr = PrayerScoringRule.fromJson(obj.getJSONObject("fajr")),
             dhuhr = PrayerScoringRule.fromJson(obj.getJSONObject("dhuhr")),
             asr = PrayerScoringRule.fromJson(obj.getJSONObject("asr")),
             maghrib = PrayerScoringRule.fromJson(obj.getJSONObject("maghrib")),
             isha = PrayerScoringRule.fromJson(obj.getJSONObject("isha")),
-            latePoints = obj.optInt("late_points", 0)
+            latePoints = obj.optInt("late_points", 0),
+            dayCompletionBonus = obj.optInt("day_completion_bonus", DEFAULT_DAY_COMPLETION_BONUS),
+            streakMultiplierStartPct = obj.optInt(
+                "streak_multiplier_start_pct",
+                DEFAULT_STREAK_MULTIPLIER_START_PCT
+            ),
+            streakMultiplierStepPct = obj.optInt(
+                "streak_multiplier_step_pct",
+                DEFAULT_STREAK_MULTIPLIER_STEP_PCT
+            )
         )
     }
 }
@@ -391,18 +415,232 @@ data class PrayerScheduleItem(
     val log: PrayerLog?
 )
 
+enum class WeekDayStatus(val apiKey: String) {
+    COMPLETED("completed"),
+    PRESERVED("preserved"),
+    IN_PROGRESS("in_progress"),
+    AT_RISK("at_risk"),
+    MISSED("missed"),
+    UPCOMING("upcoming"),
+    BEFORE_SIGNUP("before_signup");
+
+    companion object {
+        fun fromApi(raw: String): WeekDayStatus =
+            entries.firstOrNull { it.apiKey == raw } ?: UPCOMING
+    }
+}
+
+enum class StreakStatus(val apiKey: String) {
+    ACTIVE("active"),
+    AT_RISK("at_risk"),
+    INACTIVE("inactive");
+
+    companion object {
+        fun fromApi(raw: String): StreakStatus =
+            entries.firstOrNull { it.apiKey == raw } ?: INACTIVE
+    }
+}
+
+data class StreakWeekDay(
+    val date: String,
+    val weekday: String,
+    val status: WeekDayStatus,
+    val loggedCount: Int = 0,
+    val onTimeCount: Int = 0,
+    val lateCount: Int = 0,
+    val sameDayCount: Int = 0,
+    val ishaLogged: Boolean = false,
+    val isActivePrayerDay: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("date", date)
+        .put("weekday", weekday)
+        .put("status", status.apiKey)
+        .put("logged_count", loggedCount)
+        .put("on_time_count", onTimeCount)
+        .put("late_count", lateCount)
+        .put("same_day_count", sameDayCount)
+        .put("isha_logged", ishaLogged)
+        .put("is_active_prayer_day", isActivePrayerDay)
+
+    companion object {
+        fun fromJson(obj: JSONObject): StreakWeekDay = StreakWeekDay(
+            date = obj.getString("date"),
+            weekday = obj.optString("weekday", ""),
+            status = WeekDayStatus.fromApi(obj.optString("status", WeekDayStatus.UPCOMING.apiKey)),
+            loggedCount = obj.optInt("logged_count", 0),
+            onTimeCount = obj.optInt("on_time_count", 0),
+            lateCount = obj.optInt("late_count", 0),
+            sameDayCount = obj.optInt("same_day_count", 0),
+            ishaLogged = obj.optBoolean("isha_logged", false),
+            isActivePrayerDay = obj.optBoolean("is_active_prayer_day", false)
+        )
+    }
+}
+
+data class UserStreakSummary(
+    val activeStreak: Int = 0,
+    val streakStatus: StreakStatus = StreakStatus.INACTIVE,
+    val streakAtRisk: Boolean = false,
+    val activePrayerDate: String = "",
+    val activeDayCompleted: Boolean = false,
+    val activeDayPreserved: Boolean = false,
+    val activeDayIshaLogged: Boolean = false,
+    val activeDayIshaStart: String? = null,
+    val activeDayIshaEnd: String? = null,
+    val atRiskWindowMinutes: Int = 60,
+    val weekStart: String = "",
+    val weekEnd: String = "",
+    val weekCompletedDays: Int = 0,
+    val weekPreservedDays: Int = 0,
+    val weekStreakDays: Int = 0,
+    val weekDays: List<StreakWeekDay> = emptyList()
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("active_streak", activeStreak)
+        .put("streak_status", streakStatus.apiKey)
+        .put("streak_at_risk", streakAtRisk)
+        .put("active_prayer_date", activePrayerDate)
+        .put("active_day_completed", activeDayCompleted)
+        .put("active_day_preserved", activeDayPreserved)
+        .put("active_day_isha_logged", activeDayIshaLogged)
+        .put("active_day_isha_start", activeDayIshaStart ?: JSONObject.NULL)
+        .put("active_day_isha_end", activeDayIshaEnd ?: JSONObject.NULL)
+        .put("at_risk_window_minutes", atRiskWindowMinutes)
+        .put("week_start", weekStart)
+        .put("week_end", weekEnd)
+        .put("week_completed_days", weekCompletedDays)
+        .put("week_preserved_days", weekPreservedDays)
+        .put("week_streak_days", weekStreakDays)
+        .put(
+            "week_days",
+            JSONArray().apply {
+                weekDays.forEach { put(it.toJson()) }
+            }
+        )
+
+    companion object {
+        fun fromJson(obj: JSONObject): UserStreakSummary {
+            val daysArr = obj.optJSONArray("week_days") ?: JSONArray()
+            val weekDays = buildList {
+                for (i in 0 until daysArr.length()) {
+                    add(StreakWeekDay.fromJson(daysArr.getJSONObject(i)))
+                }
+            }
+            return UserStreakSummary(
+                activeStreak = obj.optInt("active_streak", 0),
+                streakStatus = StreakStatus.fromApi(
+                    obj.optString("streak_status", StreakStatus.INACTIVE.apiKey)
+                ),
+                streakAtRisk = obj.optBoolean("streak_at_risk", false),
+                activePrayerDate = obj.optString("active_prayer_date", ""),
+                activeDayCompleted = obj.optBoolean("active_day_completed", false),
+                activeDayPreserved = obj.optBoolean("active_day_preserved", false),
+                activeDayIshaLogged = obj.optBoolean("active_day_isha_logged", false),
+                activeDayIshaStart = optJsonString(obj, "active_day_isha_start"),
+                activeDayIshaEnd = optJsonString(obj, "active_day_isha_end"),
+                atRiskWindowMinutes = obj.optInt("at_risk_window_minutes", 60),
+                weekStart = obj.optString("week_start", ""),
+                weekEnd = obj.optString("week_end", ""),
+                weekCompletedDays = obj.optInt("week_completed_days", 0),
+                weekPreservedDays = obj.optInt("week_preserved_days", 0),
+                weekStreakDays = obj.optInt("week_streak_days", 0),
+                weekDays = weekDays
+            )
+        }
+    }
+}
+
+data class UserStreakResponse(
+    val locationConfigured: Boolean,
+    val streak: UserStreakSummary?
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): UserStreakResponse {
+            val streakObj = if (obj.has("streak") && !obj.isNull("streak")) {
+                obj.optJSONObject("streak")
+            } else {
+                null
+            }
+            return UserStreakResponse(
+                locationConfigured = obj.optBoolean("location_configured", false),
+                streak = streakObj?.let { UserStreakSummary.fromJson(it) }
+            )
+        }
+    }
+}
+
+data class PrayerLogMutationResponse(
+    val log: PrayerLog,
+    val dayCompleted: Boolean = false,
+    val dayPreserved: Boolean = false,
+    val dayJustCompleted: Boolean = false,
+    val dayJustPreserved: Boolean = false,
+    val streak: UserStreakSummary? = null
+) {
+    val isLate: Boolean get() = log.isLate
+    val prayedAt: String get() = log.prayedAt
+
+    companion object {
+        fun fromJson(obj: JSONObject): PrayerLogMutationResponse {
+            val streakObj = if (obj.has("streak") && !obj.isNull("streak")) {
+                obj.optJSONObject("streak")
+            } else {
+                null
+            }
+            return PrayerLogMutationResponse(
+                log = PrayerLog.fromJson(obj),
+                dayCompleted = obj.optBoolean("day_completed", false),
+                dayPreserved = obj.optBoolean("day_preserved", false),
+                dayJustCompleted = obj.optBoolean("day_just_completed", false),
+                dayJustPreserved = obj.optBoolean("day_just_preserved", false),
+                streak = streakObj?.let { UserStreakSummary.fromJson(it) }
+            )
+        }
+    }
+}
+
+data class DeleteLogResponse(
+    val ok: Boolean = true,
+    val dayCompleted: Boolean = false,
+    val dayPreserved: Boolean = false,
+    val streak: UserStreakSummary? = null
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): DeleteLogResponse {
+            val streakObj = if (obj.has("streak") && !obj.isNull("streak")) {
+                obj.optJSONObject("streak")
+            } else {
+                null
+            }
+            return DeleteLogResponse(
+                ok = obj.optBoolean("ok", true),
+                dayCompleted = obj.optBoolean("day_completed", false),
+                dayPreserved = obj.optBoolean("day_preserved", false),
+                streak = streakObj?.let { UserStreakSummary.fromJson(it) }
+            )
+        }
+    }
+}
+
 data class DailySchedule(
     val locationConfigured: Boolean,
     val date: String,
     val timezone: String?,
     val location: UserLocation?,
-    val prayers: List<PrayerScheduleItem>
+    val prayers: List<PrayerScheduleItem>,
+    val dayCompleted: Boolean = false,
+    val dayPreserved: Boolean = false,
+    val streak: UserStreakSummary? = null
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("location_configured", locationConfigured)
         .put("date", date)
         .put("timezone", timezone ?: JSONObject.NULL)
         .put("location", location?.toJson() ?: JSONObject.NULL)
+        .put("day_completed", dayCompleted)
+        .put("day_preserved", dayPreserved)
+        .put("streak", streak?.toJson() ?: JSONObject.NULL)
         .put(
             "prayers",
             JSONArray().apply {
@@ -450,12 +688,20 @@ data class DailySchedule(
             } else {
                 json.optJSONObject("location")?.let { UserLocation.fromJson(it) }
             }
+            val streak = if (!json.has("streak") || json.isNull("streak")) {
+                null
+            } else {
+                json.optJSONObject("streak")?.let { UserStreakSummary.fromJson(it) }
+            }
             return DailySchedule(
                 locationConfigured = locationConfigured,
                 date = json.getString("date"),
                 timezone = timezone,
                 location = location,
-                prayers = prayers
+                prayers = prayers,
+                dayCompleted = json.optBoolean("day_completed", false),
+                dayPreserved = json.optBoolean("day_preserved", false),
+                streak = streak
             )
         }
     }
@@ -519,8 +765,63 @@ data class LeaderboardEntry(
     val prayersLogged: Int,
     val onTimeCount: Int,
     val lateCount: Int,
-    val perPrayerPoints: Map<PrayerName, Int>
-)
+    val perPrayerPoints: Map<PrayerName, Int>,
+    val activeStreak: Int = 0,
+    val streakStatus: StreakStatus = StreakStatus.INACTIVE,
+    val weeklyMultiplier: Double = 1.0,
+    val weeklyMultiplierPct: Int = 100,
+    val completedDaysCount: Int = 0,
+    val dayCompletionBonusPoints: Int = 0
+) {
+    companion object {
+        fun fromJson(e: JSONObject): LeaderboardEntry {
+            val perPrayerJson = e.optJSONObject("per_prayer_points") ?: JSONObject()
+            val perPrayer = PrayerName.entries.associateWith { p ->
+                perPrayerJson.optInt(p.apiKey, 0)
+            }
+            val rawMult = if (e.has("weekly_multiplier") && !e.isNull("weekly_multiplier")) {
+                e.optDouble("weekly_multiplier", 1.0)
+            } else {
+                null
+            }
+            val multPct = if (e.has("weekly_multiplier_pct") && !e.isNull("weekly_multiplier_pct")) {
+                e.optInt("weekly_multiplier_pct", 100)
+            } else if (rawMult != null) {
+                (rawMult * 100.0).roundToInt()
+            } else {
+                100
+            }
+            val mult = rawMult ?: (multPct / 100.0)
+            return LeaderboardEntry(
+                rank = e.getInt("rank"),
+                userId = e.getString("user_id"),
+                displayName = e.getString("display_name"),
+                avatarUrl = optJsonString(e, "avatar_url"),
+                role = e.getString("role"),
+                totalPoints = e.getInt("total_points"),
+                prayersLogged = e.getInt("prayers_logged"),
+                onTimeCount = e.getInt("on_time_count"),
+                lateCount = e.getInt("late_count"),
+                perPrayerPoints = perPrayer,
+                activeStreak = e.optInt("active_streak", 0),
+                streakStatus = StreakStatus.fromApi(
+                    e.optString("streak_status", StreakStatus.INACTIVE.apiKey)
+                ),
+                weeklyMultiplier = mult,
+                weeklyMultiplierPct = multPct,
+                completedDaysCount = e.optInt("completed_days_count", 0),
+                dayCompletionBonusPoints = e.optInt("day_completion_bonus_points", 0)
+            )
+        }
+    }
+}
+
+private fun optJsonString(obj: JSONObject, key: String): String? =
+    if (!obj.has(key) || obj.isNull(key)) {
+        null
+    } else {
+        obj.optString(key).takeIf { it.isNotBlank() && it != "null" }
+    }
 
 data class LeaderboardResponse(
     val groupId: String,
@@ -561,4 +862,75 @@ fun previewPoints(rule: PrayerScoringRule, windowMinutes: Int, elapsedMinutes: I
             }
         }
     }
+}
+
+/**
+ * Mirrors the backend weekly streak multiplier schedule (Sunday -> Saturday).
+ * - priorStreakDaysThisWeek == 0 (Day 1 / Sunday): 100% (1.0x)
+ * - priorStreakDaysThisWeek >= 1 (Day 2..7): startPct + stepPct * (priorStreakDaysThisWeek - 1)
+ */
+fun weeklyMultiplierPctForPriorDays(
+    priorStreakDaysThisWeek: Int,
+    startPct: Int = GroupScoringConfig.DEFAULT_STREAK_MULTIPLIER_START_PCT,
+    stepPct: Int = GroupScoringConfig.DEFAULT_STREAK_MULTIPLIER_STEP_PCT
+): Int {
+    if (priorStreakDaysThisWeek <= 0) return 100
+    val safeStart = startPct.coerceAtLeast(100)
+    val safeStep = stepPct.coerceAtLeast(0)
+    return safeStart + safeStep * (priorStreakDaysThisWeek - 1)
+}
+
+/**
+ * Returns the 7-day Sunday..Saturday multiplier percentages for a continuous week streak.
+ */
+fun weeklyMultiplierSchedulePct(
+    startPct: Int = GroupScoringConfig.DEFAULT_STREAK_MULTIPLIER_START_PCT,
+    stepPct: Int = GroupScoringConfig.DEFAULT_STREAK_MULTIPLIER_STEP_PCT
+): List<Int> = (0..6).map { priorDays ->
+    weeklyMultiplierPctForPriorDays(priorDays, startPct, stepPct)
+}
+
+/**
+ * Locale-independent multiplier formatter (e.g., 100 -> "1.0×", 170 -> "1.7×", 125 -> "1.25×").
+ */
+fun formatMultiplierPct(pct: Int): String = "${formatMultiplierInput(pct)}×"
+
+/**
+ * Locale-independent decimal representation of an integer percentage for text inputs
+ * (e.g., 150 -> "1.5", 10 -> "0.1", 125 -> "1.25").
+ */
+fun formatMultiplierInput(pct: Int): String {
+    val safe = pct.coerceAtLeast(0)
+    val whole = safe / 100
+    val frac = safe % 100
+    return if (frac % 10 == 0) {
+        "$whole.${frac / 10}"
+    } else {
+        "$whole.${frac.toString().padStart(2, '0')}"
+    }
+}
+
+/**
+ * Parses a decimal multiplier input (e.g. "1.5", "0.1", "1.75×") into an integer percentage.
+ */
+fun parseMultiplierToPct(raw: String): Int? {
+    val cleaned = raw.trim()
+        .removeSuffix("×")
+        .removeSuffix("x")
+        .removeSuffix("X")
+        .replace(',', '.')
+        .trim()
+    if (cleaned.isEmpty()) return null
+    val parsed = cleaned.toDoubleOrNull() ?: return null
+    if (!parsed.isFinite() || parsed < 0.0) return null
+    return (parsed * 100.0).roundToInt()
+}
+
+/**
+ * Applies an integer percentage multiplier to base points using half-up integer rounding.
+ */
+fun applyMultiplierPoints(basePoints: Int, multiplierPct: Int): Int {
+    if (basePoints <= 0) return 0
+    val safePct = multiplierPct.coerceAtLeast(0)
+    return ((basePoints.toLong() * safePct.toLong() + 50L) / 100L).toInt()
 }

@@ -66,6 +66,9 @@ export interface GroupScoringConfig {
   maghrib: PrayerScoringRule;
   isha: PrayerScoringRule;
   late_points: number;
+  day_completion_bonus: number;
+  streak_multiplier_start_pct: number;
+  streak_multiplier_step_pct: number;
 }
 
 export type AuthMode = 'builtin' | 'oidc';
@@ -260,6 +263,68 @@ export interface PrayerLogDto {
   is_late: boolean;
 }
 
+export type WeekDayStatus =
+  | 'completed'
+  | 'preserved'
+  | 'in_progress'
+  | 'at_risk'
+  | 'missed'
+  | 'upcoming'
+  | 'before_signup';
+
+export type StreakStatus = 'active' | 'at_risk' | 'inactive';
+
+export interface StreakWeekDayDto {
+  date: string;
+  weekday: string;
+  status: WeekDayStatus;
+  logged_count: number;
+  on_time_count: number;
+  late_count: number;
+  same_day_count: number;
+  isha_logged: boolean;
+  is_active_prayer_day: boolean;
+}
+
+export interface UserStreakSummaryDto {
+  active_streak: number;
+  streak_status: StreakStatus;
+  streak_at_risk: boolean;
+  active_prayer_date: string;
+  active_day_completed: boolean;
+  active_day_preserved: boolean;
+  active_day_isha_logged: boolean;
+  active_day_isha_start: string;
+  active_day_isha_end: string;
+  at_risk_window_minutes: number;
+  week_start: string;
+  week_end: string;
+  week_completed_days: number;
+  week_preserved_days: number;
+  week_streak_days: number;
+  week_days: StreakWeekDayDto[];
+}
+
+export interface UserStreakResponse {
+  location_configured: boolean;
+  streak: UserStreakSummaryDto | null;
+}
+
+export interface PrayerLogMutationResponse extends PrayerLogDto {
+  day_completed?: boolean;
+  day_preserved?: boolean;
+  day_just_completed?: boolean;
+  day_just_preserved?: boolean;
+  streak?: UserStreakSummaryDto | null;
+}
+
+export interface DeletePrayerLogResponse {
+  ok?: boolean;
+  day_completed?: boolean;
+  day_preserved?: boolean;
+  streak?: UserStreakSummaryDto | null;
+}
+
 export interface PrayerWindowDto {
   prayer: PrayerName;
   window_start: string;
@@ -275,6 +340,9 @@ export interface DailyScheduleResponse {
   timezone: string | null;
   location: UserLocationDto | null;
   prayers: PrayerWindowDto[];
+  day_completed?: boolean;
+  day_preserved?: boolean;
+  streak?: UserStreakSummaryDto | null;
 }
 
 export interface UpcomingScheduleResponse {
@@ -294,6 +362,12 @@ export interface LeaderboardEntryDto {
   on_time_count: number;
   late_count: number;
   per_prayer_points: Record<PrayerName, number>;
+  active_streak?: number;
+  streak_status?: StreakStatus;
+  weekly_multiplier?: number;
+  weekly_multiplier_pct?: number;
+  completed_days_count?: number;
+  day_completion_bonus_points?: number;
 }
 
 export interface LeaderboardResponse {

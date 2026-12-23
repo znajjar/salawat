@@ -395,6 +395,23 @@
   opacity: 0.86;
 }
 
+.lb-winner-streak-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(40, 25, 0, 0.10);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+:root[data-theme='dark'] .lb-winner-streak-line {
+  background: rgba(255, 229, 180, 0.14);
+}
+
 .lb-stats-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -501,18 +518,75 @@
   overflow-wrap: anywhere;
 }
 
+.lb-inline-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  flex-shrink: 0;
+  white-space: nowrap;
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+
+.lb-inline-streak.at-risk {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+  border: 1px dashed rgba(197, 147, 44, 0.65);
+}
+
+.lb-inline-streak.zero {
+  background: var(--color-surface-container-high);
+  color: var(--color-on-surface-variant);
+  font-weight: 600;
+}
 .lb-entry-sub {
   font-size: 12.5px;
   color: var(--color-on-surface-variant);
   margin-top: 2px;
 }
 
+.lb-score-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .lb-entry-points {
   font-size: 17px;
   font-weight: 800;
   color: var(--color-primary);
+  line-height: 1.1;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.lb-mult-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+  border: 1px solid rgba(197, 147, 44, 0.38);
+}
+
+.lb-mult-badge.base {
+  background: var(--color-surface-container-low);
+  color: var(--color-on-surface-variant);
+  border-color: var(--color-outline-variant);
+  font-weight: 600;
 }
 
 .lb-prayer-pills {
@@ -538,9 +612,25 @@
   background: var(--color-surface);
 }
 
+.lb-prayer-pill.bonus-pill {
+  background: rgba(255, 229, 180, 0.45);
+  border-color: rgba(197, 147, 44, 0.45);
+  color: var(--color-on-secondary-container);
+}
+
+:root[data-theme='dark'] .lb-prayer-pill.bonus-pill {
+  background: rgba(91, 67, 0, 0.55);
+  border-color: rgba(233, 186, 88, 0.42);
+  color: var(--color-on-secondary-container);
+}
+
 .lb-prayer-pill-pts {
   font-weight: 700;
   color: var(--color-primary);
+}
+
+.lb-prayer-pill.bonus-pill .lb-prayer-pill-pts {
+  color: var(--color-secondary);
 }
 
 /* --- Group Settings (iOS Tabs < 900px, iPadOS Split-Pane >= 900px) --- */
@@ -787,6 +877,88 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.streak-summary-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 420px) {
+  .streak-summary-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-with-unit {
+  padding-right: 34px;
+}
+
+.input-unit {
+  position: absolute;
+  right: 11px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-on-surface-variant);
+  pointer-events: none;
+}
+
+.curve-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-on-surface-variant);
+}
+
+.curve-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.curve-day-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 2px;
+  border-radius: var(--radius-xs);
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline-variant);
+}
+
+.curve-day-tile.boosted {
+  background: rgba(255, 229, 180, 0.34);
+  border-color: rgba(197, 147, 44, 0.42);
+}
+
+:root[data-theme='dark'] .curve-day-tile.boosted {
+  background: rgba(91, 67, 0, 0.45);
+  border-color: rgba(233, 186, 88, 0.38);
+}
+
+.curve-day-name {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-on-surface-variant);
+}
+
+.curve-day-val {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--color-on-surface);
+}
+
+.curve-day-tile.boosted .curve-day-val {
+  color: var(--color-on-secondary-container);
 }
 
 /* Account card */

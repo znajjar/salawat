@@ -151,6 +151,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 state = state,
                                 use24Hour = use24Hour,
                                 onChangeDate = viewModel::changeDate,
+                                onSelectDate = viewModel::selectDate,
                                 onRefresh = viewModel::refreshSchedule,
                                 onPrayedNow = viewModel::logPrayerNow,
                                 onLogAtTime = viewModel::logPrayerAtLocalTime,

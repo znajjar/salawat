@@ -254,19 +254,25 @@ export interface BuildPrayedAtIsoInput {
   timezone: string; // IANA timezone or 'UTC'
   windowStartIso?: string | null;
   windowEndIso?: string | null;
+  /** Optional end of the prayer day (Isha window_end) to roll post-midnight same-day late times to prayerDate + 1. */
+  dayEndIso?: string | null;
 }
+
+const POST_MIDNIGHT_LATE_MIN_LEAD_MS = 4 * 60 * 60 * 1000;
 
 /**
  * Exact TypeScript port of Android PrayerTimeInput.kt (`buildPrayedAtIso`).
  *
  * Formats a user-selected (date, hour, minute) in the effective timezone as a strict RFC 3339
- * timestamp (always including seconds) and handles both prayer time-picker edge cases:
+ * timestamp (always including seconds) and handles prayer time-picker edge cases:
  *  - Post-midnight Isha: rolls forward to the next calendar day if that falls within [windowStart, windowEnd].
+ *  - Post-midnight same-day late prayers: when `dayEndIso` is provided and the selected time is well before
+ *    `windowStart` (>= 4h early) yet falls before `dayEndIso` on the next calendar day, rolls to `prayerDate + 1`.
  *  - Start-minute rounding: if the selected minute equals windowStart's minute (so :00 is 1..59s early), clamps to windowStart.
  *  - Clearly early times (>= 60s early) remain unchanged so the backend can validate and reject them.
  */
 export function buildPrayedAtIso(input: BuildPrayedAtIsoInput): string {
-  const { prayerDate, hour, minute, timezone, windowStartIso, windowEndIso } = input;
+  const { prayerDate, hour, minute, timezone, windowStartIso, windowEndIso, dayEndIso } = input;
   const tz = safeTimezone(timezone);
   const { year, month, day } = parseYyyyMmDd(prayerDate);
 
@@ -274,6 +280,7 @@ export function buildPrayedAtIso(input: BuildPrayedAtIsoInput): string {
 
   const windowStartMs = windowStartIso ? Date.parse(windowStartIso) : NaN;
   const windowEndMs = windowEndIso ? Date.parse(windowEndIso) : NaN;
+  const dayEndMs = dayEndIso ? Date.parse(dayEndIso) : NaN;
 
   if (!Number.isNaN(windowStartMs) && candidateMs < windowStartMs) {
     const nextDateStr = shiftDate(prayerDate, 1);
@@ -288,7 +295,15 @@ export function buildPrayedAtIso(input: BuildPrayedAtIsoInput): string {
       tz
     );
 
-    if (!Number.isNaN(windowEndMs) && nextDayMs >= windowStartMs && nextDayMs <= windowEndMs) {
+    const insidePostMidnightWindow =
+      !Number.isNaN(windowEndMs) && nextDayMs >= windowStartMs && nextDayMs <= windowEndMs;
+    const insidePostMidnightSameDayLate =
+      !Number.isNaN(dayEndMs) &&
+      windowStartMs - candidateMs >= POST_MIDNIGHT_LATE_MIN_LEAD_MS &&
+      nextDayMs >= windowStartMs &&
+      nextDayMs < dayEndMs;
+
+    if (insidePostMidnightWindow || insidePostMidnightSameDayLate) {
       candidateMs = nextDayMs;
     } else {
       const secondsEarly = Math.trunc((windowStartMs - candidateMs) / 1000);
@@ -318,6 +333,18 @@ export function formatDurationShort(ms: number): string {
   return `${minutes}m`;
 }
 
+export function formatTimeUntilIso(
+  targetIso: string | null | undefined,
+  nowMs: number = Date.now()
+): string | null {
+  if (!targetIso) return null;
+  const targetMs = Date.parse(targetIso);
+  if (Number.isNaN(targetMs)) return null;
+  const remainingMs = targetMs - nowMs;
+  if (remainingMs <= 0) return null;
+  return formatDurationShort(remainingMs);
+}
+
 export interface PrayerTimingFeedback {
   kind: 'early' | 'ontime' | 'late';
   elapsedMinutes: number | null;
@@ -331,7 +358,8 @@ export interface PrayerTimingFeedback {
 export function evaluatePrayerLogTiming(
   candidateIso: string,
   windowStartIso: string,
-  windowEndIso: string
+  windowEndIso: string,
+  dayEndIso?: string | null
 ): PrayerTimingFeedback | null {
   const candidateMs = Date.parse(candidateIso);
   const startMs = Date.parse(windowStartIso);
@@ -343,6 +371,14 @@ export function evaluatePrayerLogTiming(
     return { kind: 'early', elapsedMinutes: null, label: 'Before window starts' };
   }
   if (candidateMs > endMs) {
+    const dayEndMs = dayEndIso ? Date.parse(dayEndIso) : NaN;
+    if (!Number.isNaN(dayEndMs)) {
+      return {
+        kind: 'late',
+        elapsedMinutes: null,
+        label: candidateMs < dayEndMs ? 'Late · same day' : 'Late · later day',
+      };
+    }
     return { kind: 'late', elapsedMinutes: null, label: 'Late · after window ended' };
   }
   const elapsedMinutes = Math.max(0, Math.round((candidateMs - startMs) / 60000));

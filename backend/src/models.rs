@@ -186,6 +186,26 @@ pub struct PrayerScoringRule {
     pub curve: DecayCurve,
 }
 
+pub const DEFAULT_DAY_COMPLETION_BONUS: i32 = 50;
+pub const MAX_DAY_COMPLETION_BONUS: i32 = 100_000;
+pub const DEFAULT_STREAK_MULTIPLIER_START_PCT: u32 = 150;
+pub const MIN_STREAK_MULTIPLIER_START_PCT: u32 = 100;
+pub const MAX_STREAK_MULTIPLIER_START_PCT: u32 = 1000;
+pub const DEFAULT_STREAK_MULTIPLIER_STEP_PCT: u32 = 10;
+pub const MAX_STREAK_MULTIPLIER_STEP_PCT: u32 = 500;
+
+fn default_day_completion_bonus() -> i32 {
+    DEFAULT_DAY_COMPLETION_BONUS
+}
+
+fn default_streak_multiplier_start_pct() -> u32 {
+    DEFAULT_STREAK_MULTIPLIER_START_PCT
+}
+
+fn default_streak_multiplier_step_pct() -> u32 {
+    DEFAULT_STREAK_MULTIPLIER_STEP_PCT
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GroupScoringConfig {
     pub fajr: PrayerScoringRule,
@@ -194,6 +214,12 @@ pub struct GroupScoringConfig {
     pub maghrib: PrayerScoringRule,
     pub isha: PrayerScoringRule,
     pub late_points: i32,
+    #[serde(default = "default_day_completion_bonus")]
+    pub day_completion_bonus: i32,
+    #[serde(default = "default_streak_multiplier_start_pct")]
+    pub streak_multiplier_start_pct: u32,
+    #[serde(default = "default_streak_multiplier_step_pct")]
+    pub streak_multiplier_step_pct: u32,
 }
 
 impl Default for GroupScoringConfig {
@@ -216,6 +242,9 @@ impl Default for GroupScoringConfig {
             maghrib: standard.clone(),
             isha: standard,
             late_points: 0,
+            day_completion_bonus: DEFAULT_DAY_COMPLETION_BONUS,
+            streak_multiplier_start_pct: DEFAULT_STREAK_MULTIPLIER_START_PCT,
+            streak_multiplier_step_pct: DEFAULT_STREAK_MULTIPLIER_STEP_PCT,
         }
     }
 }
@@ -234,6 +263,23 @@ impl GroupScoringConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.late_points < 0 {
             return Err("late_points must be >= 0".to_string());
+        }
+        if !(0..=MAX_DAY_COMPLETION_BONUS).contains(&self.day_completion_bonus) {
+            return Err(format!(
+                "day_completion_bonus must be between 0 and {MAX_DAY_COMPLETION_BONUS}"
+            ));
+        }
+        if !(MIN_STREAK_MULTIPLIER_START_PCT..=MAX_STREAK_MULTIPLIER_START_PCT)
+            .contains(&self.streak_multiplier_start_pct)
+        {
+            return Err(format!(
+                "streak_multiplier_start_pct must be between {MIN_STREAK_MULTIPLIER_START_PCT} and {MAX_STREAK_MULTIPLIER_START_PCT}"
+            ));
+        }
+        if self.streak_multiplier_step_pct > MAX_STREAK_MULTIPLIER_STEP_PCT {
+            return Err(format!(
+                "streak_multiplier_step_pct must be <= {MAX_STREAK_MULTIPLIER_STEP_PCT}"
+            ));
         }
         for prayer in PrayerName::ALL {
             let rule = self.rule_for(prayer);
@@ -445,6 +491,86 @@ pub struct PrayerWindowDto {
     pub log: Option<PrayerLogDto>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeekDayStatus {
+    Completed,
+    Preserved,
+    InProgress,
+    AtRisk,
+    Missed,
+    Upcoming,
+    BeforeSignup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreakStatus {
+    Active,
+    AtRisk,
+    Inactive,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StreakWeekDayDto {
+    pub date: String,
+    pub weekday: String,
+    pub status: WeekDayStatus,
+    pub logged_count: u8,
+    pub on_time_count: u8,
+    pub late_count: u8,
+    pub same_day_count: u8,
+    pub isha_logged: bool,
+    pub is_active_prayer_day: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserStreakSummaryDto {
+    pub active_streak: i64,
+    pub streak_status: StreakStatus,
+    pub streak_at_risk: bool,
+    pub active_prayer_date: String,
+    pub active_day_completed: bool,
+    pub active_day_preserved: bool,
+    pub active_day_isha_logged: bool,
+    pub active_day_isha_start: String,
+    pub active_day_isha_end: String,
+    pub at_risk_window_minutes: u32,
+    pub week_start: String,
+    pub week_end: String,
+    pub week_completed_days: u8,
+    pub week_preserved_days: u8,
+    pub week_streak_days: u8,
+    pub week_days: Vec<StreakWeekDayDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserStreakResponse {
+    pub location_configured: bool,
+    pub streak: Option<UserStreakSummaryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrayerLogMutationResponse {
+    #[serde(flatten)]
+    pub log: PrayerLogDto,
+    pub day_completed: bool,
+    pub day_preserved: bool,
+    pub day_just_completed: bool,
+    pub day_just_preserved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streak: Option<UserStreakSummaryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteLogResponse {
+    pub ok: bool,
+    pub day_completed: bool,
+    pub day_preserved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streak: Option<UserStreakSummaryDto>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DailyScheduleResponse {
     pub location_configured: bool,
@@ -452,6 +578,12 @@ pub struct DailyScheduleResponse {
     pub timezone: Option<String>,
     pub location: Option<UserLocationDto>,
     pub prayers: Vec<PrayerWindowDto>,
+    #[serde(default)]
+    pub day_completed: bool,
+    #[serde(default)]
+    pub day_preserved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streak: Option<UserStreakSummaryDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -486,6 +618,12 @@ pub struct LeaderboardEntryDto {
     pub on_time_count: i64,
     pub late_count: i64,
     pub per_prayer_points: BTreeMap<String, i64>,
+    pub active_streak: i64,
+    pub streak_status: StreakStatus,
+    pub weekly_multiplier: f64,
+    pub weekly_multiplier_pct: u32,
+    pub completed_days_count: i64,
+    pub day_completion_bonus_points: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

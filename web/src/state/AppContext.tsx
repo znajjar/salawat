@@ -1455,20 +1455,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) return false;
       setIsLoading(true);
       try {
-        const log = await api.logPrayer({
+        const res = await api.logPrayer({
           prayer_date: selectedDate,
           prayer,
           prayed_at: prayedAtIso,
         });
-        const sched = await api.getSchedule(selectedDate);
-        cacheSet(`schedule:${selectedDate}`, sched);
-        setSchedule(sched);
+        const savedLog = {
+          id: res.id,
+          user_id: res.user_id,
+          prayer_date: res.prayer_date,
+          prayer: res.prayer,
+          prayed_at: res.prayed_at,
+          logged_at: res.logged_at,
+          window_start: res.window_start,
+          window_end: res.window_end,
+          is_late: res.is_late,
+        };
+
+        setSchedule((prev) => {
+          if (!prev || prev.date !== selectedDate) return prev;
+          const next: DailyScheduleResponse = {
+            ...prev,
+            prayers: prev.prayers.map((item) =>
+              item.prayer === prayer ? { ...item, log: savedLog } : item
+            ),
+            day_completed: res.day_completed ?? prev.day_completed,
+            day_preserved: res.day_preserved ?? prev.day_preserved,
+            streak: res.streak !== undefined ? res.streak : prev.streak,
+          };
+          cacheSet(`schedule:${selectedDate}`, next);
+          return next;
+        });
         setIsOfflineData(false);
         setIsLoading(false);
 
         const label = PRAYER_LABELS[prayer];
-        showToast(log.is_late ? `${label} logged (late)` : `${label} logged`);
+        const streakDays = res.streak?.active_streak ?? 0;
+        if (res.day_just_completed) {
+          showToast(
+            streakDays > 0
+              ? `All 5 prayers on time! ${streakDays}-day streak`
+              : 'All 5 prayers on time!'
+          );
+        } else if (res.day_just_preserved) {
+          showToast(
+            streakDays > 0
+              ? `${label} logged (late) · ${streakDays}-day streak held`
+              : `${label} logged (late)`
+          );
+        } else {
+          showToast(res.is_late ? `${label} logged (late)` : `${label} logged`);
+        }
 
+        void loadSchedule(selectedDate, true);
         if (activeGroup) {
           void loadLeaderboard(activeGroup.id, selectedMonth, true);
         }
@@ -1479,7 +1518,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, currentUser, loadLeaderboard, selectedDate, selectedMonth, showToast]
+    [
+      activeGroup,
+      api,
+      currentUser,
+      loadLeaderboard,
+      loadSchedule,
+      selectedDate,
+      selectedMonth,
+      showToast,
+    ]
   );
 
   const logPrayerNow = useCallback(
@@ -1492,6 +1540,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) return Promise.resolve(false);
       const effectiveTz = schedule?.timezone || myLocation?.timezone || deviceTz;
       const item = schedule?.prayers.find((p) => p.prayer === prayer);
+      const dayEndIso = schedule?.prayers.find((p) => p.prayer === 'isha')?.window_end;
       const iso = buildPrayedAtIso({
         prayerDate: selectedDate,
         hour,
@@ -1499,6 +1548,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         timezone: effectiveTz,
         windowStartIso: item?.window_start,
         windowEndIso: item?.window_end,
+        dayEndIso,
       });
       return submitPrayerLog(prayer, iso);
     },
@@ -1510,13 +1560,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) return false;
       setIsLoading(true);
       try {
-        await api.deleteLog(logId);
-        const sched = await api.getSchedule(selectedDate);
-        cacheSet(`schedule:${selectedDate}`, sched);
-        setSchedule(sched);
+        const res = await api.deleteLog(logId);
+        setSchedule((prev) => {
+          if (!prev || prev.date !== selectedDate) return prev;
+          const next: DailyScheduleResponse = {
+            ...prev,
+            prayers: prev.prayers.map((item) =>
+              item.log?.id === logId ? { ...item, log: null } : item
+            ),
+            day_completed: res.day_completed ?? prev.day_completed,
+            day_preserved: res.day_preserved ?? prev.day_preserved,
+            streak: res.streak !== undefined ? res.streak : prev.streak,
+          };
+          cacheSet(`schedule:${selectedDate}`, next);
+          return next;
+        });
         setIsLoading(false);
         showToast('Log removed');
 
+        void loadSchedule(selectedDate, true);
         if (activeGroup) {
           void loadLeaderboard(activeGroup.id, selectedMonth, true);
         }
@@ -1527,7 +1589,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, currentUser, loadLeaderboard, selectedDate, selectedMonth, showToast]
+    [
+      activeGroup,
+      api,
+      currentUser,
+      loadLeaderboard,
+      loadSchedule,
+      selectedDate,
+      selectedMonth,
+      showToast,
+    ]
   );
 
   const changeMonth = useCallback(

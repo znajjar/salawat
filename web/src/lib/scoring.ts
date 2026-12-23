@@ -62,6 +62,16 @@ export function defaultStepsForRule(rule: PrayerScoringRule): ScoreStep[] {
   ];
 }
 
+export const DEFAULT_DAY_COMPLETION_BONUS = 50;
+export const MAX_DAY_COMPLETION_BONUS = 100_000;
+export const DEFAULT_STREAK_MULTIPLIER_START_PCT = 150;
+export const MIN_STREAK_MULTIPLIER_START_PCT = 100;
+export const MAX_STREAK_MULTIPLIER_START_PCT = 1000;
+export const DEFAULT_STREAK_MULTIPLIER_STEP_PCT = 10;
+export const MAX_STREAK_MULTIPLIER_STEP_PCT = 500;
+
+export const WEEKDAY_SHORT_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
 export function defaultScoringConfig(): GroupScoringConfig {
   const std: PrayerScoringRule = {
     max_points: 100,
@@ -76,7 +86,96 @@ export function defaultScoringConfig(): GroupScoringConfig {
     maghrib: { ...std },
     isha: { ...std },
     late_points: 0,
+    day_completion_bonus: DEFAULT_DAY_COMPLETION_BONUS,
+    streak_multiplier_start_pct: DEFAULT_STREAK_MULTIPLIER_START_PCT,
+    streak_multiplier_step_pct: DEFAULT_STREAK_MULTIPLIER_STEP_PCT,
   };
+}
+
+/**
+ * Normalizes a server or cached GroupScoringConfig so optional streak fields always have
+ * canonical defaults and consistent key order for dirty checking.
+ */
+export function normalizeScoringConfig(
+  config: Partial<GroupScoringConfig> & Pick<GroupScoringConfig, PrayerName | 'late_points'>
+): GroupScoringConfig {
+  return {
+    fajr: config.fajr,
+    dhuhr: config.dhuhr,
+    asr: config.asr,
+    maghrib: config.maghrib,
+    isha: config.isha,
+    late_points: config.late_points,
+    day_completion_bonus:
+      typeof config.day_completion_bonus === 'number' && Number.isFinite(config.day_completion_bonus)
+        ? config.day_completion_bonus
+        : DEFAULT_DAY_COMPLETION_BONUS,
+    streak_multiplier_start_pct:
+      typeof config.streak_multiplier_start_pct === 'number' &&
+      Number.isFinite(config.streak_multiplier_start_pct)
+        ? config.streak_multiplier_start_pct
+        : DEFAULT_STREAK_MULTIPLIER_START_PCT,
+    streak_multiplier_step_pct:
+      typeof config.streak_multiplier_step_pct === 'number' &&
+      Number.isFinite(config.streak_multiplier_step_pct)
+        ? config.streak_multiplier_step_pct
+        : DEFAULT_STREAK_MULTIPLIER_STEP_PCT,
+  };
+}
+
+/**
+ * Mirrors the backend weekly streak multiplier schedule (percentage integer, e.g. 150 = 1.5x).
+ * Resets every Sunday (weekPriorCompletedDays = 0 -> 100%).
+ */
+export function weeklyMultiplierPct(
+  weekPriorCompletedDays: number,
+  startPct: number = DEFAULT_STREAK_MULTIPLIER_START_PCT,
+  stepPct: number = DEFAULT_STREAK_MULTIPLIER_STEP_PCT
+): number {
+  if (weekPriorCompletedDays <= 0) return 100;
+  return startPct + (weekPriorCompletedDays - 1) * stepPct;
+}
+
+export interface WeeklyMultiplierPoint {
+  dayIndex: number;
+  weekday: string;
+  multiplierPct: number;
+  multiplier: number;
+  isBoosted: boolean;
+}
+
+export function buildWeeklyMultiplierCurve(
+  startPct: number = DEFAULT_STREAK_MULTIPLIER_START_PCT,
+  stepPct: number = DEFAULT_STREAK_MULTIPLIER_STEP_PCT
+): WeeklyMultiplierPoint[] {
+  return WEEKDAY_SHORT_LABELS.map((weekday, dayIndex) => {
+    const multiplierPct = weeklyMultiplierPct(dayIndex, startPct, stepPct);
+    return {
+      dayIndex,
+      weekday,
+      multiplierPct,
+      multiplier: multiplierPct / 100,
+      isBoosted: multiplierPct > 100,
+    };
+  });
+}
+
+export function formatMultiplierPct(multiplierPct: number): string {
+  const rounded = Math.round(multiplierPct);
+  const val = rounded / 100;
+  return `${rounded % 10 === 0 ? val.toFixed(1) : val.toFixed(2)}×`;
+}
+
+export function formatMultiplier(multiplier: number): string {
+  if (!Number.isFinite(multiplier)) return '1.0×';
+  return formatMultiplierPct(Math.round(multiplier * 100));
+}
+
+/**
+ * Applies integer half-up multiplier scaling matching backend `(base * pct + 50) / 100`.
+ */
+export function applyMultiplierPoints(basePoints: number, multiplierPct: number): number {
+  return Math.floor((basePoints * multiplierPct + 50) / 100);
 }
 
 export function getRuleForPrayer(config: GroupScoringConfig, prayer: PrayerName): PrayerScoringRule {

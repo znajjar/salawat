@@ -1,13 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Flame,
   MapPin,
+  Pause,
   RefreshCw,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   DayLandscapeBanner,
@@ -23,6 +28,7 @@ import {
   formatElapsedAfterStart,
   formatHourMinute,
   formatTimeInTimezone,
+  formatTimeUntilIso,
   getActivePrayerWindow,
   getTimePartsInTimezone,
   getTodayInTimezone,
@@ -45,6 +51,8 @@ import {
   type CalculationMethod,
   type Madhab,
   type PrayerWindowDto,
+  type StreakWeekDayDto,
+  type UserStreakSummaryDto,
 } from '../types/api';
 import './TodayPrayersScreen.css';
 
@@ -155,6 +163,14 @@ export const TodayPrayersScreen: React.FC = () => {
     [effectiveTz, nowMs]
   );
   const isToday = selectedDate === todayInTz;
+  const isPastDate = selectedDate < todayInTz;
+  const streak = schedule?.streak ?? null;
+  const isActivePrayerDay = Boolean(streak && streak.active_prayer_date === selectedDate);
+  const canPrayNow = isToday || isActivePrayerDay;
+  const dayEndIso = useMemo(
+    () => schedule?.prayers.find((p) => p.prayer === 'isha')?.window_end ?? null,
+    [schedule]
+  );
 
   const completedCount = useMemo(
     () => schedule?.prayers.filter((p) => p.log !== null).length ?? 0,
@@ -170,7 +186,7 @@ export const TodayPrayersScreen: React.FC = () => {
   );
 
   const activeWindow = useMemo(() => {
-    if (!schedule || !schedule.location_configured || !isToday) {
+    if (!schedule || !schedule.location_configured || !canPrayNow) {
       return {
         active: null,
         next: null,
@@ -180,7 +196,7 @@ export const TodayPrayersScreen: React.FC = () => {
       };
     }
     return getActivePrayerWindow(schedule.prayers, nowMs);
-  }, [isToday, nowMs, schedule]);
+  }, [canPrayNow, nowMs, schedule]);
 
   const matchedCity = useMemo(() => {
     if (!effectiveLocation) return null;
@@ -272,9 +288,20 @@ export const TodayPrayersScreen: React.FC = () => {
                 methodMeta ? `${effectiveTz} · ${methodMeta.label}` : effectiveTz
               }
               use24Hour={use24Hour}
-              isToday={isToday}
+              isToday={canPrayNow}
               selectedDate={selectedDate}
             />
+
+            {/* Personal Streak Card (100% Group-Agnostic: Sun–Sat Strip + Conditional At-Risk Banner) */}
+            {streak && (
+              <TodayStreakCard
+                streak={streak}
+                selectedDate={selectedDate}
+                todayInTz={todayInTz}
+                nowMs={nowMs}
+                onSelectDate={setDate}
+              />
+            )}
 
             {/* Prayer Schedule List */}
             {!schedule ? (
@@ -293,14 +320,16 @@ export const TodayPrayersScreen: React.FC = () => {
             ) : (
               <div className="prayer-list">
                 {schedule.prayers.map((item) => {
-                  const isActive = isToday && activeWindow.active?.prayer === item.prayer;
+                  const isActive = canPrayNow && activeWindow.active?.prayer === item.prayer;
                   return (
                     <PrayerCard
                       key={item.prayer}
                       item={item}
+                      dayEndIso={dayEndIso}
                       timezone={effectiveTz}
                       use24Hour={use24Hour}
-                      isToday={isToday}
+                      canPrayNow={canPrayNow}
+                      isPastDate={isPastDate}
                       isActive={isActive}
                       remainingLabel={isActive ? activeWindow.remainingLabel : null}
                       elapsedProgress={isActive ? activeWindow.elapsedProgress : null}
@@ -388,7 +417,7 @@ export const TodayPrayersScreen: React.FC = () => {
               >
                 <Clock size={16} className="text-primary" />
                 <span>
-                  {!isToday
+                  {!canPrayNow
                     ? 'Selected Date'
                     : activeWindow.active
                       ? 'Active Prayer Window'
@@ -398,7 +427,7 @@ export const TodayPrayersScreen: React.FC = () => {
                 </span>
               </div>
 
-              {!isToday ? (
+              {!canPrayNow ? (
                 <>
                   <div style={{ fontSize: 14, color: 'var(--color-on-surface-variant)' }}>
                     Viewing {formatDateHeading(selectedDate)}.
@@ -603,10 +632,11 @@ export const TodayPrayersScreen: React.FC = () => {
       {pickerTarget && (
         <PrayerTimePickerSheet
           item={pickerTarget}
+          dayEndIso={dayEndIso}
           prayerDate={selectedDate}
           timezone={effectiveTz}
           use24Hour={use24Hour}
-          isToday={isToday}
+          canUseNow={canPrayNow}
           isLoading={isLoading}
           onClose={() => setPickerTarget(null)}
           onConfirm={async (hour, minute) => {
@@ -730,13 +760,255 @@ const InlineLocationSetupCard: React.FC<InlineLocationSetupCardProps> = ({
   );
 };
 
+/* ================= PERSONAL STREAK CARD ================= */
+
+interface TodayStreakCardProps {
+  streak: UserStreakSummaryDto;
+  selectedDate: string;
+  todayInTz: string;
+  nowMs: number;
+  onSelectDate: (date: string) => void;
+}
+
+function getDayNumber(dateStr: string): string {
+  const parts = dateStr.split('-');
+  const day = Number(parts[2]);
+  return Number.isFinite(day) && day > 0 ? String(day) : '';
+}
+
+function formatWeekdayShort(weekday: string): string {
+  const trimmed = weekday.trim();
+  if (!trimmed) return '';
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
+
+function describeWeekDayStatus(day: StreakWeekDayDto): string {
+  const label = formatWeekdayShort(day.weekday);
+  switch (day.status) {
+    case 'completed':
+      return `${label} (${day.date}): Completed — all 5 prayers on time`;
+    case 'preserved':
+      return `${label} (${day.date}): Streak held — 5 same-day prayers (${day.late_count} late)`;
+    case 'in_progress':
+      return `${label} (${day.date}): In progress — ${day.same_day_count} of 5 prayers logged`;
+    case 'at_risk':
+      return `${label} (${day.date}): At risk — ${day.same_day_count} of 5 prayers logged before Fajr`;
+    case 'missed':
+      return `${label} (${day.date}): Missed — ${day.same_day_count} of 5 prayers on that prayer day`;
+    case 'before_signup':
+      return `${label} (${day.date}): Before account start`;
+    case 'upcoming':
+      return `${label} (${day.date}): Upcoming`;
+  }
+}
+
+const TodayStreakCard: React.FC<TodayStreakCardProps> = ({
+  streak,
+  selectedDate,
+  todayInTz,
+  nowMs,
+  onSelectDate,
+}) => {
+  const isPreservedWithStreak = streak.active_day_preserved && streak.active_streak > 0;
+
+  const cardStateClass = streak.active_day_completed
+    ? 'state-complete'
+    : streak.streak_at_risk
+      ? 'state-at-risk'
+      : isPreservedWithStreak
+        ? 'state-preserved'
+        : '';
+
+  const badgeToneClass =
+    streak.streak_at_risk || isPreservedWithStreak
+      ? 'amber'
+      : streak.active_streak === 0
+        ? 'broken'
+        : '';
+
+  const activeDay = useMemo(
+    () => streak.week_days.find((d) => d.is_active_prayer_day) ?? null,
+    [streak.week_days]
+  );
+
+  const timeUntilFajr = useMemo(
+    () => (streak.streak_at_risk ? formatTimeUntilIso(streak.active_day_isha_end, nowMs) : null),
+    [nowMs, streak.active_day_isha_end, streak.streak_at_risk]
+  );
+
+  const unloggedRemaining = Math.max(1, 5 - (activeDay?.same_day_count ?? 0));
+  const atRiskTitle = timeUntilFajr
+    ? `Streak at risk — ${timeUntilFajr} before Fajr`
+    : 'Streak at risk — finish before Fajr';
+  const atRiskDetail = !streak.active_day_isha_logged && unloggedRemaining === 1
+    ? `Log Isha before Fajr to keep your ${streak.active_streak}-day streak alive.`
+    : !streak.active_day_isha_logged && unloggedRemaining > 1
+      ? `Log ${unloggedRemaining} remaining prayers (including Isha) before Fajr to keep your ${streak.active_streak}-day streak alive.`
+      : `Log ${unloggedRemaining} remaining ${unloggedRemaining === 1 ? 'prayer' : 'prayers'} before Fajr to keep your ${streak.active_streak}-day streak alive.`;
+
+  const showPostMidnightActiveHint =
+    Boolean(streak.active_prayer_date) &&
+    selectedDate === todayInTz &&
+    streak.active_prayer_date !== selectedDate;
+
+  return (
+    <section
+      className={`streak-card ${cardStateClass}`.trim()}
+      aria-label="Weekly prayer streak"
+    >
+      <div className="streak-top-row">
+        <div className="streak-identity">
+          <div className={`streak-flame-badge ${badgeToneClass}`.trim()} aria-hidden="true">
+            <Flame size={18} />
+          </div>
+          <div className="streak-count-line">
+            <span className="streak-count-num ss-tabular">
+              {streak.active_streak}-Day Streak
+            </span>
+            {streak.streak_at_risk ? (
+              <span className="streak-status-chip amber">At Risk</span>
+            ) : isPreservedWithStreak ? (
+              <span className="streak-status-chip amber">Held Today</span>
+            ) : null}
+          </div>
+        </div>
+
+        <span className="streak-week-count ss-tabular">
+          {streak.week_completed_days}/7 completed
+        </span>
+      </div>
+
+      {/* Sun–Sat 7-Day Strip */}
+      <div className="week-grid" role="list" aria-label="This week Sunday to Saturday">
+        {streak.week_days.map((day) => {
+          const isInteractive = day.status !== 'upcoming' && day.status !== 'before_signup';
+          const isAmberDay = day.status === 'at_risk' || day.status === 'preserved';
+          const isSelectedOtherDay = day.date === selectedDate && !day.is_active_prayer_day;
+
+          const colClass = [
+            'week-day-col',
+            isInteractive ? 'clickable' : '',
+            day.is_active_prayer_day ? 'is-today' : '',
+            day.is_active_prayer_day && isAmberDay ? 'is-amber' : '',
+            isSelectedOtherDay ? 'is-selected' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
+          let nodeClass = 'week-day-node';
+          let nodeContent: React.ReactNode = getDayNumber(day.date);
+
+          switch (day.status) {
+            case 'completed':
+              nodeClass += day.is_active_prayer_day ? ' done-today' : ' done';
+              nodeContent = <Check size={15} strokeWidth={2.8} aria-hidden="true" />;
+              break;
+            case 'preserved':
+              nodeClass += day.is_active_prayer_day ? ' preserved-today' : ' preserved';
+              nodeContent = <Pause size={13} strokeWidth={2.7} aria-hidden="true" />;
+              break;
+            case 'in_progress':
+              nodeClass += ' in-progress ss-tabular';
+              nodeContent = `${day.same_day_count}/5`;
+              break;
+            case 'at_risk':
+              nodeClass += ' at-risk ss-tabular';
+              nodeContent = `${day.same_day_count}/5`;
+              break;
+            case 'missed':
+              nodeClass += ' missed';
+              nodeContent = <X size={14} strokeWidth={2.7} aria-hidden="true" />;
+              break;
+            case 'before_signup':
+              nodeClass += ' before-signup';
+              nodeContent = '·';
+              break;
+            case 'upcoming':
+              nodeClass += ' future ss-tabular';
+              nodeContent = getDayNumber(day.date);
+              break;
+          }
+
+          const description = describeWeekDayStatus(day);
+          const weekdayLabel = formatWeekdayShort(day.weekday);
+
+          if (isInteractive) {
+            return (
+              <button
+                key={day.date}
+                type="button"
+                role="listitem"
+                className={colClass}
+                onClick={() => onSelectDate(day.date)}
+                title={description}
+                aria-label={description}
+                aria-pressed={day.date === selectedDate}
+              >
+                <span className="week-day-label">{weekdayLabel}</span>
+                <span className={nodeClass}>{nodeContent}</span>
+              </button>
+            );
+          }
+
+          return (
+            <div
+              key={day.date}
+              role="listitem"
+              className={colClass}
+              title={description}
+              aria-label={description}
+            >
+              <span className="week-day-label">{weekdayLabel}</span>
+              <span className={nodeClass}>{nodeContent}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Post-midnight helper when yesterday's Isha window is still active before Fajr */}
+      {showPostMidnightActiveHint && (
+        <div className="streak-post-midnight-row">
+          <span className="streak-post-midnight-text">
+            Isha for {formatDateHeading(streak.active_prayer_date)} is still open until Fajr.
+          </span>
+          <button
+            type="button"
+            className="btn btn-tonal btn-pill"
+            style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
+            onClick={() => onSelectDate(streak.active_prayer_date)}
+          >
+            Open {activeDay ? formatWeekdayShort(activeDay.weekday) : 'Active Day'}
+          </button>
+        </div>
+      )}
+
+      {/* Conditional At-Risk Banner (ONLY in final pre-Fajr window when streak_at_risk is true) */}
+      {streak.streak_at_risk && (
+        <div className="streak-at-risk-banner" role="status">
+          <AlertTriangle
+            size={17}
+            aria-hidden="true"
+            style={{ flexShrink: 0, marginTop: 1 }}
+          />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="streak-at-risk-title ss-tabular">{atRiskTitle}</div>
+            <div className="streak-at-risk-sub">{atRiskDetail}</div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
+
 /* ================= PRAYER CARD ================= */
 
 interface PrayerCardProps {
   item: PrayerWindowDto;
+  dayEndIso: string | null;
   timezone: string;
   use24Hour: boolean;
-  isToday: boolean;
+  canPrayNow: boolean;
+  isPastDate: boolean;
   isActive: boolean;
   remainingLabel: string | null;
   elapsedProgress: number | null;
@@ -748,9 +1020,11 @@ interface PrayerCardProps {
 
 const PrayerCard: React.FC<PrayerCardProps> = ({
   item,
+  dayEndIso,
   timezone,
   use24Hour,
-  isToday,
+  canPrayNow,
+  isPastDate,
   isActive,
   remainingLabel,
   elapsedProgress,
@@ -765,6 +1039,13 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
   const label = PRAYER_LABELS[item.prayer];
   const elapsedLabel =
     log && !log.is_late ? formatElapsedAfterStart(log.prayed_at, log.window_start) : null;
+
+  const isLaterDayLog = useMemo(() => {
+    if (!log || !log.is_late || !dayEndIso) return false;
+    const prayedMs = Date.parse(log.prayed_at);
+    const dayEndMs = Date.parse(dayEndIso);
+    return !Number.isNaN(prayedMs) && !Number.isNaN(dayEndMs) && prayedMs >= dayEndMs;
+  }, [dayEndIso, log]);
 
   const classes = [
     'prayer-card',
@@ -803,8 +1084,16 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
         </div>
 
         {log && (
-          <span className={`badge ${log.is_late ? 'badge-secondary' : 'badge-primary'}`}>
-            {log.is_late ? 'Late' : 'On Time'}
+          <span
+            className={`badge ${
+              isLaterDayLog
+                ? 'badge-later-day'
+                : log.is_late
+                  ? 'badge-secondary'
+                  : 'badge-primary'
+            }`}
+          >
+            {isLaterDayLog ? 'Later Day' : log.is_late ? 'Late' : 'On Time'}
           </span>
         )}
       </div>
@@ -824,14 +1113,20 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
             style={{
               fontSize: 14.5,
               fontWeight: 600,
-              color: log.is_late ? 'var(--color-secondary)' : 'var(--color-primary)',
+              color: isLaterDayLog
+                ? 'var(--color-error)'
+                : log.is_late
+                  ? 'var(--color-secondary)'
+                  : 'var(--color-primary)',
             }}
           >
-            {log.is_late
-              ? `Logged at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)} (Late)`
-              : `Prayed at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)}${
-                  elapsedLabel ? ` · ${elapsedLabel}` : ''
-                }`}
+            {isLaterDayLog
+              ? `Made up later · ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)}`
+              : log.is_late
+                ? `Logged at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)} (Late)`
+                : `Prayed at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)}${
+                    elapsedLabel ? ` · ${elapsedLabel}` : ''
+                  }`}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -858,26 +1153,59 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
         </div>
       ) : (
         <div className="prayer-actions-row">
-          {isToday && (
+          {canPrayNow ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary btn-pill"
+                style={{ flex: 1 }}
+                disabled={isLoading}
+                onClick={onPrayedNow}
+              >
+                Prayed Now
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-pill"
+                style={{ flex: 1 }}
+                disabled={isLoading}
+                onClick={onPickTime}
+              >
+                Earlier Time
+              </button>
+            </>
+          ) : isPastDate ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary btn-pill"
+                style={{ flex: 1 }}
+                disabled={isLoading}
+                onClick={onPickTime}
+              >
+                Log Time
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-pill"
+                style={{ flex: 1 }}
+                disabled={isLoading}
+                onClick={onPrayedNow}
+              >
+                Made Up Now
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              className="btn btn-primary btn-pill"
+              className="btn btn-secondary btn-pill"
               style={{ flex: 1 }}
               disabled={isLoading}
-              onClick={onPrayedNow}
+              onClick={onPickTime}
             >
-              Prayed Now
+              Log Time
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-secondary btn-pill"
-            style={{ flex: 1 }}
-            disabled={isLoading}
-            onClick={onPickTime}
-          >
-            {isToday ? 'Earlier Time' : 'Log Time'}
-          </button>
         </div>
       )}
     </article>
@@ -888,10 +1216,11 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
 
 interface PrayerTimePickerSheetProps {
   item: PrayerWindowDto;
+  dayEndIso: string | null;
   prayerDate: string;
   timezone: string;
   use24Hour: boolean;
-  isToday: boolean;
+  canUseNow: boolean;
   isLoading: boolean;
   onClose: () => void;
   onConfirm: (hour: number, minute: number) => Promise<void>;
@@ -899,10 +1228,11 @@ interface PrayerTimePickerSheetProps {
 
 const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
   item,
+  dayEndIso,
   prayerDate,
   timezone,
   use24Hour,
-  isToday,
+  canUseNow,
   isLoading,
   onClose,
   onConfirm,
@@ -952,9 +1282,10 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
       timezone,
       windowStartIso: item.window_start,
       windowEndIso: item.window_end,
+      dayEndIso,
     });
-    return evaluatePrayerLogTiming(candidateIso, item.window_start, item.window_end);
-  }, [hour, item.window_end, item.window_start, minute, prayerDate, timezone]);
+    return evaluatePrayerLogTiming(candidateIso, item.window_start, item.window_end, dayEndIso);
+  }, [dayEndIso, hour, item.window_end, item.window_start, minute, prayerDate, timezone]);
 
   return (
     <SheetModal
@@ -1090,7 +1421,7 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
           <button type="button" className="chip" onClick={setToWindowStart}>
             Window Start ({startLocal})
           </button>
-          {isToday && (
+          {canUseNow && (
             <button type="button" className="chip" onClick={setToNow}>
               Now
             </button>

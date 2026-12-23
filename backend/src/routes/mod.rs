@@ -100,6 +100,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/me/schedule", get(prayers::get_schedule))
         .route("/me/schedule/upcoming", get(prayers::get_upcoming_schedule))
+        .route("/me/streak", get(prayers::get_streak))
         .route("/me/logs", get(prayers::list_logs).post(prayers::upsert_log))
         .route("/me/logs/{log_id}", delete(prayers::delete_log))
         .route(

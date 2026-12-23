@@ -285,6 +285,20 @@ class ApiClient(
         return DailySchedule.fromJson(json)
     }
 
+    suspend fun getMyStreak(
+        baseUrl: String,
+        token: String
+    ): UserStreakResponse {
+        val json = executeJson(
+            "GET",
+            baseUrl,
+            "/api/me/streak",
+            token = token,
+            body = null
+        )
+        return UserStreakResponse.fromJson(json)
+    }
+
     suspend fun getUpcomingSchedule(
         baseUrl: String,
         token: String,
@@ -365,7 +379,7 @@ class ApiClient(
         date: String,
         prayer: PrayerName,
         prayedAtIso: String?
-    ): PrayerLog {
+    ): PrayerLogMutationResponse {
         val payload = JSONObject()
             .put("prayer_date", date)
             .put("prayer", prayer.apiKey)
@@ -379,11 +393,12 @@ class ApiClient(
             token = token,
             body = payload
         )
-        return PrayerLog.fromJson(json)
+        return PrayerLogMutationResponse.fromJson(json)
     }
 
-    suspend fun deleteLog(baseUrl: String, token: String, logId: String) {
-        executeJson("DELETE", baseUrl, "/api/me/logs/$logId", token = token, body = null)
+    suspend fun deleteLog(baseUrl: String, token: String, logId: String): DeleteLogResponse {
+        val json = executeJson("DELETE", baseUrl, "/api/me/logs/$logId", token = token, body = null)
+        return DeleteLogResponse.fromJson(json)
     }
 
     suspend fun getLeaderboard(
@@ -403,25 +418,7 @@ class ApiClient(
         val arr = json.getJSONArray("entries")
         val entries = buildList {
             for (i in 0 until arr.length()) {
-                val e = arr.getJSONObject(i)
-                val perPrayerJson = e.getJSONObject("per_prayer_points")
-                val perPrayer = PrayerName.entries.associateWith { p ->
-                    perPrayerJson.optInt(p.apiKey, 0)
-                }
-                add(
-                    LeaderboardEntry(
-                        rank = e.getInt("rank"),
-                        userId = e.getString("user_id"),
-                        displayName = e.getString("display_name"),
-                        avatarUrl = e.optString("avatar_url").takeIf { it.isNotEmpty() && it != "null" },
-                        role = e.getString("role"),
-                        totalPoints = e.getInt("total_points"),
-                        prayersLogged = e.getInt("prayers_logged"),
-                        onTimeCount = e.getInt("on_time_count"),
-                        lateCount = e.getInt("late_count"),
-                        perPrayerPoints = perPrayer
-                    )
-                )
+                add(LeaderboardEntry.fromJson(arr.getJSONObject(i)))
             }
         }
         return LeaderboardResponse(

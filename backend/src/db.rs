@@ -1,11 +1,18 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::auth::user_location_from_columns;
 use crate::error::AppError;
+use crate::models::{PrayerName, UserLocationDto};
+use crate::prayer_times::compute_day_windows;
+use crate::streaks::is_same_prayer_day_log;
 
 const META_MIGRATION_USER_LOCATION_V1: &str = "migration_user_location_v1";
+const META_MIGRATION_USER_PRAYER_DAYS_V1: &str = "migration_user_prayer_days_v1";
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
@@ -156,6 +163,27 @@ impl Db {
                     sent_at TEXT NOT NULL,
                     PRIMARY KEY (user_id, prayer_date, prayer)
                 );
+
+                CREATE TABLE IF NOT EXISTS user_prayer_days (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    prayer_date TEXT NOT NULL,
+                    logged_count INTEGER NOT NULL,
+                    on_time_count INTEGER NOT NULL,
+                    late_count INTEGER NOT NULL,
+                    same_day_count INTEGER NOT NULL,
+                    isha_logged INTEGER NOT NULL,
+                    is_completed INTEGER NOT NULL,
+                    is_preserved INTEGER NOT NULL,
+                    completed_at TEXT,
+                    isha_window_end TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, prayer_date)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_user_prayer_days_user_sameday_date
+                    ON user_prayer_days (user_id, same_day_count, prayer_date DESC);
+                CREATE INDEX IF NOT EXISTS idx_user_prayer_days_user_date
+                    ON user_prayer_days (user_id, prayer_date DESC);
                 ",
             )?;
 
@@ -209,6 +237,9 @@ impl Db {
 
             // Rebuild legacy group-scoped sent_reminders into per-user sent_reminders (idempotent).
             Self::migrate_sent_reminders_v2(conn)?;
+
+            // One-time backfill of user_prayer_days from existing prayer_logs (idempotent).
+            Self::migrate_user_prayer_days_v1(conn)?;
 
             Ok(())
         })
@@ -405,6 +436,202 @@ impl Db {
             DROP TABLE sent_reminders;
             ALTER TABLE sent_reminders_v2 RENAME TO sent_reminders;
             ",
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn migrate_user_prayer_days_v1(conn: &Connection) -> Result<(), AppError> {
+        let already_done: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key = ?1",
+                rusqlite::params![META_MIGRATION_USER_PRAYER_DAYS_V1],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if already_done.as_deref() == Some("1") {
+            return Ok(());
+        }
+
+        let tx = conn.unchecked_transaction()?;
+
+        let user_locations: HashMap<String, UserLocationDto> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, latitude, longitude, timezone, calculation_method, madhab FROM users",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<f64>>(1)?,
+                    row.get::<_, Option<f64>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ))
+            })?;
+            let mut map = HashMap::new();
+            for row in rows {
+                let (uid, lat, lon, tz, method, madhab) = row?;
+                if let Some(loc) = user_location_from_columns(lat, lon, tz, method, madhab) {
+                    map.insert(uid, loc);
+                }
+            }
+            map
+        };
+
+        struct BackfillLogRow {
+            prayer: String,
+            prayed_at: String,
+            logged_at: String,
+            window_end: String,
+            is_late: bool,
+        }
+
+        let mut grouped: HashMap<(String, String), Vec<BackfillLogRow>> = HashMap::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT user_id, prayer_date, prayer, prayed_at, logged_at, window_end, is_late
+                 FROM prayer_logs",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    BackfillLogRow {
+                        prayer: row.get(2)?,
+                        prayed_at: row.get(3)?,
+                        logged_at: row.get(4)?,
+                        window_end: row.get(5)?,
+                        is_late: row.get::<_, i64>(6)? != 0,
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (uid, date_str, item) = row?;
+                grouped.entry((uid, date_str)).or_default().push(item);
+            }
+        }
+
+        let now_str = Utc::now().to_rfc3339();
+        for ((user_id, date_str), logs) in grouped {
+            let Ok(date) = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d") else {
+                continue;
+            };
+
+            let isha_window_end: DateTime<Utc> = logs
+                .iter()
+                .find(|l| PrayerName::parse(&l.prayer) == Some(PrayerName::Isha))
+                .and_then(|l| DateTime::parse_from_rfc3339(&l.window_end).ok())
+                .map(|dt| dt.with_timezone(&Utc))
+                .or_else(|| {
+                    let loc = user_locations.get(&user_id)?;
+                    let tz: chrono_tz::Tz = loc.timezone.parse().ok()?;
+                    let windows = compute_day_windows(
+                        loc.latitude,
+                        loc.longitude,
+                        tz,
+                        loc.calculation_method,
+                        loc.madhab,
+                        date,
+                    )
+                    .ok()?;
+                    windows
+                        .into_iter()
+                        .find(|w| w.prayer == PrayerName::Isha)
+                        .map(|w| w.window_end)
+                })
+                .unwrap_or_else(|| {
+                    let next_day = date.succ_opt().unwrap_or(date);
+                    next_day
+                        .and_hms_opt(6, 0, 0)
+                        .expect("valid fallback time")
+                        .and_utc()
+                });
+
+            let mut logged_count: u8 = 0;
+            let mut on_time_count: u8 = 0;
+            let mut late_count: u8 = 0;
+            let mut same_day_count: u8 = 0;
+            let mut isha_logged = false;
+            let mut max_logged_at: Option<DateTime<Utc>> = None;
+
+            for log in logs {
+                logged_count = logged_count.saturating_add(1);
+                if log.is_late {
+                    late_count = late_count.saturating_add(1);
+                } else {
+                    on_time_count = on_time_count.saturating_add(1);
+                }
+                if PrayerName::parse(&log.prayer) == Some(PrayerName::Isha) {
+                    isha_logged = true;
+                }
+                if let Ok(prayed_at) =
+                    DateTime::parse_from_rfc3339(&log.prayed_at).map(|dt| dt.with_timezone(&Utc))
+                {
+                    if is_same_prayer_day_log(log.is_late, prayed_at, isha_window_end) {
+                        same_day_count = same_day_count.saturating_add(1);
+                    }
+                }
+                if let Ok(logged_dt) =
+                    DateTime::parse_from_rfc3339(&log.logged_at).map(|dt| dt.with_timezone(&Utc))
+                {
+                    max_logged_at = Some(match max_logged_at {
+                        Some(cur) => cur.max(logged_dt),
+                        None => logged_dt,
+                    });
+                }
+            }
+
+            let is_completed = logged_count == 5 && late_count == 0;
+            let is_preserved = same_day_count == 5 && late_count > 0;
+            let completed_at = if is_completed {
+                Some(
+                    max_logged_at
+                        .map(|dt| dt.to_rfc3339())
+                        .unwrap_or_else(|| now_str.clone()),
+                )
+            } else {
+                None
+            };
+
+            tx.execute(
+                "INSERT INTO user_prayer_days (
+                    user_id, prayer_date, logged_count, on_time_count, late_count,
+                    same_day_count, isha_logged, is_completed, is_preserved,
+                    completed_at, isha_window_end, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(user_id, prayer_date) DO UPDATE SET
+                    logged_count = excluded.logged_count,
+                    on_time_count = excluded.on_time_count,
+                    late_count = excluded.late_count,
+                    same_day_count = excluded.same_day_count,
+                    isha_logged = excluded.isha_logged,
+                    is_completed = excluded.is_completed,
+                    is_preserved = excluded.is_preserved,
+                    completed_at = excluded.completed_at,
+                    isha_window_end = excluded.isha_window_end,
+                    updated_at = excluded.updated_at",
+                rusqlite::params![
+                    user_id,
+                    date_str,
+                    i64::from(logged_count),
+                    i64::from(on_time_count),
+                    i64::from(late_count),
+                    i64::from(same_day_count),
+                    if isha_logged { 1i64 } else { 0i64 },
+                    if is_completed { 1i64 } else { 0i64 },
+                    if is_preserved { 1i64 } else { 0i64 },
+                    completed_at,
+                    isha_window_end.to_rfc3339(),
+                    now_str,
+                ],
+            )?;
+        }
+
+        tx.execute(
+            "INSERT INTO app_meta (key, value) VALUES (?1, '1')
+             ON CONFLICT(key) DO UPDATE SET value = '1'",
+            rusqlite::params![META_MIGRATION_USER_PRAYER_DAYS_V1],
         )?;
         tx.commit()?;
         Ok(())

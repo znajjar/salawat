@@ -6,8 +6,11 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -50,19 +54,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.GroupMember
 import com.salawat.app.data.GroupScoringConfig
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScoringRule
 import com.salawat.app.data.ScoreStep
+import com.salawat.app.data.applyMultiplierPoints
+import com.salawat.app.data.formatMultiplierInput
+import com.salawat.app.data.formatMultiplierPct
 import com.salawat.app.data.formatZoneSummary
+import com.salawat.app.data.parseMultiplierToPct
 import com.salawat.app.data.previewPoints
+import com.salawat.app.data.weeklyMultiplierSchedulePct
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.TimezonePickerSheet
 import com.salawat.app.ui.components.UserAvatar
@@ -109,6 +126,26 @@ fun GroupSettingsScreen(
     var editableScoring by remember(group.id, group.scoringConfig) {
         mutableStateOf(group.scoringConfig)
     }
+    var bonusText by remember(group.id, group.scoringConfig) {
+        mutableStateOf(group.scoringConfig.dayCompletionBonus.toString())
+    }
+    var startMultText by remember(group.id, group.scoringConfig) {
+        mutableStateOf(formatMultiplierInput(group.scoringConfig.streakMultiplierStartPct))
+    }
+    var stepMultText by remember(group.id, group.scoringConfig) {
+        mutableStateOf(formatMultiplierInput(group.scoringConfig.streakMultiplierStepPct))
+    }
+    val parsedBonus = bonusText.trim().toIntOrNull()
+        ?.takeIf { it in 0..GroupScoringConfig.MAX_DAY_COMPLETION_BONUS }
+    val parsedStartPct = parseMultiplierToPct(startMultText)
+        ?.takeIf {
+            it in GroupScoringConfig.MIN_STREAK_MULTIPLIER_START_PCT..GroupScoringConfig.MAX_STREAK_MULTIPLIER_START_PCT
+        }
+    val parsedStepPct = parseMultiplierToPct(stepMultText)
+        ?.takeIf {
+            it in GroupScoringConfig.MIN_STREAK_MULTIPLIER_STEP_PCT..GroupScoringConfig.MAX_STREAK_MULTIPLIER_STEP_PCT
+        }
+    val streakInputsValid = parsedBonus != null && parsedStartPct != null && parsedStepPct != null
     var selectedPrayer by remember { mutableStateOf(PrayerName.FAJR) }
 
     // Group metadata (Admin)
@@ -268,6 +305,12 @@ fun GroupSettingsScreen(
                                     rule = editableScoring.ruleFor(selectedPrayer),
                                     latePoints = editableScoring.latePoints
                                 )
+                                HorizontalDivider()
+                                StreakScoringSummary(
+                                    dayCompletionBonus = editableScoring.dayCompletionBonus,
+                                    startPct = editableScoring.streakMultiplierStartPct,
+                                    stepPct = editableScoring.streakMultiplierStepPct
+                                )
                             }
                         }
                     }
@@ -383,9 +426,62 @@ fun GroupSettingsScreen(
                                     editableScoring = editableScoring.copy(latePoints = newLate)
                                 }
                             )
+
+                            HorizontalDivider()
+
+                            StreakScoringEditor(
+                                bonusText = bonusText,
+                                startMultText = startMultText,
+                                stepMultText = stepMultText,
+                                bonusInvalid = parsedBonus == null,
+                                startInvalid = parsedStartPct == null,
+                                stepInvalid = parsedStepPct == null,
+                                previewBonus = parsedBonus ?: editableScoring.dayCompletionBonus,
+                                previewStartPct = parsedStartPct ?: editableScoring.streakMultiplierStartPct,
+                                previewStepPct = parsedStepPct ?: editableScoring.streakMultiplierStepPct,
+                                onBonusTextChange = { raw ->
+                                    bonusText = raw
+                                    raw.trim().toIntOrNull()
+                                        ?.takeIf { it in 0..GroupScoringConfig.MAX_DAY_COMPLETION_BONUS }
+                                        ?.let { valid ->
+                                            editableScoring = editableScoring.copy(dayCompletionBonus = valid)
+                                        }
+                                },
+                                onStartMultTextChange = { raw ->
+                                    startMultText = raw
+                                    parseMultiplierToPct(raw)
+                                        ?.takeIf {
+                                            it in GroupScoringConfig.MIN_STREAK_MULTIPLIER_START_PCT..GroupScoringConfig.MAX_STREAK_MULTIPLIER_START_PCT
+                                        }
+                                        ?.let { valid ->
+                                            editableScoring = editableScoring.copy(streakMultiplierStartPct = valid)
+                                        }
+                                },
+                                onStepMultTextChange = { raw ->
+                                    stepMultText = raw
+                                    parseMultiplierToPct(raw)
+                                        ?.takeIf {
+                                            it in GroupScoringConfig.MIN_STREAK_MULTIPLIER_STEP_PCT..GroupScoringConfig.MAX_STREAK_MULTIPLIER_STEP_PCT
+                                        }
+                                        ?.let { valid ->
+                                            editableScoring = editableScoring.copy(streakMultiplierStepPct = valid)
+                                        }
+                                }
+                            )
+
                             Button(
-                                onClick = { onSaveScoring(editableScoring) },
-                                enabled = !state.isLoading,
+                                onClick = {
+                                    if (parsedBonus != null && parsedStartPct != null && parsedStepPct != null) {
+                                        onSaveScoring(
+                                            editableScoring.copy(
+                                                dayCompletionBonus = parsedBonus,
+                                                streakMultiplierStartPct = parsedStartPct,
+                                                streakMultiplierStepPct = parsedStepPct
+                                            )
+                                        )
+                                    }
+                                },
+                                enabled = !state.isLoading && streakInputsValid,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Save Scoring Rules")
@@ -748,5 +844,293 @@ private fun PrayerScoringSummary(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary
         )
+    }
+}
+
+private val STREAK_WEEKDAYS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+
+@Composable
+private fun StreakScoringEditor(
+    bonusText: String,
+    startMultText: String,
+    stepMultText: String,
+    bonusInvalid: Boolean,
+    startInvalid: Boolean,
+    stepInvalid: Boolean,
+    previewBonus: Int,
+    previewStartPct: Int,
+    previewStepPct: Int,
+    onBonusTextChange: (String) -> Unit,
+    onStartMultTextChange: (String) -> Unit,
+    onStepMultTextChange: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "Streak & Full-Day Bonus",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Awards a bonus when all 5 prayers are completed on time, plus a daily multiplier that resets every Sunday.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        OutlinedTextField(
+            value = bonusText,
+            onValueChange = onBonusTextChange,
+            label = { Text("Full-Day Bonus") },
+            suffix = { Text("pts") },
+            isError = bonusInvalid,
+            supportingText = if (bonusInvalid) {
+                { Text("0–100,000") }
+            } else {
+                null
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = startMultText,
+                onValueChange = onStartMultTextChange,
+                label = { Text("Day 2 Mult.") },
+                suffix = { Text("×") },
+                isError = startInvalid,
+                supportingText = if (startInvalid) {
+                    { Text("1.0–10.0") }
+                } else {
+                    null
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = stepMultText,
+                onValueChange = onStepMultTextChange,
+                label = { Text("Daily Step") },
+                prefix = { Text("+") },
+                suffix = { Text("×") },
+                isError = stepInvalid,
+                supportingText = if (stepInvalid) {
+                    { Text("0.0–5.0") }
+                } else {
+                    null
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        WeeklyMultiplierCurvePreview(
+            startPct = previewStartPct,
+            stepPct = previewStepPct,
+            dayCompletionBonus = previewBonus
+        )
+    }
+}
+
+@Composable
+private fun StreakScoringSummary(
+    dayCompletionBonus: Int,
+    startPct: Int,
+    stepPct: Int
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Streak & Full-Day Bonus",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "Full-Day Bonus: +$dayCompletionBonus pts • Day 2: ${formatMultiplierPct(startPct)} • Step: +${formatMultiplierPct(stepPct)}",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        WeeklyMultiplierCurvePreview(
+            startPct = startPct,
+            stepPct = stepPct,
+            dayCompletionBonus = dayCompletionBonus
+        )
+    }
+}
+
+@Composable
+private fun WeeklyMultiplierCurvePreview(
+    startPct: Int,
+    stepPct: Int,
+    dayCompletionBonus: Int
+) {
+    val schedule = remember(startPct, stepPct) {
+        weeklyMultiplierSchedulePct(startPct = startPct, stepPct = stepPct)
+    }
+    val lineColor = MaterialTheme.colorScheme.primary
+    val fillTop = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+    val fillBottom = MaterialTheme.colorScheme.primary.copy(alpha = 0.02f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val dotHalo = MaterialTheme.colorScheme.surface
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Weekly Multiplier Curve (Sun–Sat)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${formatMultiplierPct(schedule.first())} → ${formatMultiplierPct(schedule.last())}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            // Compact curve chart
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+            ) {
+                val minVal = 100f
+                val maxVal = (schedule.maxOrNull() ?: 100).coerceAtLeast(150).toFloat()
+                val range = (maxVal - minVal).coerceAtLeast(10f)
+                val padX = 14.dp.toPx()
+                val padTop = 8.dp.toPx()
+                val padBottom = 6.dp.toPx()
+                val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                val usableH = (size.height - padTop - padBottom).coerceAtLeast(1f)
+
+                // Baseline
+                drawLine(
+                    color = gridColor,
+                    start = Offset(padX, size.height - padBottom),
+                    end = Offset(size.width - padX, size.height - padBottom),
+                    strokeWidth = 1.dp.toPx()
+                )
+
+                val points = schedule.mapIndexed { idx, pct ->
+                    val x = padX + (usableW * idx / (schedule.size - 1).coerceAtLeast(1))
+                    val norm = ((pct - minVal) / range).coerceIn(0f, 1f)
+                    val y = padTop + usableH * (1f - norm)
+                    Offset(x, y)
+                }
+
+                if (points.size >= 2) {
+                    val linePath = Path().apply {
+                        moveTo(points.first().x, points.first().y)
+                        for (i in 1 until points.size) {
+                            lineTo(points[i].x, points[i].y)
+                        }
+                    }
+                    val fillPath = Path().apply {
+                        moveTo(points.first().x, size.height - padBottom)
+                        points.forEach { lineTo(it.x, it.y) }
+                        lineTo(points.last().x, size.height - padBottom)
+                        close()
+                    }
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(fillTop, fillBottom),
+                            startY = padTop,
+                            endY = size.height - padBottom
+                        )
+                    )
+                    drawPath(
+                        path = linePath,
+                        color = lineColor,
+                        style = Stroke(
+                            width = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+
+                points.forEach { pt ->
+                    drawCircle(color = dotHalo, radius = 4.5.dp.toPx(), center = pt)
+                    drawCircle(color = lineColor, radius = 3.dp.toPx(), center = pt)
+                }
+            }
+
+            // 7-day Sun..Sat tiles
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                STREAK_WEEKDAYS.forEachIndexed { idx, label ->
+                    val pct = schedule[idx]
+                    val boosted = pct > 100
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (boosted) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
+                            )
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = label,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = formatMultiplierPct(pct),
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (boosted) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            val sunPts = applyMultiplierPoints(100, schedule[0])
+            val monPts = applyMultiplierPoints(100, schedule[1])
+            val wedPts = applyMultiplierPoints(100, schedule[3])
+            val satPts = applyMultiplierPoints(100, schedule[6])
+            val bonusSuffix = if (dayCompletionBonus > 0) " (+$dayCompletionBonus full-day bonus)" else ""
+            Text(
+                text = "100-pt prayer: Sun $sunPts · Mon $monPts · Wed $wedPts · Sat $satPts pts$bonusSuffix",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
     }
 }

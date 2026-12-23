@@ -4,17 +4,20 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Crown,
+  Flame,
   Globe,
   Plus,
   RefreshCw,
   Trophy,
   UserPlus,
   Users,
+  Zap,
 } from 'lucide-react';
 import { CreateGroupModal } from '../components/CreateGroupModal';
 import { GroupSwitcherSheet } from '../components/GroupSwitcherSheet';
 import { UserAvatar } from '../components/ui';
 import { formatMonthHeading, getCurrentMonthInTimezone } from '../lib/prayerTime';
+import { formatMultiplierPct } from '../lib/scoring';
 import { getDeviceTimezone } from '../lib/worldCities';
 import { useApp } from '../state/AppContext';
 import { PRAYER_LABELS, PRAYER_NAMES, type LeaderboardEntryDto } from '../types/api';
@@ -325,11 +328,40 @@ export const LeaderboardScreen: React.FC = () => {
                     </span>
                   </div>
                   <div className="lb-winner-name ss-tabular">
-                    {winner.display_name} — {winner.total_points} pts
+                    {winner.display_name} — {winner.total_points.toLocaleString()} pts
                   </div>
                   <div className="lb-winner-sub ss-tabular">
                     {winner.on_time_count} on-time · {winner.prayers_logged} logged
                   </div>
+                  {(winner.active_streak !== undefined ||
+                    winner.weekly_multiplier_pct !== undefined ||
+                    winner.weekly_multiplier !== undefined) && (
+                    <div className="lb-winner-streak-line ss-tabular">
+                      {winner.active_streak !== undefined && (
+                        <>
+                          <Flame size={12} aria-hidden="true" />
+                          <span>{winner.active_streak}d streak</span>
+                        </>
+                      )}
+                      {winner.active_streak !== undefined &&
+                        (winner.weekly_multiplier_pct !== undefined ||
+                          winner.weekly_multiplier !== undefined) && (
+                          <span aria-hidden="true">·</span>
+                        )}
+                      {(winner.weekly_multiplier_pct !== undefined ||
+                        winner.weekly_multiplier !== undefined) && (
+                        <>
+                          <Zap size={12} aria-hidden="true" />
+                          <span>
+                            {formatMultiplierPct(
+                              winner.weekly_multiplier_pct ??
+                                Math.round((winner.weekly_multiplier ?? 1) * 100)
+                            )}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -508,6 +540,15 @@ interface LeaderboardRowProps {
 
 const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
   const isFirstWithPoints = entry.rank === 1 && entry.total_points > 0;
+  const hasStreak = entry.active_streak !== undefined;
+  const activeStreak = entry.active_streak ?? 0;
+  const isAtRisk = entry.streak_status === 'at_risk';
+  const hasMultiplier =
+    entry.weekly_multiplier_pct !== undefined || entry.weekly_multiplier !== undefined;
+  const multiplierPct =
+    entry.weekly_multiplier_pct ?? Math.round((entry.weekly_multiplier ?? 1) * 100);
+  const isMultiplierBoosted = multiplierPct > 100;
+  const bonusPoints = entry.day_completion_bonus_points ?? 0;
 
   return (
     <article className={`card lb-entry-card ${isMe ? 'lb-entry-me' : ''}`}>
@@ -536,6 +577,28 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
                 {entry.display_name}
                 {isMe ? ' (You)' : ''}
               </span>
+              {hasStreak && (
+                <span
+                  className={`lb-inline-streak ss-tabular ${
+                    isAtRisk ? 'at-risk' : activeStreak === 0 ? 'zero' : ''
+                  }`.trim()}
+                  title={
+                    isAtRisk
+                      ? `${activeStreak}-day streak (at risk until Fajr)`
+                      : activeStreak > 0
+                        ? `${activeStreak}-day active streak`
+                        : 'No active streak'
+                  }
+                  aria-label={
+                    isAtRisk
+                      ? `${activeStreak}-day streak at risk`
+                      : `${activeStreak}-day streak`
+                  }
+                >
+                  <Flame size={11} aria-hidden="true" />
+                  {activeStreak}d
+                </span>
+              )}
             </div>
             <div className="lb-entry-sub ss-tabular">
               {entry.prayers_logged} logged • {entry.on_time_count} on-time • {entry.late_count}{' '}
@@ -544,7 +607,21 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
           </div>
         </div>
 
-        <span className="lb-entry-points ss-tabular">{entry.total_points} pts</span>
+        <div className="lb-score-col">
+          <span className="lb-entry-points ss-tabular">
+            {entry.total_points.toLocaleString()} pts
+          </span>
+          {hasMultiplier && (
+            <span
+              className={`lb-mult-badge ss-tabular ${isMultiplierBoosted ? '' : 'base'}`.trim()}
+              title={`Current weekly prayer multiplier: ${formatMultiplierPct(multiplierPct)}`}
+              aria-label={`Weekly multiplier ${formatMultiplierPct(multiplierPct)}`}
+            >
+              {isMultiplierBoosted && <Zap size={11} aria-hidden="true" />}
+              {formatMultiplierPct(multiplierPct)}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="lb-prayer-pills">
@@ -553,10 +630,23 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({ entry, isMe }) => {
           return (
             <span key={prayer} className="lb-prayer-pill ss-tabular">
               <span>{PRAYER_LABELS[prayer]}:</span>
-              <span className="lb-prayer-pill-pts">{pts}</span>
+              <span className="lb-prayer-pill-pts">{pts.toLocaleString()}</span>
             </span>
           );
         })}
+        {bonusPoints > 0 && (
+          <span
+            className="lb-prayer-pill bonus-pill ss-tabular"
+            title={
+              entry.completed_days_count
+                ? `${entry.completed_days_count} completed ${entry.completed_days_count === 1 ? 'day' : 'days'} bonus`
+                : 'Full-day completion bonuses'
+            }
+          >
+            <span>Bonus:</span>
+            <span className="lb-prayer-pill-pts">+{bonusPoints.toLocaleString()}</span>
+          </span>
+        )}
       </div>
     </article>
   );
