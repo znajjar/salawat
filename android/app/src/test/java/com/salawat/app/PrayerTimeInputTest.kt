@@ -3,6 +3,7 @@ package com.salawat.app
 import com.salawat.app.util.PrayerTimeClassification
 import com.salawat.app.util.buildPrayedAtIso
 import com.salawat.app.util.classifyPrayedAtIso
+import com.salawat.app.util.resolveInitialPrayedDate
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Instant
@@ -209,6 +210,153 @@ class PrayerTimeInputTest {
         assertEquals(
             PrayerTimeClassification.IN_FUTURE,
             classifyPrayedAtIso("2026-12-18T22:00:00+03:00", date, zone, start, end, dayEnd, now)
+        )
+    }
+
+    @Test
+    fun buildsExplicitLaterPrayedDateWithoutDoubleRollover() {
+        val zone = ZoneId.of("Asia/Riyadh")
+        val prayerDate = LocalDate.of(2026, 12, 18)
+        val windowStart = "2026-12-18T14:15:00Z" // Maghrib 17:15 local
+        val windowEnd = "2026-12-18T15:30:00Z"   // 18:30 local
+        val dayEnd = "2026-12-19T02:30:00Z"      // Next Fajr 05:30 local
+        val now = Instant.parse("2026-12-22T12:00:00Z")
+
+        // Next day morning (01:15 on Dec 19): stays on Dec 19, does NOT double-roll to Dec 20
+        val nextDayEarly = buildPrayedAtIso(
+            prayerDate = prayerDate,
+            hour = 1,
+            minute = 15,
+            zone = zone,
+            windowStartIso = windowStart,
+            windowEndIso = windowEnd,
+            dayEndIso = dayEnd,
+            now = now,
+            prayedDate = LocalDate.of(2026, 12, 19)
+        )
+        assertEquals("2026-12-19T01:15:00+03:00", nextDayEarly)
+
+        // Next day afternoon (14:20 on Dec 19)
+        val nextDayAfternoon = buildPrayedAtIso(
+            prayerDate = prayerDate,
+            hour = 14,
+            minute = 20,
+            zone = zone,
+            windowStartIso = windowStart,
+            windowEndIso = windowEnd,
+            dayEndIso = dayEnd,
+            now = now,
+            prayedDate = LocalDate.of(2026, 12, 19)
+        )
+        assertEquals("2026-12-19T14:20:00+03:00", nextDayAfternoon)
+
+        // Multi-day later morning & evening times
+        val multiDayMorning = buildPrayedAtIso(
+            prayerDate = prayerDate,
+            hour = 8,
+            minute = 5,
+            zone = zone,
+            windowStartIso = windowStart,
+            windowEndIso = windowEnd,
+            dayEndIso = dayEnd,
+            now = now,
+            prayedDate = LocalDate.of(2026, 12, 21)
+        )
+        val multiDayEvening = buildPrayedAtIso(
+            prayerDate = prayerDate,
+            hour = 21,
+            minute = 45,
+            zone = zone,
+            windowStartIso = windowStart,
+            windowEndIso = windowEnd,
+            dayEndIso = dayEnd,
+            now = now,
+            prayedDate = LocalDate.of(2026, 12, 21)
+        )
+        assertEquals("2026-12-21T08:05:00+03:00", multiDayMorning)
+        assertEquals("2026-12-21T21:45:00+03:00", multiDayEvening)
+    }
+
+    @Test
+    fun classifiesLaterDayNextMorningFutureAndOnTimeWithDayEndBoundaries() {
+        val zone = ZoneId.of("Asia/Riyadh")
+        val prayerDate = LocalDate.of(2026, 12, 18)
+        val start = "2026-12-18T14:15:00Z"  // Maghrib 17:15 local
+        val end = "2026-12-18T15:30:00Z"    // 18:30 local
+        val dayEnd = "2026-12-19T02:30:00Z" // Next Fajr 05:30 local on Dec 19
+        val now = Instant.parse("2026-12-22T12:00:00Z") // Dec 22 15:00 local
+
+        // On time on prayerDate
+        assertEquals(
+            PrayerTimeClassification.ON_TIME,
+            classifyPrayedAtIso("2026-12-18T17:45:00+03:00", prayerDate, zone, start, end, dayEnd, now)
+        )
+
+        // Pre-Fajr next morning (before dayEnd) -> LATE_SAME_DAY_NEXT_MORNING
+        assertEquals(
+            PrayerTimeClassification.LATE_SAME_DAY_NEXT_MORNING,
+            classifyPrayedAtIso("2026-12-19T03:00:00+03:00", prayerDate, zone, start, end, dayEnd, now)
+        )
+
+        // Exact dayEnd boundary -> LATER_DAY
+        assertEquals(
+            PrayerTimeClassification.LATER_DAY,
+            classifyPrayedAtIso("2026-12-19T05:30:00+03:00", prayerDate, zone, start, end, dayEnd, now)
+        )
+
+        // Multi-day later -> LATER_DAY
+        assertEquals(
+            PrayerTimeClassification.LATER_DAY,
+            classifyPrayedAtIso("2026-12-21T14:00:00+03:00", prayerDate, zone, start, end, dayEnd, now)
+        )
+
+        // Fallback without dayEnd when localDate > prayerDate -> LATER_DAY
+        assertEquals(
+            PrayerTimeClassification.LATER_DAY,
+            classifyPrayedAtIso("2026-12-20T09:00:00+03:00", prayerDate, zone, start, end, null, now)
+        )
+
+        // Later date + time exceeding now -> IN_FUTURE
+        assertEquals(
+            PrayerTimeClassification.IN_FUTURE,
+            classifyPrayedAtIso("2026-12-22T16:30:00+03:00", prayerDate, zone, start, end, dayEnd, now)
+        )
+    }
+
+    @Test
+    fun resolvesInitialPrayedDatePreservingLaterDayAndClampingSafely() {
+        val zone = ZoneId.of("Asia/Amman") // +03:00
+        val prayerDate = LocalDate.of(2026, 12, 18)
+        val today = LocalDate.of(2026, 12, 24)
+
+        // Unlogged or malformed defaults to prayerDate
+        assertEquals(prayerDate, resolveInitialPrayedDate(prayerDate, null, zone, today))
+        assertEquals(prayerDate, resolveInitialPrayedDate(prayerDate, "not-iso", zone, today))
+
+        // Existing same-day log stays on prayerDate
+        assertEquals(
+            prayerDate,
+            resolveInitialPrayedDate(prayerDate, "2026-12-18T15:00:00+03:00", zone, today)
+        )
+
+        // Existing later-day log preserves its local date in zone (including UTC crossing midnight)
+        assertEquals(
+            LocalDate.of(2026, 12, 21),
+            resolveInitialPrayedDate(prayerDate, "2026-12-21T10:30:00+03:00", zone, today)
+        )
+        assertEquals(
+            LocalDate.of(2026, 12, 22),
+            resolveInitialPrayedDate(prayerDate, "2026-12-21T22:30:00Z", zone, today) // 01:30 Dec 22 in Amman
+        )
+
+        // Clamps out-of-range dates safely to [prayerDate, max(prayerDate, today)]
+        assertEquals(
+            prayerDate,
+            resolveInitialPrayedDate(prayerDate, "2026-12-17T12:00:00+03:00", zone, today)
+        )
+        assertEquals(
+            today,
+            resolveInitialPrayedDate(prayerDate, "2026-12-26T12:00:00+03:00", zone, today)
         )
     }
 }

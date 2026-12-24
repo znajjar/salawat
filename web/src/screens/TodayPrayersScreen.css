@@ -571,6 +571,13 @@
   border: 1px solid var(--color-outline-variant);
 }
 
+.time-picker-date-readout {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-on-surface-variant);
+  letter-spacing: -0.01em;
+}
+
 .time-picker-readout {
   font-family: var(--font-mono);
   font-size: clamp(30px, 8vw, 40px);
@@ -579,6 +586,30 @@
   color: var(--color-primary);
   line-height: 1;
   white-space: nowrap;
+}
+
+.time-picker-date-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.time-picker-date-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.time-date-quick-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.time-date-chip {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
 }
 
 .time-picker-selects {

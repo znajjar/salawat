@@ -207,7 +207,12 @@ export interface AppContextValue {
   setDate: (date: string) => void;
   refreshSchedule: () => Promise<void>;
   logPrayerNow: (prayer: PrayerName) => Promise<boolean>;
-  logPrayerAtLocalTime: (prayer: PrayerName, hour: number, minute: number) => Promise<boolean>;
+  logPrayerAtLocalTime: (
+    prayer: PrayerName,
+    hour: number,
+    minute: number,
+    prayedDate?: string
+  ) => Promise<boolean>;
   deletePrayerLog: (logId: string) => Promise<boolean>;
   changeMonth: (deltaMonths: number) => void;
   refreshLeaderboard: () => Promise<void>;
@@ -1559,13 +1564,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const logPrayerAtLocalTime = useCallback(
-    (prayer: PrayerName, hour: number, minute: number) => {
+    (prayer: PrayerName, hour: number, minute: number, prayedDate?: string) => {
       if (!currentUser) return Promise.resolve(false);
       const effectiveTz = schedule?.timezone || myLocation?.timezone || deviceTz;
       const item = schedule?.prayers.find((p) => p.prayer === prayer);
       const dayEndIso = schedule?.prayers.find((p) => p.prayer === 'isha')?.window_end;
       const iso = buildPrayedAtIso({
         prayerDate: selectedDate,
+        prayedDate,
         hour,
         minute,
         timezone: effectiveTz,

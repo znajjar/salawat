@@ -125,6 +125,33 @@ export function getTodayInTimezone(timezone: string, now: Date = new Date()): st
   return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
 }
 
+export function getDateInTimezone(iso: string, timezone: string): string | null {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return null;
+  const p = extractZonedParts(ms, timezone);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+
+/**
+ * Resolves the initial prayed date for the log/edit time picker.
+ * Unlogged prayers default to `prayerDate`; editing an existing log preserves its
+ * local calendar date in `timezone`, clamped to `[prayerDate, max(prayerDate, todayInTz)]`.
+ */
+export function resolveInitialPrayedDate(
+  prayerDate: string,
+  existingPrayedAtIso: string | null | undefined,
+  timezone: string,
+  todayInTz: string
+): string {
+  if (!existingPrayedAtIso) return prayerDate;
+  const existingDate = getDateInTimezone(existingPrayedAtIso, timezone);
+  if (!existingDate) return prayerDate;
+  const maxDate = todayInTz > prayerDate ? todayInTz : prayerDate;
+  if (existingDate < prayerDate) return prayerDate;
+  if (existingDate > maxDate) return maxDate;
+  return existingDate;
+}
+
 export function getCurrentMonthInTimezone(timezone: string, now: Date = new Date()): string {
   const p = extractZonedParts(now.getTime(), timezone);
   return `${p.year}-${pad2(p.month)}`;
@@ -237,6 +264,17 @@ export function formatDateHeading(dateStr: string): string {
   }).format(dt);
 }
 
+export function formatShortMonthDay(dateStr: string): string {
+  const { year, month, day } = parseYyyyMmDd(dateStr);
+  if (!year || !month || !day) return dateStr;
+  const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+  }).format(dt);
+}
+
 export function formatMonthHeading(monthStr: string): string {
   const [y, m] = monthStr.split('-').map(Number);
   if (!y || !m) return monthStr;
@@ -260,7 +298,9 @@ export function formatShortMonthHeading(monthStr: string): string {
 }
 
 export interface BuildPrayedAtIsoInput {
-  prayerDate: string; // YYYY-MM-DD
+  prayerDate: string; // YYYY-MM-DD (the prayer's schedule day)
+  /** Optional explicit calendar date when the prayer was actually prayed (YYYY-MM-DD, defaults to prayerDate). */
+  prayedDate?: string | null;
   hour: number; // 0..23
   minute: number; // 0..59
   timezone: string; // IANA timezone or 'UTC'
@@ -271,28 +311,50 @@ export interface BuildPrayedAtIsoInput {
 }
 
 const POST_MIDNIGHT_LATE_MIN_LEAD_MS = 4 * 60 * 60 * 1000;
+const YYYY_MM_DD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Exact TypeScript port of Android PrayerTimeInput.kt (`buildPrayedAtIso`).
  *
  * Formats a user-selected (date, hour, minute) in the effective timezone as a strict RFC 3339
  * timestamp (always including seconds) and handles prayer time-picker edge cases:
- *  - Post-midnight Isha: rolls forward to the next calendar day if that falls within [windowStart, windowEnd].
+ *  - Explicit later `prayedDate > prayerDate`: builds directly on `prayedDate` without post-midnight rollover.
+ *  - Post-midnight Isha (same prayerDate): rolls forward to `prayerDate + 1` if inside [windowStart, windowEnd].
  *  - Post-midnight same-day late prayers: when `dayEndIso` is provided and the selected time is well before
  *    `windowStart` (>= 4h early) yet falls before `dayEndIso` on the next calendar day, rolls to `prayerDate + 1`.
  *  - Start-minute rounding: if the selected minute equals windowStart's minute (so :00 is 1..59s early), clamps to windowStart.
  *  - Clearly early times (>= 60s early) remain unchanged so the backend can validate and reject them.
  */
 export function buildPrayedAtIso(input: BuildPrayedAtIsoInput): string {
-  const { prayerDate, hour, minute, timezone, windowStartIso, windowEndIso, dayEndIso } = input;
+  const {
+    prayerDate,
+    prayedDate,
+    hour,
+    minute,
+    timezone,
+    windowStartIso,
+    windowEndIso,
+    dayEndIso,
+  } = input;
   const tz = safeTimezone(timezone);
-  const { year, month, day } = parseYyyyMmDd(prayerDate);
+  const effectiveDate = prayedDate && YYYY_MM_DD_RE.test(prayedDate) ? prayedDate : prayerDate;
+  const { year, month, day } = parseYyyyMmDd(effectiveDate);
 
   let candidateMs = zonedWallClockToEpochMs(year, month, day, hour, minute, 0, tz);
 
   const windowStartMs = windowStartIso ? Date.parse(windowStartIso) : NaN;
   const windowEndMs = windowEndIso ? Date.parse(windowEndIso) : NaN;
   const dayEndMs = dayEndIso ? Date.parse(dayEndIso) : NaN;
+
+  if (effectiveDate > prayerDate) {
+    if (!Number.isNaN(windowStartMs) && candidateMs < windowStartMs) {
+      const secondsEarly = Math.trunc((windowStartMs - candidateMs) / 1000);
+      if (secondsEarly >= 1 && secondsEarly <= 59) {
+        candidateMs = windowStartMs;
+      }
+    }
+    return formatInstantInZoneRfc3339(candidateMs, tz);
+  }
 
   if (!Number.isNaN(windowStartMs) && candidateMs < windowStartMs) {
     const nextDateStr = shiftDate(prayerDate, 1);
@@ -358,20 +420,28 @@ export function formatTimeUntilIso(
 }
 
 export interface PrayerTimingFeedback {
-  kind: 'early' | 'ontime' | 'late';
+  kind: 'early' | 'ontime' | 'late' | 'later_day' | 'future';
   elapsedMinutes: number | null;
   label: string;
 }
 
+export interface EvaluatePrayerLogTimingOptions {
+  prayerDate?: string | null;
+  timezone?: string | null;
+}
+
 /**
- * Evaluates a candidate prayed_at timestamp against a prayer's [windowStart, windowEnd]
- * and produces a group-agnostic timing status for the time picker and prayer cards.
+ * Evaluates a candidate prayed_at timestamp against a prayer's [windowStart, windowEnd],
+ * optional prayer-day cutoff (`dayEndIso`), and current time (`nowMs`) to produce a
+ * group-agnostic timing status matching Android `PrayerTimeInput.classifyPrayedAtIso`.
  */
 export function evaluatePrayerLogTiming(
   candidateIso: string,
   windowStartIso: string,
   windowEndIso: string,
-  dayEndIso?: string | null
+  dayEndIso?: string | null,
+  nowMs: number = Date.now(),
+  options?: EvaluatePrayerLogTimingOptions
 ): PrayerTimingFeedback | null {
   const candidateMs = Date.parse(candidateIso);
   const startMs = Date.parse(windowStartIso);
@@ -379,18 +449,43 @@ export function evaluatePrayerLogTiming(
   if (Number.isNaN(candidateMs) || Number.isNaN(startMs) || Number.isNaN(endMs)) {
     return null;
   }
+  if (candidateMs > nowMs + 60_000) {
+    return { kind: 'future', elapsedMinutes: null, label: 'Selected time is in the future' };
+  }
   if (candidateMs < startMs) {
     return { kind: 'early', elapsedMinutes: null, label: 'Before window starts' };
   }
   if (candidateMs > endMs) {
     const dayEndMs = dayEndIso ? Date.parse(dayEndIso) : NaN;
+    const prayedLocalDate = options?.timezone
+      ? getDateInTimezone(candidateIso, options.timezone)
+      : null;
+
     if (!Number.isNaN(dayEndMs)) {
+      if (candidateMs >= dayEndMs) {
+        return {
+          kind: 'later_day',
+          elapsedMinutes: null,
+          label: prayedLocalDate
+            ? `Later day · ${formatShortMonthDay(prayedLocalDate)}`
+            : 'Made up on a later day',
+        };
+      }
       return {
         kind: 'late',
         elapsedMinutes: null,
-        label: candidateMs < dayEndMs ? 'Late · same day' : 'Late · later day',
+        label: 'Late · same day',
       };
     }
+
+    if (options?.prayerDate && prayedLocalDate && prayedLocalDate > options.prayerDate) {
+      return {
+        kind: 'later_day',
+        elapsedMinutes: null,
+        label: `Later day · ${formatShortMonthDay(prayedLocalDate)}`,
+      };
+    }
+
     return { kind: 'late', elapsedMinutes: null, label: 'Late · after window ended' };
   }
   const elapsedMinutes = Math.max(0, Math.round((candidateMs - startMs) / 60000));

@@ -5,14 +5,17 @@ import {
   formatElapsedAfterStart,
   formatHourMinute,
   formatMonthHeading,
+  formatShortMonthDay,
   formatShortMonthHeading,
   formatTimeInTimezone,
   formatTimeUntilIso,
   getActivePrayerWindow,
+  getDateInTimezone,
   hour12To24,
   hour24To12,
   is24HourFromResolvedOptions,
   isFuturePrayer,
+  resolveInitialPrayedDate,
   resolveTimeFormat,
   shiftDate,
   shiftMonth,
@@ -118,6 +121,34 @@ describe('buildPrayedAtIso (parity with Android PrayerTimeInputTest)', () => {
     });
     expect(fajrEarly).toBe('2026-12-18T05:00:00+03:00');
   });
+
+  it('builds directly on explicit prayedDate > prayerDate without double post-midnight rollover', () => {
+    // Making up Dec 18 Maghrib on Dec 20 at 01:15 AM (must stay Dec 20, NOT roll to Dec 21!)
+    const laterMorning = buildPrayedAtIso({
+      prayerDate: '2026-12-18',
+      prayedDate: '2026-12-20',
+      hour: 1,
+      minute: 15,
+      timezone: 'Asia/Amman',
+      windowStartIso: '2026-12-18T14:38:00Z', // 17:38 local
+      windowEndIso: '2026-12-18T16:22:00Z', // 19:22 local
+      dayEndIso: '2026-12-19T02:14:00Z', // 05:14 local next day
+    });
+    expect(laterMorning).toBe('2026-12-20T01:15:00+03:00');
+
+    // Making up Dec 18 Dhuhr on Dec 19 at 14:00
+    const nextDayAfternoon = buildPrayedAtIso({
+      prayerDate: '2026-12-18',
+      prayedDate: '2026-12-19',
+      hour: 14,
+      minute: 0,
+      timezone: 'Asia/Amman',
+      windowStartIso: '2026-12-18T09:30:00Z',
+      windowEndIso: '2026-12-18T12:08:00Z',
+      dayEndIso: '2026-12-19T02:14:00Z',
+    });
+    expect(nextDayAfternoon).toBe('2026-12-19T14:00:00+03:00');
+  });
 });
 
 describe('date, time, active window, and group-agnostic timing helpers', () => {
@@ -199,45 +230,125 @@ describe('date, time, active window, and group-agnostic timing helpers', () => {
     expect(beforeDhuhr.remainingLabel).toBe('1h 30m');
   });
 
-  it('evaluates early, on-time, and late prayer log timing without group scoring rules', () => {
+  it('evaluates early, on-time, late, later_day, and future prayer log timing', () => {
     const start = '2026-12-18T03:00:00Z';
     const end = '2026-12-18T04:30:00Z';
+    const nowAfterAll = Date.parse('2026-12-21T12:00:00Z');
 
-    expect(evaluatePrayerLogTiming('2026-12-18T02:50:00Z', start, end)).toEqual({
+    expect(evaluatePrayerLogTiming('2026-12-18T02:50:00Z', start, end, null, nowAfterAll)).toEqual({
       kind: 'early',
       elapsedMinutes: null,
       label: 'Before window starts',
     });
 
-    expect(evaluatePrayerLogTiming('2026-12-18T03:00:00Z', start, end)).toEqual({
+    expect(evaluatePrayerLogTiming('2026-12-18T03:00:00Z', start, end, null, nowAfterAll)).toEqual({
       kind: 'ontime',
       elapsedMinutes: 0,
       label: 'On time · at window start',
     });
 
-    expect(evaluatePrayerLogTiming('2026-12-18T03:25:00Z', start, end)).toEqual({
+    expect(evaluatePrayerLogTiming('2026-12-18T03:25:00Z', start, end, null, nowAfterAll)).toEqual({
       kind: 'ontime',
       elapsedMinutes: 25,
       label: 'On time · 25m after start',
     });
 
-    expect(evaluatePrayerLogTiming('2026-12-18T04:35:00Z', start, end)).toEqual({
+    expect(evaluatePrayerLogTiming('2026-12-18T04:35:00Z', start, end, null, nowAfterAll)).toEqual({
       kind: 'late',
       elapsedMinutes: null,
       label: 'Late · after window ended',
     });
 
     const dayEnd = '2026-12-19T02:45:00Z';
-    expect(evaluatePrayerLogTiming('2026-12-18T22:15:00Z', start, end, dayEnd)).toEqual({
+    expect(
+      evaluatePrayerLogTiming('2026-12-18T22:15:00Z', start, end, dayEnd, nowAfterAll)
+    ).toEqual({
       kind: 'late',
       elapsedMinutes: null,
       label: 'Late · same day',
     });
-    expect(evaluatePrayerLogTiming('2026-12-19T03:00:00Z', start, end, dayEnd)).toEqual({
-      kind: 'late',
+    expect(
+      evaluatePrayerLogTiming('2026-12-19T03:00:00Z', start, end, dayEnd, nowAfterAll)
+    ).toEqual({
+      kind: 'later_day',
       elapsedMinutes: null,
-      label: 'Late · later day',
+      label: 'Made up on a later day',
     });
+    expect(
+      evaluatePrayerLogTiming('2026-12-20T11:00:00Z', start, end, dayEnd, nowAfterAll, {
+        prayerDate: '2026-12-18',
+        timezone: 'Asia/Amman',
+      })
+    ).toEqual({
+      kind: 'later_day',
+      elapsedMinutes: null,
+      label: 'Later day · Dec 20',
+    });
+
+    // Without dayEndIso, falls back to comparing local prayed date > prayerDate
+    expect(
+      evaluatePrayerLogTiming('2026-12-20T11:00:00Z', start, end, null, nowAfterAll, {
+        prayerDate: '2026-12-18',
+        timezone: 'Asia/Amman',
+      })
+    ).toEqual({
+      kind: 'later_day',
+      elapsedMinutes: null,
+      label: 'Later day · Dec 20',
+    });
+
+    // Future check (> nowMs + 60s) takes precedence
+    const nowOnDec19 = Date.parse('2026-12-19T10:00:00Z');
+    expect(
+      evaluatePrayerLogTiming('2026-12-19T10:02:00Z', start, end, dayEnd, nowOnDec19, {
+        prayerDate: '2026-12-18',
+        timezone: 'Asia/Amman',
+      })
+    ).toEqual({
+      kind: 'future',
+      elapsedMinutes: null,
+      label: 'Selected time is in the future',
+    });
+    // Within 60s grace is NOT considered future
+    expect(
+      evaluatePrayerLogTiming('2026-12-19T10:00:45Z', start, end, dayEnd, nowOnDec19)?.kind
+    ).toBe('later_day');
+  });
+
+  it('resolves and clamps initial prayedDate for editing existing and unlogged prayers', () => {
+    expect(getDateInTimezone('2026-12-23T11:00:00Z', 'Asia/Amman')).toBe('2026-12-23');
+    expect(getDateInTimezone('invalid', 'Asia/Amman')).toBeNull();
+    expect(formatShortMonthDay('2026-12-23')).toBe('Dec 23');
+
+    // Unlogged prayer defaults to prayerDate
+    expect(resolveInitialPrayedDate('2026-12-21', null, 'Asia/Amman', '2026-12-24')).toBe(
+      '2026-12-21'
+    );
+
+    // Editing an existing later-day log preserves its prayed date
+    expect(
+      resolveInitialPrayedDate(
+        '2026-12-21',
+        '2026-12-23T11:00:00Z', // 14:00 Asia/Amman on Dec 23
+        'Asia/Amman',
+        '2026-12-24'
+      )
+    ).toBe('2026-12-23');
+
+    // Clamps dates before prayerDate up to prayerDate
+    expect(
+      resolveInitialPrayedDate('2026-12-21', '2026-12-19T11:00:00Z', 'Asia/Amman', '2026-12-24')
+    ).toBe('2026-12-21');
+
+    // Clamps dates after todayInTz down to todayInTz
+    expect(
+      resolveInitialPrayedDate('2026-12-21', '2026-12-26T11:00:00Z', 'Asia/Amman', '2026-12-24')
+    ).toBe('2026-12-24');
+
+    // Malformed ISO falls back to prayerDate
+    expect(resolveInitialPrayedDate('2026-12-21', 'not-iso', 'Asia/Amman', '2026-12-24')).toBe(
+      '2026-12-21'
+    );
   });
 
   it('formats remaining time until an ISO deadline cleanly', () => {

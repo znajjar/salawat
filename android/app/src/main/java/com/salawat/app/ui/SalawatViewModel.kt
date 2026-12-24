@@ -1742,7 +1742,12 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         submitLog(dateStr, prayer, null)
     }
 
-    fun logPrayerAtLocalTime(prayer: PrayerName, hour: Int, minute: Int) {
+    fun logPrayerAtLocalTime(
+        prayer: PrayerName,
+        hour: Int,
+        minute: Int,
+        prayedDate: LocalDate = _uiState.value.selectedDate
+    ) {
         if (_uiState.value.currentUser == null) return
         val schedule = _uiState.value.schedule
         val zone = safeZoneId(schedule?.timezone ?: _uiState.value.userLocation?.timezone)
@@ -1757,7 +1762,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             windowStartIso = scheduleItem?.windowStart,
             windowEndIso = scheduleItem?.windowEnd,
             dayEndIso = dayEndIso,
-            now = Instant.now()
+            now = Instant.now(),
+            prayedDate = prayedDate
         )
         submitLog(date.format(DateTimeFormatter.ISO_LOCAL_DATE), prayer, iso)
     }

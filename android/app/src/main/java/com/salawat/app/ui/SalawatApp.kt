@@ -172,7 +172,9 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 onSelectDate = viewModel::selectDate,
                                 onRefresh = viewModel::refreshSchedule,
                                 onPrayedNow = viewModel::logPrayerNow,
-                                onLogAtTime = viewModel::logPrayerAtLocalTime,
+                                onLogAtTime = { prayer, prayedDate, hour, minute ->
+                                    viewModel.logPrayerAtLocalTime(prayer, hour, minute, prayedDate)
+                                },
                                 onDeleteLog = viewModel::deletePrayerLog,
                                 onSaveMyLocation = viewModel::saveMyLocation,
                                 onOpenLocationSettings = { viewModel.selectTab(MainTab.SETTINGS) },

@@ -12,6 +12,8 @@ import java.time.format.DateTimeFormatter
 /**
  * Formats a user-selected (date, hour, minute) in the user's timezone as a strict RFC 3339
  * timestamp (always including seconds) and handles prayer time-picker edge cases:
+ *  - Explicit later-day make-up: when [prayedDate] is after [prayerDate], constructs the timestamp
+ *    directly on [prayedDate] without performing a post-midnight rollover onto [prayedDate] + 1.
  *  - Start-minute rounding: if the selected minute equals windowStart's minute (so :00 is <60s early), clamps to windowStart.
  *  - Post-midnight Isha: rolls forward to the next calendar day if that falls within [windowStart, windowEnd].
  *  - Post-midnight same-day late logging: when [dayEndIso] (= Isha's window_end / next Fajr) is provided,
@@ -26,10 +28,11 @@ fun buildPrayedAtIso(
     windowStartIso: String? = null,
     windowEndIso: String? = null,
     dayEndIso: String? = null,
-    now: Instant? = null
+    now: Instant? = null,
+    prayedDate: LocalDate = prayerDate
 ): String {
     val selectedTime = LocalTime.of(hour, minute, 0)
-    var candidate: ZonedDateTime = ZonedDateTime.of(prayerDate, selectedTime, zone)
+    var candidate: ZonedDateTime = ZonedDateTime.of(prayedDate, selectedTime, zone)
 
     val windowStart = windowStartIso?.let { parseInstantOrNull(it) }
     val windowEnd = windowEndIso?.let { parseInstantOrNull(it) }
@@ -40,7 +43,7 @@ fun buildPrayedAtIso(
         val secondsEarly = leadDuration.seconds
         if (secondsEarly in 1..59) {
             candidate = ZonedDateTime.ofInstant(windowStart, zone)
-        } else {
+        } else if (!prayedDate.isAfter(prayerDate)) {
             val nextDayCandidate = ZonedDateTime.of(prayerDate.plusDays(1), selectedTime, zone)
             val nextDayInstant = nextDayCandidate.toInstant()
             val insidePostMidnightWindow = windowEnd != null &&
@@ -66,6 +69,7 @@ enum class PrayerTimeClassification {
     ON_TIME,
     LATE_SAME_DAY,
     LATE_SAME_DAY_NEXT_MORNING,
+    LATER_DAY,
     BEFORE_WINDOW,
     IN_FUTURE
 }
@@ -97,11 +101,38 @@ fun classifyPrayedAtIso(
     }
     val localDate = ZonedDateTime.ofInstant(instant, zone).toLocalDate()
     val dayEnd = dayEndIso?.let { parseInstantOrNull(it) }
-    val rolledToNextMorning = localDate.isAfter(prayerDate) && (dayEnd == null || instant.isBefore(dayEnd))
-    return if (rolledToNextMorning) {
+    if (dayEnd != null && !instant.isBefore(dayEnd)) {
+        return PrayerTimeClassification.LATER_DAY
+    }
+    if (dayEnd == null && localDate.isAfter(prayerDate)) {
+        return PrayerTimeClassification.LATER_DAY
+    }
+    return if (localDate.isAfter(prayerDate)) {
         PrayerTimeClassification.LATE_SAME_DAY_NEXT_MORNING
     } else {
         PrayerTimeClassification.LATE_SAME_DAY
+    }
+}
+
+/**
+ * Resolves the initial prayed date for the prayer time picker dialog:
+ *  - Unlogged prayers (or unparseable timestamps) default to [prayerDate].
+ *  - Existing logs preserve their local date in [zone], clamped to `[prayerDate, maxOf(prayerDate, todayInZone)]`.
+ */
+fun resolveInitialPrayedDate(
+    prayerDate: LocalDate,
+    existingPrayedAtIso: String?,
+    zone: ZoneId,
+    todayInZone: LocalDate
+): LocalDate {
+    if (existingPrayedAtIso.isNullOrBlank()) return prayerDate
+    val instant = parseInstantOrNull(existingPrayedAtIso) ?: return prayerDate
+    val loggedDate = ZonedDateTime.ofInstant(instant, zone).toLocalDate()
+    val maxDate = if (todayInZone.isAfter(prayerDate)) todayInZone else prayerDate
+    return when {
+        loggedDate.isBefore(prayerDate) -> prayerDate
+        loggedDate.isAfter(maxDate) -> maxDate
+        else -> loggedDate
     }
 }
 

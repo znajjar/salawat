@@ -11,27 +11,34 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,11 +70,13 @@ import com.salawat.app.util.buildPrayedAtIso
 import com.salawat.app.util.classifyPrayedAtIso
 import com.salawat.app.util.formatInstantTime
 import com.salawat.app.util.parseIsoInstantOrNull
+import com.salawat.app.util.resolveInitialPrayedDate
 import com.salawat.app.util.resolvePrayerLogTimingStatus
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -80,7 +89,7 @@ fun TodayPrayersScreen(
     onSelectDate: (LocalDate) -> Unit = {},
     onRefresh: () -> Unit,
     onPrayedNow: (PrayerName) -> Unit,
-    onLogAtTime: (PrayerName, Int, Int) -> Unit,
+    onLogAtTime: (PrayerName, LocalDate, Int, Int) -> Unit,
     onDeleteLog: (String) -> Unit,
     onSaveMyLocation: (
         lat: Double,
@@ -279,15 +288,15 @@ fun TodayPrayersScreen(
             PrayerTimePickerDialog(
                 item = target,
                 prayerDate = state.selectedDate,
+                todayInZone = todayInZone,
                 dayEndIso = dayEndIso,
                 zoneId = zoneId,
                 now = now,
                 use24Hour = use24Hour,
-                isPastDay = !isToday && !isActivePrayerDay && !isFutureDate,
                 onDismiss = { pickerTarget = null },
-                onConfirm = { hour, minute ->
+                onConfirm = { prayedDate, hour, minute ->
                     pickerTarget = null
-                    onLogAtTime(target.prayer, hour, minute)
+                    onLogAtTime(target.prayer, prayedDate, hour, minute)
                 }
             )
         }
@@ -665,19 +674,20 @@ private fun PrayerCard(
 private fun PrayerTimePickerDialog(
     item: PrayerScheduleItem,
     prayerDate: LocalDate,
+    todayInZone: LocalDate,
     dayEndIso: String?,
     zoneId: ZoneId,
     now: Instant,
     use24Hour: Boolean,
-    isPastDay: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (Int, Int) -> Unit
+    onConfirm: (LocalDate, Int, Int) -> Unit
 ) {
     val initialTime = remember(item, zoneId) {
         val refIso = item.log?.prayedAt ?: item.windowStart
-        try {
-            ZonedDateTime.ofInstant(Instant.parse(refIso), zoneId).toLocalTime()
-        } catch (_: Exception) {
+        val instant = parseIsoInstantOrNull(refIso)
+        if (instant != null) {
+            ZonedDateTime.ofInstant(instant, zoneId).toLocalTime()
+        } else {
             ZonedDateTime.now(zoneId).toLocalTime()
         }
     }
@@ -686,8 +696,24 @@ private fun PrayerTimePickerDialog(
         initialMinute = initialTime.minute,
         is24Hour = use24Hour
     )
+    var selectedPrayedDate by remember(item, prayerDate, zoneId, todayInZone) {
+        mutableStateOf(
+            resolveInitialPrayedDate(
+                prayerDate = prayerDate,
+                existingPrayedAtIso = item.log?.prayedAt,
+                zone = zoneId,
+                todayInZone = todayInZone
+            )
+        )
+    }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    val canPickDate = prayerDate.isBefore(todayInZone) || selectedPrayedDate != prayerDate
+    val maxSelectableDate = if (todayInZone.isAfter(prayerDate)) todayInZone else prayerDate
+
     val previewIso = remember(
         prayerDate,
+        selectedPrayedDate,
         pickerState.hour,
         pickerState.minute,
         zoneId,
@@ -704,7 +730,8 @@ private fun PrayerTimePickerDialog(
             windowStartIso = item.windowStart,
             windowEndIso = item.windowEnd,
             dayEndIso = dayEndIso,
-            now = now
+            now = now,
+            prayedDate = selectedPrayedDate
         )
     }
     val classification = remember(previewIso, prayerDate, zoneId, item.windowStart, item.windowEnd, dayEndIso, now) {
@@ -717,6 +744,11 @@ private fun PrayerTimePickerDialog(
             dayEndIso = dayEndIso,
             now = now
         )
+    }
+    val resolvedLocalDate = remember(previewIso, zoneId, selectedPrayedDate) {
+        parseIsoInstantOrNull(previewIso)
+            ?.let { ZonedDateTime.ofInstant(it, zoneId).toLocalDate() }
+            ?: selectedPrayedDate
     }
     val (statusLabel, statusBg, statusFg) = when (classification) {
         PrayerTimeClassification.ON_TIME -> Triple(
@@ -734,6 +766,11 @@ private fun PrayerTimePickerDialog(
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer
         )
+        PrayerTimeClassification.LATER_DAY -> Triple(
+            "Later day · ${resolvedLocalDate.format(DateTimeFormatter.ofPattern("MMM d"))}",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
         PrayerTimeClassification.BEFORE_WINDOW -> Triple(
             "Before prayer window",
             MaterialTheme.colorScheme.errorContainer,
@@ -745,16 +782,112 @@ private fun PrayerTimePickerDialog(
             MaterialTheme.colorScheme.onErrorContainer
         )
     }
+    val canSave = classification != PrayerTimeClassification.BEFORE_WINDOW &&
+        classification != PrayerTimeClassification.IN_FUTURE
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("When did you pray ${item.prayer.label}?") },
         text = {
             Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (canPickDate) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(
+                                    onClickLabel = "Change prayed date",
+                                    onClick = { showDatePicker = true }
+                                ),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DateRange,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Date prayed",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = selectedPrayedDate.format(
+                                            DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "Change",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = selectedPrayedDate == prayerDate,
+                                onClick = { selectedPrayedDate = prayerDate },
+                                label = {
+                                    Text(
+                                        text = "Prayer day (${prayerDate.format(DateTimeFormatter.ofPattern("MMM d"))})",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                            if (todayInZone.isAfter(prayerDate)) {
+                                FilterChip(
+                                    selected = selectedPrayedDate == todayInZone,
+                                    onClick = { selectedPrayedDate = todayInZone },
+                                    label = {
+                                        Text(
+                                            text = "Today",
+                                            maxLines = 1
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 TimePicker(state = pickerState)
+
                 Surface(
                     color = statusBg,
                     shape = MaterialTheme.shapes.small
@@ -768,9 +901,9 @@ private fun PrayerTimePickerDialog(
                     )
                 }
                 Text(
-                    text = if (isPastDay) {
-                        val dateLabel = prayerDate.format(DateTimeFormatter.ofPattern("MMM d"))
-                        "Logs time on $dateLabel (or before next Fajr). Made up today? Use Made Up Now."
+                    text = if (canPickDate) {
+                        val dateLabel = resolvedLocalDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+                        "Logging on $dateLabel • ${zoneId.id}"
                     } else {
                         "Timezone: ${zoneId.id}"
                     },
@@ -780,7 +913,10 @@ private fun PrayerTimePickerDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(pickerState.hour, pickerState.minute) }) {
+            Button(
+                onClick = { onConfirm(selectedPrayedDate, pickerState.hour, pickerState.minute) },
+                enabled = canSave
+            ) {
                 Text("Save")
             }
         },
@@ -790,4 +926,60 @@ private fun PrayerTimePickerDialog(
             }
         }
     )
+
+    if (showDatePicker) {
+        val minUtcMillis = remember(prayerDate) {
+            prayerDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val maxUtcMillis = remember(maxSelectableDate) {
+            maxSelectableDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val initialUtcMillis = remember(selectedPrayedDate) {
+            selectedPrayedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialUtcMillis,
+            yearRange = prayerDate.year..maxSelectableDate.year,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                    return utcTimeMillis in minUtcMillis..maxUtcMillis
+                }
+
+                override fun isSelectableYear(year: Int): Boolean {
+                    return year in prayerDate.year..maxSelectableDate.year
+                }
+            }
+        )
+
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pickedMillis = datePickerState.selectedDateMillis
+                        if (pickedMillis != null) {
+                            val pickedDate = Instant.ofEpochMilli(pickedMillis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                            selectedPrayedDate = when {
+                                pickedDate.isBefore(prayerDate) -> prayerDate
+                                pickedDate.isAfter(maxSelectableDate) -> maxSelectableDate
+                                else -> pickedDate
+                            }
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text("OK")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }

@@ -27,14 +27,17 @@ import {
   formatDateHeading,
   formatElapsedAfterStart,
   formatHourMinute,
+  formatShortMonthDay,
   formatTimeInTimezone,
   formatTimeUntilIso,
   getActivePrayerWindow,
+  getDateInTimezone,
   getTimePartsInTimezone,
   getTodayInTimezone,
   hour12To24,
   hour24To12,
   isFuturePrayer,
+  resolveInitialPrayedDate,
 } from '../lib/prayerTime';
 import {
   DEFAULT_CITY,
@@ -637,13 +640,15 @@ export const TodayPrayersScreen: React.FC = () => {
           item={pickerTarget}
           dayEndIso={dayEndIso}
           prayerDate={selectedDate}
+          todayInTz={todayInTz}
+          nowMs={nowMs}
           timezone={effectiveTz}
           use24Hour={use24Hour}
           canUseNow={canPrayNow}
           isLoading={isLoading}
           onClose={() => setPickerTarget(null)}
-          onConfirm={async (hour, minute) => {
-            const ok = await logPrayerAtLocalTime(pickerTarget.prayer, hour, minute);
+          onConfirm={async (hour, minute, prayedDate) => {
+            const ok = await logPrayerAtLocalTime(pickerTarget.prayer, hour, minute, prayedDate);
             if (ok) setPickerTarget(null);
           }}
         />
@@ -1052,6 +1057,11 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
     return !Number.isNaN(prayedMs) && !Number.isNaN(dayEndMs) && prayedMs >= dayEndMs;
   }, [dayEndIso, log]);
 
+  const prayedLocalDate = useMemo(
+    () => (log && isLaterDayLog ? getDateInTimezone(log.prayed_at, timezone) : null),
+    [isLaterDayLog, log, timezone]
+  );
+
   const classes = [
     'prayer-card',
     log ? 'prayer-card-logged' : '',
@@ -1126,7 +1136,9 @@ const PrayerCard: React.FC<PrayerCardProps> = ({
             }}
           >
             {isLaterDayLog
-              ? `Made up later · ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)}`
+              ? prayedLocalDate
+                ? `Made up ${formatShortMonthDay(prayedLocalDate)} at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)}`
+                : `Made up later · ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)}`
               : log.is_late
                 ? `Logged at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)} (Late)`
                 : `Prayed at ${formatTimeInTimezone(log.prayed_at, timezone, use24Hour)}${
@@ -1223,18 +1235,22 @@ interface PrayerTimePickerSheetProps {
   item: PrayerWindowDto;
   dayEndIso: string | null;
   prayerDate: string;
+  todayInTz: string;
+  nowMs: number;
   timezone: string;
   use24Hour: boolean;
   canUseNow: boolean;
   isLoading: boolean;
   onClose: () => void;
-  onConfirm: (hour: number, minute: number) => Promise<void>;
+  onConfirm: (hour: number, minute: number, prayedDate: string) => Promise<void>;
 }
 
 const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
   item,
   dayEndIso,
   prayerDate,
+  todayInTz,
+  nowMs,
   timezone,
   use24Hour,
   canUseNow,
@@ -1246,14 +1262,26 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
     () => getTimePartsInTimezone(item.log?.prayed_at ?? item.window_start, timezone),
     [item.log?.prayed_at, item.window_start, timezone]
   );
+  const initialPrayedDate = useMemo(
+    () => resolveInitialPrayedDate(prayerDate, item.log?.prayed_at, timezone, todayInTz),
+    [item.log?.prayed_at, prayerDate, timezone, todayInTz]
+  );
 
   const [hour, setHour] = useState<number>(initial.hour);
   const [minute, setMinute] = useState<number>(initial.minute);
+  const [prayedDate, setPrayedDate] = useState<string>(initialPrayedDate);
 
   useEffect(() => {
     setHour(initial.hour);
     setMinute(initial.minute);
   }, [initial.hour, initial.minute]);
+
+  useEffect(() => {
+    setPrayedDate(initialPrayedDate);
+  }, [initialPrayedDate]);
+
+  const maxSelectableDate = todayInTz > prayerDate ? todayInTz : prayerDate;
+  const canPickDate = prayerDate < todayInTz || prayedDate !== prayerDate;
 
   const startLocal = formatTimeInTimezone(item.window_start, timezone, use24Hour);
   const endLocal = formatTimeInTimezone(item.window_end, timezone, use24Hour);
@@ -1268,20 +1296,23 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
 
   const setToWindowStart = () => {
     const startParts = getTimePartsInTimezone(item.window_start, timezone);
+    setPrayedDate(prayerDate);
     setHour(startParts.hour);
     setMinute(startParts.minute);
   };
 
   const setToNow = () => {
     const nowParts = getTimePartsInTimezone(new Date().toISOString(), timezone);
+    setPrayedDate(todayInTz);
     setHour(nowParts.hour);
     setMinute(nowParts.minute);
   };
 
-  // Group-agnostic live timing feedback for the selected time
+  // Group-agnostic live timing feedback for the selected date & time
   const timing = useMemo(() => {
     const candidateIso = buildPrayedAtIso({
       prayerDate,
+      prayedDate,
       hour,
       minute,
       timezone,
@@ -1289,8 +1320,17 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
       windowEndIso: item.window_end,
       dayEndIso,
     });
-    return evaluatePrayerLogTiming(candidateIso, item.window_start, item.window_end, dayEndIso);
-  }, [dayEndIso, hour, item.window_end, item.window_start, minute, prayerDate, timezone]);
+    return evaluatePrayerLogTiming(
+      candidateIso,
+      item.window_start,
+      item.window_end,
+      dayEndIso,
+      nowMs,
+      { prayerDate, timezone }
+    );
+  }, [dayEndIso, hour, item.window_end, item.window_start, minute, nowMs, prayedDate, prayerDate, timezone]);
+
+  const isInvalidSelection = timing?.kind === 'early' || timing?.kind === 'future';
 
   return (
     <SheetModal
@@ -1306,8 +1346,8 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
           <button
             type="button"
             className="btn btn-primary btn-pill"
-            disabled={isLoading}
-            onClick={() => void onConfirm(hour, minute)}
+            disabled={isLoading || isInvalidSelection}
+            onClick={() => void onConfirm(hour, minute, prayedDate)}
           >
             {isLoading ? <span className="spinner spinner-sm" /> : null}
             Save
@@ -1317,6 +1357,9 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div className="time-picker-display">
+          {canPickDate && (
+            <div className="time-picker-date-readout">{formatDateHeading(prayedDate)}</div>
+          )}
           <div className="time-picker-readout" aria-live="polite">
             {formatHourMinute(hour, minute, use24Hour)}
           </div>
@@ -1327,21 +1370,58 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
                   ? 'badge-primary'
                   : timing.kind === 'late'
                     ? 'badge-secondary'
-                    : ''
+                    : 'badge-later-day'
               }`}
-              style={
-                timing.kind === 'early'
-                  ? {
-                      background: 'var(--color-error-container)',
-                      color: 'var(--color-on-error-container)',
-                    }
-                  : undefined
-              }
             >
               {timing.label}
             </span>
           )}
         </div>
+
+        {canPickDate && (
+          <div className="time-picker-date-section">
+            <label className="field">
+              <span className="field-label time-picker-date-label">
+                <Calendar size={14} aria-hidden="true" />
+                <span>Date prayed</span>
+              </span>
+              <input
+                type="date"
+                className="input font-mono"
+                min={prayerDate}
+                max={maxSelectableDate}
+                value={prayedDate}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) return;
+                  if (val < prayerDate) setPrayedDate(prayerDate);
+                  else if (val > maxSelectableDate) setPrayedDate(maxSelectableDate);
+                  else setPrayedDate(val);
+                }}
+                aria-label="Date prayed"
+              />
+            </label>
+
+            <div className="time-date-quick-pills">
+              <button
+                type="button"
+                className={`chip time-date-chip ${prayedDate === prayerDate ? 'chip-selected' : ''}`}
+                onClick={() => setPrayedDate(prayerDate)}
+              >
+                Prayer Day ({formatShortMonthDay(prayerDate)})
+              </button>
+              {todayInTz > prayerDate && (
+                <button
+                  type="button"
+                  className={`chip time-date-chip ${prayedDate === todayInTz ? 'chip-selected' : ''}`}
+                  onClick={() => setPrayedDate(todayInTz)}
+                >
+                  Today ({formatShortMonthDay(todayInTz)})
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className={`time-picker-selects ${use24Hour ? '' : 'time-picker-selects-12h'}`.trim()}>
           {use24Hour ? (
@@ -1426,7 +1506,7 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
           <button type="button" className="chip" onClick={setToWindowStart}>
             Window Start ({startLocal})
           </button>
-          {canUseNow && (
+          {(canUseNow || canPickDate) && (
             <button type="button" className="chip" onClick={setToNow}>
               Now
             </button>
@@ -1434,7 +1514,16 @@ const PrayerTimePickerSheet: React.FC<PrayerTimePickerSheetProps> = ({
         </div>
 
         <div className="field-hint" style={{ textAlign: 'center' }}>
-          Timezone: <span className="font-mono">{timezone}</span>
+          {canPickDate ? (
+            <>
+              Date: <span className="font-mono">{formatDateHeading(prayedDate)}</span> ·{' '}
+              <span className="font-mono">{timezone}</span>
+            </>
+          ) : (
+            <>
+              Timezone: <span className="font-mono">{timezone}</span>
+            </>
+          )}
         </div>
       </div>
     </SheetModal>
