@@ -583,7 +583,8 @@ fun DayLandscapeBanner(
     use24Hour: Boolean = true,
     isToday: Boolean = true,
     selectedDate: LocalDate? = null,
-    topRightContent: (@Composable () -> Unit)? = null
+    topRightContent: (@Composable () -> Unit)? = null,
+    rightCenterContent: (@Composable () -> Unit)? = null
 ) {
     val anchors = remember(prayers, zoneId) {
         DayLandscapeEngine.extractPrayerAnchors(prayers, zoneId)
@@ -629,48 +630,50 @@ fun DayLandscapeBanner(
                 showScrim = true
             )
 
+            val hasRightColumn = topRightContent != null ||
+                rightCenterContent != null ||
+                !bannerInfo.countdownText.isNullOrBlank() ||
+                !bannerInfo.periodText.isNullOrBlank()
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 18.dp, vertical = 15.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column {
-                        Text(
-                            text = if (isToday) "TODAY'S PRAYERS" else "DAILY PRAYERS",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
-                                shadow = textShadow
-                            ),
-                            color = Color.White.copy(alpha = 0.86f)
-                        )
-                        Text(
-                            text = "$completedCount / 5",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                shadow = textShadow
-                            ),
-                            color = Color.White
-                        )
-                    }
-
-                    topRightContent?.invoke()
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Bottom
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Column {
+                            Text(
+                                text = if (isToday) "TODAY'S PRAYERS" else "DAILY PRAYERS",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    shadow = textShadow
+                                ),
+                                color = Color.White.copy(alpha = 0.86f)
+                            )
+                            Text(
+                                text = "$completedCount / 5",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    shadow = textShadow
+                                ),
+                                color = Color.White
+                            )
+                        }
+
                         Row(
-                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -691,87 +694,106 @@ fun DayLandscapeBanner(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
 
-                        if (!bannerInfo.countdownText.isNullOrBlank() || !bannerInfo.periodText.isNullOrBlank()) {
-                            Column(
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    if (hasRightColumn) {
+                        Column(
+                            modifier = Modifier.fillMaxHeight(),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterEnd
                             ) {
-                                bannerInfo.countdownText?.let { countdown ->
-                                    BannerAccentPill(
-                                        text = countdown,
-                                        accentDotColor = accentDotColor
-                                    )
+                                if (topRightContent != null) {
+                                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                                        topRightContent()
+                                    }
                                 }
-                                bannerInfo.periodText?.let { period ->
-                                    Text(
-                                        text = period,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.SemiBold,
-                                            shadow = textShadow
-                                        ),
-                                        color = Color.White.copy(alpha = 0.94f),
-                                        maxLines = 1
-                                    )
+                                rightCenterContent?.invoke()
+                            }
+
+                            if (!bannerInfo.countdownText.isNullOrBlank() || !bannerInfo.periodText.isNullOrBlank()) {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    bannerInfo.countdownText?.let { countdown ->
+                                        BannerAccentPill(
+                                            text = countdown,
+                                            accentDotColor = accentDotColor
+                                        )
+                                    }
+                                    bannerInfo.periodText?.let { period ->
+                                        Text(
+                                            text = period,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.SemiBold,
+                                                shadow = textShadow
+                                            ),
+                                            color = Color.White.copy(alpha = 0.94f),
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                progressBarRangeInfo = ProgressBarRangeInfo(
-                                    current = overallProgress,
-                                    range = 0f..1f
-                                )
-                            },
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        repeat(5) { idx ->
-                            val targetFill = bannerInfo.segmentProgresses
-                                .getOrElse(idx) { 0f }
-                                .coerceIn(0f, 1f)
-                            val animatedFill by animateFloatAsState(
-                                targetValue = targetFill,
-                                animationSpec = tween(durationMillis = 450),
-                                label = "prayerSegmentProgress_$idx"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            progressBarRangeInfo = ProgressBarRangeInfo(
+                                current = overallProgress,
+                                range = 0f..1f
                             )
-                            val isActiveSegment = bannerInfo.activeSegmentIndex == idx
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color.White.copy(alpha = 0.26f))
-                            ) {
-                                if (animatedFill > 0f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(fraction = animatedFill)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(
-                                                if (isActiveSegment) {
-                                                    Brush.horizontalGradient(
-                                                        colors = listOf(
-                                                            accentDotColor.copy(alpha = 0.96f),
-                                                            Color.White.copy(alpha = 0.98f)
-                                                        )
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    repeat(5) { idx ->
+                        val targetFill = bannerInfo.segmentProgresses
+                            .getOrElse(idx) { 0f }
+                            .coerceIn(0f, 1f)
+                        val animatedFill by animateFloatAsState(
+                            targetValue = targetFill,
+                            animationSpec = tween(durationMillis = 450),
+                            label = "prayerSegmentProgress_$idx"
+                        )
+                        val isActiveSegment = bannerInfo.activeSegmentIndex == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.26f))
+                        ) {
+                            if (animatedFill > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(fraction = animatedFill)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (isActiveSegment) {
+                                                Brush.horizontalGradient(
+                                                    colors = listOf(
+                                                        accentDotColor.copy(alpha = 0.96f),
+                                                        Color.White.copy(alpha = 0.98f)
                                                     )
-                                                } else {
-                                                    Brush.horizontalGradient(
-                                                        colors = listOf(
-                                                            Color.White.copy(alpha = 0.92f),
-                                                            Color.White.copy(alpha = 0.92f)
-                                                        )
+                                                )
+                                            } else {
+                                                Brush.horizontalGradient(
+                                                    colors = listOf(
+                                                        Color.White.copy(alpha = 0.92f),
+                                                        Color.White.copy(alpha = 0.92f)
                                                     )
-                                                }
-                                            )
-                                    )
-                                }
+                                                )
+                                            }
+                                        )
+                                )
                             }
                         }
                     }

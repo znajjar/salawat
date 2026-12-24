@@ -21,9 +21,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.StandardCharsets
@@ -348,5 +350,63 @@ class TokenUtilsTest {
         assertEquals("https://idp-b.example.com", usedIssuer)
         assertEquals(serverBConfig, store.getCachedAuthConfig("https://api-b.example.com"))
         assertNull(store.getCachedAuthConfig("https://api-a.example.com"))
+    }
+
+    @Test
+    fun tokenManagerForwardsWorkerHttpClientToConfigFetchAndProviderRefresh() = runBlocking {
+        val now = 2_000_000_000L
+        val oldJwt = buildUnsignedJwt("""{"sub":"u1","exp":${(now - 5_000L) / 1000L}}""")
+        val newJwt = buildUnsignedJwt("""{"sub":"u1","exp":${(now + 900_000L) / 1000L}}""")
+        val workerClient = OkHttpClient.Builder().build()
+
+        val store = InMemoryTokenStore().apply {
+            authToken = oldJwt
+            refreshToken = "rt-old"
+            tokenExpiresAtMillis = now - 5_000L
+            authProviderMode = AUTH_MODE_OIDC
+            cachedAuthConfig = null
+        }
+
+        var configClientSeen: OkHttpClient? = null
+        var refreshClientSeen: OkHttpClient? = null
+        val fakeProvider = object : AuthProvider {
+            override val mode: String = AUTH_MODE_OIDC
+            override suspend fun refreshTokens(
+                config: AuthConfig,
+                refreshToken: String,
+                httpClient: OkHttpClient?
+            ): AuthRefreshResult {
+                refreshClientSeen = httpClient
+                return AuthRefreshResult.Refreshed(
+                    AuthTokens(
+                        accessToken = newJwt,
+                        refreshToken = "rt-new",
+                        expiresAtMillis = now + 900_000L,
+                        providerMode = AUTH_MODE_OIDC
+                    )
+                )
+            }
+        }
+
+        val manager = TokenManager(
+            store = store,
+            registry = AuthProviderRegistry(listOf(fakeProvider)),
+            configFetcherWithClient = { _, client ->
+                configClientSeen = client
+                oidcConfig()
+            },
+            clockMillis = { now }
+        )
+
+        val refreshedToken = manager.getValidAccessToken(
+            baseUrl = "https://api.example.com",
+            fallbackToken = oldJwt,
+            httpClient = workerClient
+        )
+
+        assertEquals(newJwt, refreshedToken)
+        assertSame(workerClient, configClientSeen)
+        assertSame(workerClient, refreshClientSeen)
+        assertEquals("rt-new", store.refreshToken)
     }
 }

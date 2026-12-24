@@ -150,7 +150,14 @@ class ExternalOidcAuthProvider(
     override suspend fun refreshTokens(
         config: AuthConfig,
         refreshToken: String
+    ): AuthRefreshResult = refreshTokens(config, refreshToken, httpClient = null)
+
+    override suspend fun refreshTokens(
+        config: AuthConfig,
+        refreshToken: String,
+        httpClient: OkHttpClient?
     ): AuthRefreshResult = withContext(Dispatchers.IO) {
+        val effectiveClient = httpClient ?: client
         val refreshUrl = config.effectiveRefreshUrl ?: return@withContext AuthRefreshResult.NotRefreshable
         val clientId = config.clients.android
 
@@ -177,7 +184,7 @@ class ExternalOidcAuthProvider(
             .build()
 
         try {
-            client.newCall(request).execute().use { response ->
+            effectiveClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (response.isSuccessful) {
                     return@withContext try {

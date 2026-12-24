@@ -1,19 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="40dp"
-    android:height="40dp"
-    android:viewportWidth="40"
-    android:viewportHeight="40">
+    android:width="66dp"
+    android:height="66dp"
+    android:viewportWidth="66"
+    android:viewportHeight="66">
+    <!-- Subtle baked shadow fallback for widget picker preview -->
     <path
-        android:fillColor="#7A081613"
-        android:pathData="M20,2 A18,18 0 1,1 19.99,2 Z"
-        android:strokeWidth="1.5"
-        android:strokeColor="#80FFFFFF" />
+        android:fillColor="#2E001C16"
+        android:pathData="M24,6.5 L42,6.5 A18,18 0 0,1 60,24.5 L60,42.5 A18,18 0 0,1 42,60.5 L24,60.5 A18,18 0 0,1 6,42.5 L6,24.5 A18,18 0 0,1 24,6.5 Z" />
+    <!-- Option 1 M3 Medium Tonal Squircle FAB (54dp x 54dp, 18dp corner radius) -->
+    <path
+        android:fillColor="#FFA6F2DC"
+        android:pathData="M24,4 L42,4 A18,18 0 0,1 60,22 L60,40 A18,18 0 0,1 42,58 L24,58 A18,18 0 0,1 6,40 L6,22 A18,18 0 0,1 24,4 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#4DFFFFFF" />
+    <!-- Deep pine-teal checkmark -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M13.5,20.5 L18.0,25.0 L27.0,15.5"
-        android:strokeWidth="2.4"
-        android:strokeColor="#FFFFFFFF"
+        android:pathData="M23.5,31.5 L30.0,38.0 L42.8,24.4"
+        android:strokeWidth="3.3"
+        android:strokeColor="#FF00382D"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
 </vector>

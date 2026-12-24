@@ -59,6 +59,7 @@ import com.salawat.app.util.coerceActiveTab
 import com.salawat.app.util.filterCompetingMembers
 import com.salawat.app.util.isPureSpectator
 import com.salawat.app.util.syncGroupsWithDetail
+import com.salawat.app.widget.BackgroundWorkCoordinator
 import com.salawat.app.widget.DayLandscapeWidgetUpdater
 import com.salawat.app.widget.PrayerRowWidgetUpdater
 import kotlinx.coroutines.CancellationException
@@ -845,6 +846,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         val appContext = getApplication<Application>()
         if (nowPure && !wasPure) {
             PrayerReminderScheduler.cancelAll(appContext)
+            BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
             PrayerRowWidgetUpdater.updateAll(appContext)
             DayLandscapeWidgetUpdater.updateAll(appContext)
         } else if (!nowPure && wasPure) {
@@ -1053,6 +1055,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             val appContext = getApplication<Application>()
             if (pureSpectator) {
                 PrayerReminderScheduler.cancelAll(appContext)
+                BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
                 PrayerRowWidgetUpdater.updateAll(appContext)
                 DayLandscapeWidgetUpdater.updateAll(appContext)
             } else {
@@ -1075,10 +1078,12 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             throw e
         } catch (e: ApiException) {
             if (e.statusCode == 401) {
-                PrayerReminderScheduler.cancelAll(getApplication())
+                val appContext = getApplication<Application>()
+                PrayerReminderScheduler.cancelAll(appContext)
+                BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
                 store.clearAuth()
-                PrayerRowWidgetUpdater.updateAll(getApplication())
-                DayLandscapeWidgetUpdater.updateAll(getApplication())
+                PrayerRowWidgetUpdater.updateAll(appContext)
+                DayLandscapeWidgetUpdater.updateAll(appContext)
                 val pendingCode = store.pendingInviteCode?.takeIf { it.isNotBlank() }
                 _uiState.update {
                     it.copy(
@@ -1119,6 +1124,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         prayerLogsJob?.cancel()
         val appContext = getApplication<Application>()
         PrayerReminderScheduler.cancelAll(appContext)
+        BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
         _uiState.update { state ->
             SalawatUiState(
                 serverUrl = state.serverUrl,
@@ -1535,6 +1541,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         val appContext = getApplication<Application>()
         if (pureSpectator) {
             PrayerReminderScheduler.cancelAll(appContext)
+            BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
             PrayerRowWidgetUpdater.updateAll(appContext)
             DayLandscapeWidgetUpdater.updateAll(appContext)
         } else {
@@ -1560,7 +1567,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         val providerMode = store.authProviderMode
         val baseUrl = _uiState.value.serverUrl
         val authConfig = _uiState.value.serverConfig?.auth ?: store.getCachedAuthConfig(baseUrl)
-        PrayerReminderScheduler.cancelAll(getApplication())
+        val appContext = getApplication<Application>()
+        PrayerReminderScheduler.cancelAll(appContext)
+        BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
         store.clearAuth()
         _uiState.update {
             SalawatUiState(

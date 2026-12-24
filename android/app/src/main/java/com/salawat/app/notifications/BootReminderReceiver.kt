@@ -7,6 +7,7 @@ import com.salawat.app.auth.TokenManager
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
 import com.salawat.app.update.AppUpdater
+import com.salawat.app.widget.BackgroundWorkCoordinator
 import com.salawat.app.widget.DayLandscapeWidgetUpdater
 import com.salawat.app.widget.PrayerRowWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +44,7 @@ class BootReminderReceiver : BroadcastReceiver() {
 
         if (store.isPureSpectator) {
             PrayerReminderScheduler.cancelAll(appContext)
+            BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
             return
         }
 

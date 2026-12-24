@@ -1,12 +1,21 @@
 package com.salawat.app
 
+import com.salawat.app.data.ApiException
 import com.salawat.app.data.DailySchedule
 import com.salawat.app.data.PrayerLog
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
 import com.salawat.app.data.UpcomingSchedule
+import com.salawat.app.widget.BackgroundWorkCoordinator
 import com.salawat.app.widget.DayLandscapeBitmapRenderer
 import com.salawat.app.widget.DayLandscapeWidgetStateResolver
+import com.salawat.app.widget.executeWithBackgroundRetry
+import com.salawat.app.widget.formatWidgetLogErrorMessage
+import com.salawat.app.widget.isRetryableBackgroundFailure
+import com.salawat.app.widget.resolveBackgroundPrayedAtIso
+import com.salawat.app.widget.shouldRescheduleRemindersAfterBackgroundWork
+import com.salawat.app.widget.shouldSkipBackgroundWork
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,8 +23,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 import javax.xml.parsers.DocumentBuilderFactory
 
 class DayLandscapeWidgetTest {
@@ -367,6 +379,196 @@ class DayLandscapeWidgetTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun widgetCheckButtonMatchesM3TonalSquircleSpecAndPlacement() {
+        val factory = DocumentBuilderFactory.newInstance()
+
+        // 1. Live widget layout: 66dp shadow-padded canvas (54dp squircle), top|end clear above minaret
+        val liveDoc = factory.newDocumentBuilder().parse(File("src/main/res/layout/widget_day_landscape.xml"))
+        val liveImages = liveDoc.getElementsByTagName("ImageView")
+        var foundCheckBtn = false
+        for (i in 0 until liveImages.length) {
+            val attrs = liveImages.item(i).attributes
+            if (attrs.getNamedItem("android:id")?.nodeValue == "@+id/landscape_log_check_btn") {
+                foundCheckBtn = true
+                assertEquals("66dp", attrs.getNamedItem("android:layout_width")?.nodeValue)
+                assertEquals("66dp", attrs.getNamedItem("android:layout_height")?.nodeValue)
+                assertEquals("top|end", attrs.getNamedItem("android:layout_gravity")?.nodeValue)
+            }
+        }
+        assertTrue("Expected landscape_log_check_btn in widget_day_landscape.xml", foundCheckBtn)
+
+        // 2. Preview widget layout: matching 66dp top|end M3 Tonal Squircle button
+        val previewDoc = factory.newDocumentBuilder().parse(File("src/main/res/layout/widget_day_landscape_preview.xml"))
+        val previewImages = previewDoc.getElementsByTagName("ImageView")
+        var foundPreviewBtn = false
+        for (i in 0 until previewImages.length) {
+            val attrs = previewImages.item(i).attributes
+            if (attrs.getNamedItem("android:src")?.nodeValue == "@drawable/widget_landscape_check_btn_idle") {
+                foundPreviewBtn = true
+                assertEquals("66dp", attrs.getNamedItem("android:layout_width")?.nodeValue)
+                assertEquals("66dp", attrs.getNamedItem("android:layout_height")?.nodeValue)
+                assertEquals("top|end", attrs.getNamedItem("android:layout_gravity")?.nodeValue)
+            }
+        }
+        assertTrue("Expected M3 tonal squircle check button in widget_day_landscape_preview.xml", foundPreviewBtn)
+
+        // 3. Idle & confirmed drawables: 66dp shadow-padded squircle vectors with M3 tonal colors
+        val expectedSpecs = mapOf(
+            "src/main/res/drawable/widget_landscape_check_btn_idle.xml" to ("#FFA6F2DC" to "#FF00382D"),
+            "src/main/res/drawable/widget_landscape_check_btn_confirmed.xml" to ("#FF0F8C78" to "#FFFFFFFF")
+        )
+        for ((path, expectedColors) in expectedSpecs) {
+            val (expectedFill, expectedCheckStroke) = expectedColors
+            val doc = factory.newDocumentBuilder().parse(File(path))
+            val rootAttrs = doc.documentElement.attributes
+            assertEquals("66dp", rootAttrs.getNamedItem("android:width")?.nodeValue)
+            assertEquals("66dp", rootAttrs.getNamedItem("android:height")?.nodeValue)
+            assertEquals("66", rootAttrs.getNamedItem("android:viewportWidth")?.nodeValue)
+            assertEquals("66", rootAttrs.getNamedItem("android:viewportHeight")?.nodeValue)
+
+            val paths = doc.getElementsByTagName("path")
+            assertEquals(3, paths.length)
+            assertEquals(expectedFill, paths.item(1).attributes.getNamedItem("android:fillColor")?.nodeValue)
+            assertEquals(expectedCheckStroke, paths.item(2).attributes.getNamedItem("android:strokeColor")?.nodeValue)
+        }
+
+        // 4. Countdown pill stroke softened to #26FFFFFF
+        val pillDoc = factory.newDocumentBuilder().parse(File("src/main/res/drawable/widget_landscape_pill_bg.xml"))
+        val strokes = pillDoc.getElementsByTagName("stroke")
+        assertEquals(1, strokes.length)
+        assertEquals("#26FFFFFF", strokes.item(0).attributes.getNamedItem("android:color")?.nodeValue)
+
+        // 5. Bitmap button dimensions stay crisp and well under RemoteViews 1MB Binder budget
+        val (w1, h1) = DayLandscapeBitmapRenderer.computeQuickLogButtonDimensions(density = 1f)
+        assertEquals(66, w1)
+        assertEquals(66, h1)
+
+        val (w3, h3) = DayLandscapeBitmapRenderer.computeQuickLogButtonDimensions(density = 3.5f)
+        assertEquals(198, w3)
+        assertEquals(198, h3)
+
+        val (bgW, bgH) = DayLandscapeBitmapRenderer.computeBitmapDimensions(420, 220, 3.5f)
+        val segDims = DayLandscapeBitmapRenderer.computeSegmentBarDimensions(420, 3.5f)
+        val totalBitmapBytes = (bgW * bgH + segDims.widthPx * segDims.heightPx + w3 * h3) * 4
+        assertTrue(
+            "Combined background + segment bar + squircle button bitmaps must stay well below 1MB Binder limit",
+            totalBitmapBytes <= 750_000
+        )
+    }
+
+    @Test
+    fun backgroundRetryRecoversFromTransientDnsAnd503ButNeverRetries4xx() = runBlocking {
+        // 1. Transient UnknownHostException + 503 refresh error recover on 3rd attempt
+        val attempts = AtomicInteger(0)
+        val recordedDelays = mutableListOf<Long>()
+        val result = executeWithBackgroundRetry(
+            maxAttempts = 3,
+            delaysMs = listOf(350L, 800L),
+            delayFn = { recordedDelays.add(it) }
+        ) {
+            when (attempts.incrementAndGet()) {
+                1 -> throw UnknownHostException("Unable to resolve host")
+                2 -> throw ApiException(503, "Transient refresh error")
+                else -> "logged"
+            }
+        }
+        assertEquals("logged", result)
+        assertEquals(3, attempts.get())
+        assertEquals(listOf(350L, 800L), recordedDelays)
+
+        // 2. Non-retryable 400 and 401 ApiExceptions fail fast on attempt 1
+        assertFalse(isRetryableBackgroundFailure(ApiException(400, "Before window")))
+        assertFalse(isRetryableBackgroundFailure(ApiException(401, "Expired")))
+        assertTrue(isRetryableBackgroundFailure(ApiException(503, "Upstream unavailable")))
+        assertTrue(isRetryableBackgroundFailure(IOException("Socket reset")))
+
+        val authAttempts = AtomicInteger(0)
+        var caught401: ApiException? = null
+        try {
+            executeWithBackgroundRetry(maxAttempts = 3, delayFn = {}) {
+                authAttempts.incrementAndGet()
+                throw ApiException(401, "Session expired")
+            }
+        } catch (e: ApiException) {
+            caught401 = e
+        }
+        assertNotNull(caught401)
+        assertEquals(401, caught401.statusCode)
+        assertEquals(1, authAttempts.get())
+
+        // 3. Exhausting maxAttempts rethrows the last transient IOException
+        val exhaustAttempts = AtomicInteger(0)
+        var caughtIo: IOException? = null
+        try {
+            executeWithBackgroundRetry(maxAttempts = 3, delayFn = {}) {
+                exhaustAttempts.incrementAndGet()
+                throw UnknownHostException("Still offline")
+            }
+        } catch (e: IOException) {
+            caughtIo = e
+        }
+        assertNotNull(caughtIo)
+        assertEquals(3, exhaustAttempts.get())
+    }
+
+    @Test
+    fun resolvesBackgroundPrayedAtIsoAndFormatsFriendlyWidgetErrors() {
+        val tapMs = Instant.parse("2026-12-24T12:30:00Z").toEpochMilli()
+
+        // Prompt execution (< 15s) defers to server Utc::now() (null)
+        assertNull(resolveBackgroundPrayedAtIso(tapMs, tapMs + 4_000L))
+        assertNull(resolveBackgroundPrayedAtIso(tapMs, tapMs + 15_000L))
+        assertNull(resolveBackgroundPrayedAtIso(0L, tapMs + 60_000L))
+
+        // Deferred offline execution (> 15s) preserves exact tap instant
+        assertEquals(
+            "2026-12-24T12:30:00Z",
+            resolveBackgroundPrayedAtIso(tapMs, tapMs + 90_000L)
+        )
+
+        // User-friendly error messages
+        assertEquals(
+            "Session expired. Open Salawat to sign in again.",
+            formatWidgetLogErrorMessage("Asr", ApiException(401, "Invalid session"))
+        )
+        assertEquals(
+            "Prayer cannot be logged before its start time",
+            formatWidgetLogErrorMessage("Asr", ApiException(400, "Prayer cannot be logged before its start time"))
+        )
+        assertEquals(
+            "Couldn't connect to server. Please check your connection and try again.",
+            formatWidgetLogErrorMessage("Asr", UnknownHostException("Unable to resolve host \"hudhud.znajjar.dev\""))
+        )
+        assertEquals(
+            "Couldn't connect to server. Please check your connection and try again.",
+            formatWidgetLogErrorMessage("Asr", ApiException(503, "Network error while refreshing session"))
+        )
+    }
+
+    @Test
+    fun pureSpectatorAndSignedOutSuppressBackgroundWorkersAndReminderRescheduling() {
+        // Pure spectator skips background WorkManager schedule sync & quick-log even with a valid token
+        assertTrue(shouldSkipBackgroundWork(isPureSpectator = true, authToken = "valid-token"))
+        assertTrue(shouldSkipBackgroundWork(isPureSpectator = true, authToken = null))
+
+        // Signed-out / blank token always skips background workers
+        assertTrue(shouldSkipBackgroundWork(isPureSpectator = false, authToken = null))
+        assertTrue(shouldSkipBackgroundWork(isPureSpectator = false, authToken = "   "))
+
+        // Signed-in participant runs background workers normally
+        assertFalse(shouldSkipBackgroundWork(isPureSpectator = false, authToken = "valid-token"))
+
+        // Reminder rescheduling inside background workers requires non-spectator + remindersEnabled
+        assertFalse(shouldRescheduleRemindersAfterBackgroundWork(isPureSpectator = true, remindersEnabled = true))
+        assertFalse(shouldRescheduleRemindersAfterBackgroundWork(isPureSpectator = true, remindersEnabled = false))
+        assertFalse(shouldRescheduleRemindersAfterBackgroundWork(isPureSpectator = false, remindersEnabled = false))
+        assertTrue(shouldRescheduleRemindersAfterBackgroundWork(isPureSpectator = false, remindersEnabled = true))
+
+        // Shared WorkManager cancellation tag is non-blank
+        assertTrue(BackgroundWorkCoordinator.PERSONAL_TRACKING_WORK_TAG.isNotBlank())
     }
 
     private fun assertSegmentProgresses(expected: List<Float>, actual: List<Float>) {

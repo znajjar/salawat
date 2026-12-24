@@ -69,6 +69,12 @@ interface AuthProvider {
         refreshToken: String
     ): AuthRefreshResult = AuthRefreshResult.NotRefreshable
 
+    suspend fun refreshTokens(
+        config: AuthConfig,
+        refreshToken: String,
+        httpClient: OkHttpClient?
+    ): AuthRefreshResult = refreshTokens(config, refreshToken)
+
     suspend fun logout(
         serverUrl: String,
         config: AuthConfig,

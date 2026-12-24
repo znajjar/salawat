@@ -22,6 +22,8 @@ object DayLandscapeBitmapRenderer {
 
     private const val MAX_WIDTH_PX = 480
     private const val MAX_HEIGHT_PX = 256
+    private const val QUICK_LOG_BUTTON_CANVAS_DP = 66f
+    private const val MAX_QUICK_LOG_BUTTON_PX = 198
 
     data class SegmentBarDimensions(
         val widthPx: Int,
@@ -130,6 +132,115 @@ object DayLandscapeBitmapRenderer {
                 canvas.restoreToCount(save)
             }
         }
+        return bitmap
+    }
+
+    fun computeQuickLogButtonDimensions(density: Float): Pair<Int, Int> {
+        val safeDensity = density.coerceIn(1f, 3f)
+        val sizePx = (QUICK_LOG_BUTTON_CANVAS_DP * safeDensity)
+            .roundToInt()
+            .coerceIn(66, MAX_QUICK_LOG_BUTTON_PX)
+        return sizePx to sizePx
+    }
+
+    /**
+     * Renders Option 1 (Material 3 Medium Tonal Squircle FAB) into a shadow-padded `66dp × 66dp`
+     * ARGB_8888 [Bitmap] (`viewBox="-6 -4 66 66"`, visible `54dp × 54dp` squircle with `18dp`
+     * corner radius and baked M3 Level 3 dual drop shadow) so elevation looks identical across
+     * all Android launchers.
+     */
+    fun renderQuickLogSquircleButton(
+        density: Float,
+        confirmed: Boolean
+    ): Bitmap {
+        val (w, h) = computeQuickLogButtonDimensions(density)
+        val s = w / QUICK_LOG_BUTTON_CANVAS_DP
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val bodyRect = RectF(6f * s, 4f * s, 60f * s, 58f * s)
+        val cornerRadius = 18f * s
+
+        // 1. Baked M3 Level 3 soft ambient drop shadow + tight contact shadow
+        val ambientShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = if (confirmed) Color.parseColor("#0F8C78") else Color.parseColor("#96EBD2")
+            setShadowLayer(4.5f * s, 0f, 3.5f * s, Color.argb(87, 0, 28, 22))
+        }
+        canvas.drawRoundRect(bodyRect, cornerRadius, cornerRadius, ambientShadowPaint)
+
+        val contactShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = if (confirmed) Color.parseColor("#0F8C78") else Color.parseColor("#96EBD2")
+            setShadowLayer(1.4f * s, 0f, 1.0f * s, Color.argb(56, 0, 28, 22))
+        }
+        canvas.drawRoundRect(bodyRect, cornerRadius, cornerRadius, contactShadowPaint)
+
+        // 2. Vertical tonal squircle fill
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                0f,
+                bodyRect.top,
+                0f,
+                bodyRect.bottom,
+                if (confirmed) Color.parseColor("#16A88D") else Color.parseColor("#B3F6E2"),
+                if (confirmed) Color.parseColor("#0F8C78") else Color.parseColor("#96EBD2"),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(bodyRect, cornerRadius, cornerRadius, fillPaint)
+
+        // 3. Whisper-thin 1dp directional top specular rim (no harsh solid white border)
+        val rimHalf = 0.5f * s
+        val rimRect = RectF(
+            bodyRect.left + rimHalf,
+            bodyRect.top + rimHalf,
+            bodyRect.right - rimHalf,
+            bodyRect.bottom - rimHalf
+        )
+        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * s
+            shader = LinearGradient(
+                0f,
+                rimRect.top,
+                0f,
+                rimRect.bottom,
+                if (confirmed) {
+                    intArrayOf(
+                        Color.argb(140, 167, 242, 217),
+                        Color.argb(36, 255, 255, 255),
+                        Color.argb(26, 0, 56, 45)
+                    )
+                } else {
+                    intArrayOf(
+                        Color.argb(140, 255, 255, 255),
+                        Color.argb(15, 255, 255, 255),
+                        Color.argb(26, 0, 56, 45)
+                    )
+                },
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(rimRect, 17.5f * s, 17.5f * s, rimPaint)
+
+        // 4. Bold centered checkmark (M17.5,27.5 L24.0,34.0 L36.8,20.4 inside 54x54 body)
+        val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (if (confirmed) 3.5f else 3.3f) * s
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = if (confirmed) Color.WHITE else Color.parseColor("#00382D")
+        }
+        val checkPath = Path().apply {
+            moveTo((6f + 17.5f) * s, (4f + 27.5f) * s)
+            lineTo((6f + 24.0f) * s, (4f + 34.0f) * s)
+            lineTo((6f + 36.8f) * s, (4f + 20.4f) * s)
+        }
+        canvas.drawPath(checkPath, checkPaint)
+
         return bitmap
     }
 
@@ -250,6 +361,7 @@ object DayLandscapeBitmapRenderer {
 
         // 3. Crescent Moon
         if (c.moonOpacity > 0.01f) {
+            fillPaint.alpha = 255
             fillPaint.shader = RadialGradient(
                 c.moonX, c.moonY, 56f,
                 intArrayOf(
@@ -277,6 +389,7 @@ object DayLandscapeBitmapRenderer {
 
         // 4. Sun (behind distant mountains so it rises/sets behind the valley saddle)
         if (c.sunOpacity > 0.01f) {
+            fillPaint.alpha = 255
             fillPaint.shader = RadialGradient(
                 c.sunX, c.sunY, 142f,
                 intArrayOf(
@@ -293,6 +406,7 @@ object DayLandscapeBitmapRenderer {
             fillPaint.color = withAlpha(p.sunGlow.first, 0.24f * c.sunOpacity)
             canvas.drawCircle(c.sunX, c.sunY, 52f, fillPaint)
 
+            fillPaint.alpha = 255
             fillPaint.shader = LinearGradient(
                 c.sunX - 14f, c.sunY - 31f, c.sunX + 14f, c.sunY + 31f,
                 intArrayOf(
@@ -309,6 +423,7 @@ object DayLandscapeBitmapRenderer {
 
         // 5. Sculpted Clouds
         if (p.cloudOpacity > 0.01f) {
+            fillPaint.alpha = 255
             fillPaint.shader = LinearGradient(
                 0f, 65f, 0f, 122f,
                 withAlpha(p.cloud.first, 0.88f * p.cloudOpacity),
@@ -344,6 +459,7 @@ object DayLandscapeBitmapRenderer {
         }
 
         // 7. Far Highland Mountains + Valley Mist
+        fillPaint.alpha = 255
         fillPaint.shader = LinearGradient(
             0f, 215f, 0f, 360f,
             p.mtnFar.first.toInt(),
@@ -408,13 +524,14 @@ object DayLandscapeBitmapRenderer {
         }
 
         // 9. Still Valley Water Basin & Celestial Shimmer
+        fillPaint.alpha = 255
         fillPaint.shader = LinearGradient(
             0f, 291f, 0f, 368f,
             p.water.first.toInt(),
             p.water.second.toInt(),
             Shader.TileMode.CLAMP
         )
-        canvas.drawRect(120f, 291f, 680f, 368f, fillPaint)
+        canvas.drawRect(0f, 291f, 800f, 368f, fillPaint)
         fillPaint.shader = null
 
         for (bar in DayLandscapeEngine.WATER_SHIMMER_BARS) {
@@ -427,6 +544,7 @@ object DayLandscapeBitmapRenderer {
         }
 
         // 10. Foreground Overlapping Sweeping Hills + Luminous Rim Lights
+        fillPaint.alpha = 255
         fillPaint.shader = LinearGradient(
             0f, 266f, 0f, 408f,
             intArrayOf(p.hillLeft[0].toInt(), p.hillLeft[1].toInt(), p.hillLeft[2].toInt()),
@@ -476,6 +594,7 @@ object DayLandscapeBitmapRenderer {
 
         // Soft Legibility Scrim
         if (showScrim) {
+            fillPaint.alpha = 255
             fillPaint.shader = LinearGradient(
                 0f, 0f, 0f, 400f,
                 intArrayOf(

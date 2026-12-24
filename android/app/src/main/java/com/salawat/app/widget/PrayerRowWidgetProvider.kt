@@ -15,14 +15,9 @@ import android.view.View
 import android.widget.RemoteViews
 import com.salawat.app.MainActivity
 import com.salawat.app.R
-import com.salawat.app.auth.TokenManager
-import com.salawat.app.data.ApiClient
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.UpcomingSchedule
 import com.salawat.app.notifications.PrayerReminderNotifications
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 class PrayerRowWidgetProvider : AppWidgetProvider() {
@@ -81,26 +76,9 @@ class PrayerRowWidgetProvider : AppWidgetProvider() {
         if (!needsRefresh) return
 
         val store = SessionStore(appContext)
-        val token = store.authToken
-        if (store.isPureSpectator || token.isNullOrBlank()) return
+        if (store.isPureSpectator || store.authToken.isNullOrBlank()) return
 
-        val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val upcoming = ApiClient(TokenManager.getInstance(appContext)).getUpcomingSchedule(
-                    baseUrl = store.serverUrl,
-                    token = token,
-                    days = 7
-                )
-                store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
-                PrayerRowWidgetUpdater.updateAll(appContext)
-                DayLandscapeWidgetUpdater.updateAll(appContext)
-            } catch (_: Exception) {
-                // Keep showing cached prayer times if offline
-            } finally {
-                pendingResult.finish()
-            }
-        }
+        WidgetScheduleSyncWorker.enqueue(appContext, refreshReminders = false)
     }
 
     companion object {
