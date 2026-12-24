@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -34,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -170,20 +170,43 @@ fun WidgetSettingsCard(
                     use24Hour = use24Hour,
                     isToday = true,
                     selectedDate = todayLocal,
-                    rightCenterContent = if (showPreviewCheck) {
+                    topRightContent = if (showPreviewCheck) {
                         {
+                            val squircleShape = RoundedCornerShape(18.dp)
                             Box(
                                 modifier = Modifier
+                                    .padding(top = 4.dp)
                                     .size(54.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0F8C78))
-                                    .border(1.8.dp, Color(0xFFC8F5EC).copy(alpha = 0.65f), CircleShape),
+                                    .shadow(
+                                        elevation = 6.dp,
+                                        shape = squircleShape,
+                                        ambientColor = Color(0xFF001C16),
+                                        spotColor = Color(0xFF001C16)
+                                    )
+                                    .clip(squircleShape)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color(0xFFB3F6E2),
+                                                Color(0xFF96EBD2)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        brush = Brush.verticalGradient(
+                                            0.0f to Color.White.copy(alpha = 0.55f),
+                                            0.55f to Color.White.copy(alpha = 0.06f),
+                                            1.0f to Color(0xFF00382D).copy(alpha = 0.10f)
+                                        ),
+                                        shape = squircleShape
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Mark current prayer as prayed now",
-                                    tint = Color.White,
+                                    tint = Color(0xFF00382D),
                                     modifier = Modifier.size(28.dp)
                                 )
                             }

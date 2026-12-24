@@ -358,10 +358,10 @@ class DayLandscapeWidgetTest {
     }
 
     @Test
-    fun widgetCheckButtonIs54dpVerticallyCenteredAndTealStyled() {
+    fun widgetCheckButtonMatchesM3TonalSquircleSpecAndPlacement() {
         val factory = DocumentBuilderFactory.newInstance()
 
-        // 1. Live widget layout: 54dp x 54dp, vertically centered on right
+        // 1. Live widget layout: 66dp shadow-padded canvas (54dp squircle), top|end clear above minaret
         val liveDoc = factory.newDocumentBuilder().parse(File("src/main/res/layout/widget_day_landscape.xml"))
         val liveImages = liveDoc.getElementsByTagName("ImageView")
         var foundCheckBtn = false
@@ -369,14 +369,14 @@ class DayLandscapeWidgetTest {
             val attrs = liveImages.item(i).attributes
             if (attrs.getNamedItem("android:id")?.nodeValue == "@+id/landscape_log_check_btn") {
                 foundCheckBtn = true
-                assertEquals("54dp", attrs.getNamedItem("android:layout_width")?.nodeValue)
-                assertEquals("54dp", attrs.getNamedItem("android:layout_height")?.nodeValue)
-                assertEquals("end|center_vertical", attrs.getNamedItem("android:layout_gravity")?.nodeValue)
+                assertEquals("66dp", attrs.getNamedItem("android:layout_width")?.nodeValue)
+                assertEquals("66dp", attrs.getNamedItem("android:layout_height")?.nodeValue)
+                assertEquals("top|end", attrs.getNamedItem("android:layout_gravity")?.nodeValue)
             }
         }
         assertTrue("Expected landscape_log_check_btn in widget_day_landscape.xml", foundCheckBtn)
 
-        // 2. Preview widget layout: matching 54dp x 54dp vertically centered button
+        // 2. Preview widget layout: matching 66dp top|end M3 Tonal Squircle button
         val previewDoc = factory.newDocumentBuilder().parse(File("src/main/res/layout/widget_day_landscape_preview.xml"))
         val previewImages = previewDoc.getElementsByTagName("ImageView")
         var foundPreviewBtn = false
@@ -384,31 +384,55 @@ class DayLandscapeWidgetTest {
             val attrs = previewImages.item(i).attributes
             if (attrs.getNamedItem("android:src")?.nodeValue == "@drawable/widget_landscape_check_btn_idle") {
                 foundPreviewBtn = true
-                assertEquals("54dp", attrs.getNamedItem("android:layout_width")?.nodeValue)
-                assertEquals("54dp", attrs.getNamedItem("android:layout_height")?.nodeValue)
-                assertEquals("end|center_vertical", attrs.getNamedItem("android:layout_gravity")?.nodeValue)
+                assertEquals("66dp", attrs.getNamedItem("android:layout_width")?.nodeValue)
+                assertEquals("66dp", attrs.getNamedItem("android:layout_height")?.nodeValue)
+                assertEquals("top|end", attrs.getNamedItem("android:layout_gravity")?.nodeValue)
             }
         }
-        assertTrue("Expected teal check button in widget_day_landscape_preview.xml", foundPreviewBtn)
+        assertTrue("Expected M3 tonal squircle check button in widget_day_landscape_preview.xml", foundPreviewBtn)
 
-        // 3. Idle & confirmed drawables: 54dp vector with vibrant Salawat teal fills & white checkmark
-        val expectedFills = mapOf(
-            "src/main/res/drawable/widget_landscape_check_btn_idle.xml" to "#FF0F8C78",
-            "src/main/res/drawable/widget_landscape_check_btn_confirmed.xml" to "#FF16A88D"
+        // 3. Idle & confirmed drawables: 66dp shadow-padded squircle vectors with M3 tonal colors
+        val expectedSpecs = mapOf(
+            "src/main/res/drawable/widget_landscape_check_btn_idle.xml" to ("#FFA6F2DC" to "#FF00382D"),
+            "src/main/res/drawable/widget_landscape_check_btn_confirmed.xml" to ("#FF0F8C78" to "#FFFFFFFF")
         )
-        for ((path, expectedFill) in expectedFills) {
+        for ((path, expectedColors) in expectedSpecs) {
+            val (expectedFill, expectedCheckStroke) = expectedColors
             val doc = factory.newDocumentBuilder().parse(File(path))
             val rootAttrs = doc.documentElement.attributes
-            assertEquals("54dp", rootAttrs.getNamedItem("android:width")?.nodeValue)
-            assertEquals("54dp", rootAttrs.getNamedItem("android:height")?.nodeValue)
-            assertEquals("54", rootAttrs.getNamedItem("android:viewportWidth")?.nodeValue)
-            assertEquals("54", rootAttrs.getNamedItem("android:viewportHeight")?.nodeValue)
+            assertEquals("66dp", rootAttrs.getNamedItem("android:width")?.nodeValue)
+            assertEquals("66dp", rootAttrs.getNamedItem("android:height")?.nodeValue)
+            assertEquals("66", rootAttrs.getNamedItem("android:viewportWidth")?.nodeValue)
+            assertEquals("66", rootAttrs.getNamedItem("android:viewportHeight")?.nodeValue)
 
             val paths = doc.getElementsByTagName("path")
-            assertEquals(2, paths.length)
-            assertEquals(expectedFill, paths.item(0).attributes.getNamedItem("android:fillColor")?.nodeValue)
-            assertEquals("#FFFFFFFF", paths.item(1).attributes.getNamedItem("android:strokeColor")?.nodeValue)
+            assertEquals(3, paths.length)
+            assertEquals(expectedFill, paths.item(1).attributes.getNamedItem("android:fillColor")?.nodeValue)
+            assertEquals(expectedCheckStroke, paths.item(2).attributes.getNamedItem("android:strokeColor")?.nodeValue)
         }
+
+        // 4. Countdown pill stroke softened to #26FFFFFF
+        val pillDoc = factory.newDocumentBuilder().parse(File("src/main/res/drawable/widget_landscape_pill_bg.xml"))
+        val strokes = pillDoc.getElementsByTagName("stroke")
+        assertEquals(1, strokes.length)
+        assertEquals("#26FFFFFF", strokes.item(0).attributes.getNamedItem("android:color")?.nodeValue)
+
+        // 5. Bitmap button dimensions stay crisp and well under RemoteViews 1MB Binder budget
+        val (w1, h1) = DayLandscapeBitmapRenderer.computeQuickLogButtonDimensions(density = 1f)
+        assertEquals(66, w1)
+        assertEquals(66, h1)
+
+        val (w3, h3) = DayLandscapeBitmapRenderer.computeQuickLogButtonDimensions(density = 3.5f)
+        assertEquals(198, w3)
+        assertEquals(198, h3)
+
+        val (bgW, bgH) = DayLandscapeBitmapRenderer.computeBitmapDimensions(420, 220, 3.5f)
+        val segDims = DayLandscapeBitmapRenderer.computeSegmentBarDimensions(420, 3.5f)
+        val totalBitmapBytes = (bgW * bgH + segDims.widthPx * segDims.heightPx + w3 * h3) * 4
+        assertTrue(
+            "Combined background + segment bar + squircle button bitmaps must stay well below 1MB Binder limit",
+            totalBitmapBytes <= 750_000
+        )
     }
 
     @Test

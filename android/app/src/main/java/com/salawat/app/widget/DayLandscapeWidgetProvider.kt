@@ -103,13 +103,14 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
             else -> intArrayOf()
         }
         if (targetIds.isNotEmpty()) {
+            val density = appContext.resources.displayMetrics.density.coerceAtLeast(1f)
             val pressViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
                 setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
-                setImageViewResource(
-                    R.id.landscape_log_check_btn,
-                    R.drawable.widget_landscape_check_btn_confirmed
+                DayLandscapeWidgetUpdater.applyQuickLogButtonImage(
+                    views = this,
+                    density = density,
+                    confirmed = true
                 )
-                setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
             }
             manager.partiallyUpdateAppWidget(targetIds, pressViews)
         }
@@ -265,11 +266,11 @@ object DayLandscapeWidgetUpdater {
             } else if (prayerToLog != null && !model.scheduleDate.isNullOrBlank()) {
                 views.setViewVisibility(R.id.landscape_stale_pill, View.GONE)
                 views.setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
-                views.setImageViewResource(
-                    R.id.landscape_log_check_btn,
-                    R.drawable.widget_landscape_check_btn_idle
+                applyQuickLogButtonImage(
+                    views = views,
+                    density = density,
+                    confirmed = false
                 )
-                views.setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
                 views.setContentDescription(
                     R.id.landscape_log_check_btn,
                     "Mark ${prayerToLog.label} as prayed now"
@@ -336,6 +337,34 @@ object DayLandscapeWidgetUpdater {
         appWidgetManager.updateAppWidget(appWidgetId, views)
         scheduleRefreshAlarm(appContext, model.nextRefreshAtMillis)
         return model.needsNetworkRefresh
+    }
+
+    internal fun applyQuickLogButtonImage(
+        views: RemoteViews,
+        density: Float,
+        confirmed: Boolean
+    ) {
+        val bitmap = try {
+            DayLandscapeBitmapRenderer.renderQuickLogSquircleButton(
+                density = density,
+                confirmed = confirmed
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        if (bitmap != null) {
+            views.setImageViewBitmap(R.id.landscape_log_check_btn, bitmap)
+        } else {
+            views.setImageViewResource(
+                R.id.landscape_log_check_btn,
+                if (confirmed) {
+                    R.drawable.widget_landscape_check_btn_confirmed
+                } else {
+                    R.drawable.widget_landscape_check_btn_idle
+                }
+            )
+        }
+        views.setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
     }
 
     fun rescheduleOrCancelAlarm(context: Context) {

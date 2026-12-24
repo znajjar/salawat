@@ -288,17 +288,18 @@ class WidgetPrayerLogWorker(
                 // Keep countdown pill INVISIBLE (not GONE) during fade so the vertically centered
                 // check button does not shift while fading out.
                 if (targetIds.isNotEmpty()) {
+                    val density = appContext.resources.displayMetrics.density.coerceAtLeast(1f)
                     val loggedViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
                         updatedCompletedCount?.let { count ->
                             setTextViewText(R.id.landscape_progress_text, "$count / 5")
                         }
                         setViewVisibility(R.id.landscape_countdown_pill, View.INVISIBLE)
                         setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
-                        setImageViewResource(
-                            R.id.landscape_log_check_btn,
-                            R.drawable.widget_landscape_check_btn_confirmed
+                        DayLandscapeWidgetUpdater.applyQuickLogButtonImage(
+                            views = this,
+                            density = density,
+                            confirmed = true
                         )
-                        setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
                     }
                     manager.partiallyUpdateAppWidget(targetIds, loggedViews)
                     delay(160L)

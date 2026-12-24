@@ -19,7 +19,7 @@
         android:orientation="vertical"
         android:paddingStart="16dp"
         android:paddingTop="13dp"
-        android:paddingEnd="16dp"
+        android:paddingEnd="10dp"
         android:paddingBottom="13dp">
 
         <LinearLayout
@@ -112,7 +112,8 @@
                         android:id="@+id/landscape_stale_pill"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_gravity="end|top"
+                        android:layout_gravity="top|end"
+                        android:layout_marginEnd="6dp"
                         android:background="@drawable/widget_landscape_pill_bg"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
@@ -144,11 +145,10 @@
 
                     <ImageView
                         android:id="@+id/landscape_log_check_btn"
-                        android:layout_width="54dp"
-                        android:layout_height="54dp"
-                        android:layout_gravity="end|center_vertical"
+                        android:layout_width="66dp"
+                        android:layout_height="66dp"
+                        android:layout_gravity="top|end"
                         android:contentDescription="Mark current prayer as prayed now"
-                        android:padding="1dp"
                         android:scaleType="fitCenter"
                         android:src="@drawable/widget_landscape_check_btn_idle"
                         android:visibility="gone" />
@@ -158,6 +158,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
+                    android:layout_marginEnd="6dp"
                     android:gravity="end"
                     android:orientation="vertical">
 
@@ -218,6 +219,7 @@
             android:layout_width="match_parent"
             android:layout_height="6dp"
             android:layout_marginTop="7dp"
+            android:layout_marginEnd="6dp"
             android:contentDescription="@null"
             android:scaleType="fitXY"
             android:src="@drawable/widget_landscape_preview_segments" />
