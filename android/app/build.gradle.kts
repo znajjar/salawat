@@ -70,8 +70,8 @@ android {
         applicationId = "com.salawat.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 21
-        versionName = "0.16.1"
+        versionCode = 22
+        versionName = "0.16.2"
 
         buildConfigField(
             "String",
@@ -121,6 +121,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.okhttp)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)

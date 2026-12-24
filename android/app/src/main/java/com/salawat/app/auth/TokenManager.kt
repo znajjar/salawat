@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
 
 /**
  * Process-wide token lifecycle manager shared by [com.salawat.app.ui.SalawatViewModel]
@@ -25,7 +26,8 @@ class TokenManager(
         ApiClient(tokenManager = null).getConfig(baseUrl).auth
     },
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
-    private val refreshLeewayMillis: Long = DEFAULT_REFRESH_LEEWAY_MILLIS
+    private val refreshLeewayMillis: Long = DEFAULT_REFRESH_LEEWAY_MILLIS,
+    private val configFetcherWithClient: (suspend (String, OkHttpClient?) -> AuthConfig?)? = null
 ) {
     private val refreshMutex = Mutex()
 
@@ -41,7 +43,8 @@ class TokenManager(
      */
     suspend fun getValidAccessToken(
         baseUrl: String,
-        fallbackToken: String? = null
+        fallbackToken: String? = null,
+        httpClient: OkHttpClient? = null
     ): String? {
         val currentToken = store.authToken ?: fallbackToken
         if (currentToken.isNullOrBlank()) return null
@@ -75,7 +78,7 @@ class TokenManager(
                 return@withLock latestToken
             }
 
-            when (val result = performRefreshLocked(baseUrl)) {
+            when (val result = performRefreshLocked(baseUrl, httpClient)) {
                 is AuthRefreshResult.Refreshed -> result.tokens.accessToken
                 is AuthRefreshResult.SessionExpired -> {
                     markSessionExpiredLocked(result.message)
@@ -97,7 +100,8 @@ class TokenManager(
      */
     suspend fun refreshOnUnauthorized(
         baseUrl: String,
-        failedAccessToken: String
+        failedAccessToken: String,
+        httpClient: OkHttpClient? = null
     ): AuthRefreshResult = refreshMutex.withLock {
         val currentToken = store.authToken
         if (!currentToken.isNullOrBlank() && currentToken != failedAccessToken) {
@@ -116,7 +120,7 @@ class TokenManager(
             return@withLock AuthRefreshResult.NotRefreshable
         }
 
-        when (val result = performRefreshLocked(baseUrl)) {
+        when (val result = performRefreshLocked(baseUrl, httpClient)) {
             is AuthRefreshResult.Refreshed -> result
             is AuthRefreshResult.SessionExpired -> {
                 markSessionExpiredLocked(result.message)
@@ -127,9 +131,12 @@ class TokenManager(
         }
     }
 
-    private suspend fun performRefreshLocked(baseUrl: String): AuthRefreshResult {
+    private suspend fun performRefreshLocked(
+        baseUrl: String,
+        httpClient: OkHttpClient?
+    ): AuthRefreshResult {
         val refreshToken = store.refreshToken ?: return AuthRefreshResult.NotRefreshable
-        val authConfig = resolveAuthConfigLocked(baseUrl)
+        val authConfig = resolveAuthConfigLocked(baseUrl, httpClient)
             ?: return AuthRefreshResult.TransientError("Unable to load auth configuration for token refresh")
 
         if (!authConfig.isOidc && authConfig.effectiveRefreshUrl == null) {
@@ -137,20 +144,27 @@ class TokenManager(
         }
 
         val provider = registry.resolve(authConfig)
-        val result = provider.refreshTokens(authConfig, refreshToken)
+        val result = provider.refreshTokens(authConfig, refreshToken, httpClient)
         if (result is AuthRefreshResult.Refreshed) {
             store.saveTokens(result.tokens)
         }
         return result
     }
 
-    private suspend fun resolveAuthConfigLocked(baseUrl: String): AuthConfig? {
+    private suspend fun resolveAuthConfigLocked(
+        baseUrl: String,
+        httpClient: OkHttpClient?
+    ): AuthConfig? {
         val cached = store.getCachedAuthConfig(baseUrl)
         if (cached != null && (!cached.isOidc || cached.effectiveRefreshUrl != null)) {
             return cached
         }
         return try {
-            val fetched = configFetcher(baseUrl)
+            val fetched = if (configFetcherWithClient != null) {
+                configFetcherWithClient.invoke(baseUrl, httpClient)
+            } else {
+                configFetcher(baseUrl)
+            }
             if (fetched != null) {
                 store.setCachedAuthConfig(baseUrl, fetched)
             }
@@ -174,7 +188,10 @@ class TokenManager(
         fun getInstance(context: Context): TokenManager {
             return instance ?: synchronized(this) {
                 instance ?: TokenManager(
-                    store = SessionStore(context.applicationContext)
+                    store = SessionStore(context.applicationContext),
+                    configFetcherWithClient = { baseUrl, client ->
+                        ApiClient(tokenManager = null, httpClient = client).getConfig(baseUrl).auth
+                    }
                 ).also { instance = it }
             }
         }

@@ -170,21 +170,21 @@ fun WidgetSettingsCard(
                     use24Hour = use24Hour,
                     isToday = true,
                     selectedDate = todayLocal,
-                    topRightContent = if (showPreviewCheck) {
+                    rightCenterContent = if (showPreviewCheck) {
                         {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(54.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF081613).copy(alpha = 0.48f))
-                                    .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape),
+                                    .background(Color(0xFF0F8C78))
+                                    .border(1.8.dp, Color(0xFFC8F5EC).copy(alpha = 0.65f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Mark current prayer as prayed now",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(28.dp)
                                 )
                             }
                         }

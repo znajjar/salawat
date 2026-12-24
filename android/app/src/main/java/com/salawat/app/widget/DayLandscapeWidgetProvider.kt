@@ -12,25 +12,13 @@ import android.os.Bundle
 import android.text.format.DateFormat
 import android.view.View
 import android.widget.RemoteViews
-import android.widget.Toast
 import com.salawat.app.MainActivity
 import com.salawat.app.R
-import com.salawat.app.auth.TokenManager
-import com.salawat.app.data.ApiClient
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.UpcomingSchedule
 import com.salawat.app.notifications.PrayerReminderNotifications
-import com.salawat.app.notifications.PrayerReminderScheduler
-import com.salawat.app.notifications.stableReminderRequestCode
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 class DayLandscapeWidgetProvider : AppWidgetProvider() {
 
@@ -85,26 +73,11 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
         if (!needsRefresh) return
 
         val store = SessionStore(appContext)
-        val token = store.authToken
-        if (token.isNullOrBlank()) return
+        if (store.authToken.isNullOrBlank()) return
 
-        val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val upcoming = ApiClient(TokenManager.getInstance(appContext)).getUpcomingSchedule(
-                    baseUrl = store.serverUrl,
-                    token = token,
-                    days = 7
-                )
-                store.cachedUpcomingScheduleJson = upcoming.toJson().toString()
-                DayLandscapeWidgetUpdater.updateAll(appContext)
-                PrayerRowWidgetUpdater.updateAll(appContext)
-            } catch (_: Exception) {
-                // Keep displaying cached data and live local sky when offline
-            } finally {
-                pendingResult.finish()
-            }
-        }
+        // Delegate background schedule sync to WorkManager so Android 15+ background network
+        // restrictions never block network calls initiated from a BroadcastReceiver.
+        WidgetScheduleSyncWorker.enqueue(appContext, refreshReminders = false)
     }
 
     private fun handleLogActivePrayer(context: Context, intent: Intent) {
@@ -114,138 +87,42 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
 
         val appContext = context.applicationContext
         val store = SessionStore(appContext)
-        val token = store.authToken
-        if (token.isNullOrBlank()) {
+        if (store.authToken.isNullOrBlank()) {
             DayLandscapeWidgetUpdater.updateAll(appContext)
             return
         }
 
-        val inFlightKey = "$prayerDate|${prayer.apiKey}"
-        if (!inFlightLogs.add(inFlightKey)) return
-
         val requestedWidgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val manager = AppWidgetManager.getInstance(appContext)
-                val activeIds = DayLandscapeWidgetUpdater.activeWidgetIds(appContext)
-                val targetIds = when {
-                    activeIds.isNotEmpty() -> activeIds
-                    requestedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID -> intArrayOf(requestedWidgetId)
-                    else -> intArrayOf()
-                }
 
-                // 1. Immediate visual press feedback: emerald confirmed check circle
-                if (targetIds.isNotEmpty()) {
-                    val pressViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
-                        setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
-                        setImageViewResource(
-                            R.id.landscape_log_check_btn,
-                            R.drawable.widget_landscape_check_btn_confirmed
-                        )
-                        setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
-                    }
-                    manager.partiallyUpdateAppWidget(targetIds, pressViews)
-                }
-
-                // 2. Log prayer as prayed now via API
-                val api = ApiClient(TokenManager.getInstance(appContext))
-                val logged = api.logPrayer(
-                    baseUrl = store.serverUrl,
-                    token = token,
-                    date = prayerDate,
-                    prayer = prayer,
-                    prayedAtIso = null
-                )
-
-                // Immediately patch local cache so widget state & count update without waiting
-                var updatedCompletedCount: Int? = null
-                store.cachedUpcomingScheduleJson?.let { raw ->
-                    try {
-                        val currentUpcoming = UpcomingSchedule.fromJson(JSONObject(raw))
-                        val patched = DayLandscapeWidgetStateResolver.applyLoggedPrayer(
-                            upcoming = currentUpcoming,
-                            prayerDate = prayerDate,
-                            log = logged.log
-                        )
-                        store.cachedUpcomingScheduleJson = patched.toJson().toString()
-                        updatedCompletedCount = patched.days
-                            .firstOrNull { it.date == prayerDate }
-                            ?.prayers
-                            ?.count { it.log != null }
-                    } catch (_: Exception) {
-                        // Best-effort local patch; network refresh below replaces it
-                    }
-                }
-
-                // Refresh 7-day cache concurrently while the confirmation fade plays
-                val syncJob = async {
-                    try {
-                        val freshUpcoming = api.getUpcomingSchedule(store.serverUrl, token, days = 7)
-                        store.cachedUpcomingScheduleJson = freshUpcoming.toJson().toString()
-                    } catch (_: Exception) {
-                        // Local patched cache already reflects the logged prayer
-                    }
-                }
-
-                // Dismiss any active reminder notification & notify in-app UI if running
-                PrayerReminderNotifications.dismiss(
-                    appContext,
-                    stableReminderRequestCode(prayerDate, prayer)
-                )
-                val uiRefreshIntent = Intent(PrayerReminderNotifications.ACTION_PRAYER_LOGGED_FROM_NOTIFICATION).apply {
-                    setPackage(appContext.packageName)
-                    putExtra(PrayerReminderNotifications.EXTRA_OPEN_PRAYER_DATE, prayerDate)
-                }
-                appContext.sendBroadcast(uiRefreshIntent)
-
-                // 3. Brief emerald confirmation hold + RemoteViews-safe stepped fade-out (~485ms)
-                if (targetIds.isNotEmpty()) {
-                    val loggedViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
-                        updatedCompletedCount?.let { count ->
-                            setTextViewText(R.id.landscape_progress_text, "$count / 5")
-                        }
-                        setViewVisibility(R.id.landscape_countdown_pill, View.GONE)
-                        setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
-                        setImageViewResource(
-                            R.id.landscape_log_check_btn,
-                            R.drawable.widget_landscape_check_btn_confirmed
-                        )
-                        setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
-                    }
-                    manager.partiallyUpdateAppWidget(targetIds, loggedViews)
-                    delay(160L)
-
-                    for (alpha in FADE_OUT_ALPHAS) {
-                        delay(65L)
-                        val fadeViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
-                            setInt(R.id.landscape_log_check_btn, "setImageAlpha", alpha)
-                        }
-                        manager.partiallyUpdateAppWidget(targetIds, fadeViews)
-                    }
-                }
-
-                syncJob.await()
-                if (store.remindersEnabled) {
-                    PrayerReminderScheduler.rescheduleFromCache(appContext)
-                }
-
-                // 4. Final full widget refresh (hides check button GONE, keeps countdown hidden & X / 5 fresh)
-                DayLandscapeWidgetUpdater.updateAll(appContext)
-                PrayerRowWidgetUpdater.updateAll(appContext)
-            } catch (e: Exception) {
-                // Restore unlogged check button on failure and surface a short Toast
-                DayLandscapeWidgetUpdater.updateAll(appContext)
-                val msg = e.message?.takeIf { it.isNotBlank() }
-                    ?: "Couldn't log ${prayer.label}. Please check your connection."
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show()
-                }
-            } finally {
-                inFlightLogs.remove(inFlightKey)
-                pendingResult.finish()
-            }
+        // 1. Immediate visual press feedback: glowing teal confirmed check circle
+        val manager = AppWidgetManager.getInstance(appContext)
+        val activeIds = DayLandscapeWidgetUpdater.activeWidgetIds(appContext)
+        val targetIds = when {
+            activeIds.isNotEmpty() -> activeIds
+            requestedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID -> intArrayOf(requestedWidgetId)
+            else -> intArrayOf()
         }
+        if (targetIds.isNotEmpty()) {
+            val pressViews = RemoteViews(appContext.packageName, R.layout.widget_day_landscape).apply {
+                setViewVisibility(R.id.landscape_log_check_btn, View.VISIBLE)
+                setImageViewResource(
+                    R.id.landscape_log_check_btn,
+                    R.drawable.widget_landscape_check_btn_confirmed
+                )
+                setInt(R.id.landscape_log_check_btn, "setImageAlpha", 255)
+            }
+            manager.partiallyUpdateAppWidget(targetIds, pressViews)
+        }
+
+        // 2. Delegate network logging + fade-out to an expedited WorkManager job with
+        // NetworkType.CONNECTED so Android 15+ grants background network access.
+        WidgetPrayerLogWorker.enqueue(
+            context = appContext,
+            prayerDate = prayerDate,
+            prayer = prayer,
+            widgetId = requestedWidgetId,
+            tappedAtMillis = System.currentTimeMillis()
+        )
     }
 
     companion object {
@@ -254,9 +131,6 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
         const val EXTRA_PRAYER = "extra_prayer"
         const val EXTRA_PRAYER_DATE = "extra_prayer_date"
         const val EXTRA_WIDGET_ID = "extra_widget_id"
-
-        private val FADE_OUT_ALPHAS = intArrayOf(205, 150, 95, 45, 0)
-        private val inFlightLogs: MutableSet<String> = ConcurrentHashMap.newKeySet()
     }
 }
 

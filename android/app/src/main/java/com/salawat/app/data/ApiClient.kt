@@ -1,29 +1,30 @@
 package com.salawat.app.data
 
+import android.net.Network
 import com.salawat.app.auth.AuthRefreshResult
 import com.salawat.app.auth.TokenManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
 class ApiException(val statusCode: Int, message: String) : Exception(message)
 
 class ApiClient(
-    private val tokenManager: TokenManager? = null
+    private val tokenManager: TokenManager? = null,
+    private val httpClient: OkHttpClient? = null
 ) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = httpClient ?: defaultClient
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
@@ -332,7 +333,11 @@ class ApiClient(
                 .readTimeout(4, TimeUnit.SECONDS)
                 .build()
             val cleanBase = baseUrl.trim().trimEnd('/')
-            val initialToken = tokenManager?.getValidAccessToken(cleanBase, fallbackToken = token) ?: token
+            val initialToken = tokenManager?.getValidAccessToken(
+                baseUrl = cleanBase,
+                fallbackToken = token,
+                httpClient = httpClient
+            ) ?: token
 
             fun buildQuickRequest(bearerToken: String): Request = Request.Builder()
                 .url("$cleanBase/api/me/schedule?date=$date")
@@ -359,7 +364,11 @@ class ApiClient(
             }
 
             if (statusCode == 401 && tokenManager != null) {
-                val refreshResult = tokenManager.refreshOnUnauthorized(cleanBase, initialToken)
+                val refreshResult = tokenManager.refreshOnUnauthorized(
+                    baseUrl = cleanBase,
+                    failedAccessToken = initialToken,
+                    httpClient = httpClient
+                )
                 if (refreshResult is AuthRefreshResult.Refreshed) {
                     quickClient.newCall(buildQuickRequest(refreshResult.tokens.accessToken)).execute().use { retryResp ->
                         if (!retryResp.isSuccessful) return@withContext null
@@ -464,6 +473,36 @@ class ApiClient(
     }
 
     companion object {
+        val defaultClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+
+        /**
+         * Returns an [OkHttpClient] bound to [network]'s [Network.getSocketFactory] and DNS
+         * resolver (`network.getAllByName`) when running inside an OS-managed WorkManager job
+         * on Android 15+, falling back cleanly to [defaultClient] when [network] is null.
+         */
+        fun clientForNetwork(network: Network?): OkHttpClient {
+            if (network == null) return defaultClient
+            return defaultClient.newBuilder()
+                .socketFactory(network.socketFactory)
+                .dns(object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> = try {
+                        val resolved = network.getAllByName(hostname).toList()
+                        if (resolved.isNotEmpty()) resolved else Dns.SYSTEM.lookup(hostname)
+                    } catch (e: UnknownHostException) {
+                        throw e
+                    } catch (e: Exception) {
+                        throw UnknownHostException("Unable to resolve host \"$hostname\": ${e.message}").apply {
+                            initCause(e)
+                        }
+                    }
+                })
+                .build()
+        }
+
         internal fun buildGroupLeaderboardLogsPath(
             groupId: String,
             month: String? = null,
@@ -582,7 +621,11 @@ class ApiClient(
         val serializedBody = body?.toString()
 
         val initialToken = if (!token.isNullOrBlank() && allowRefresh && tokenManager != null) {
-            tokenManager.getValidAccessToken(cleanBase, fallbackToken = token) ?: token
+            tokenManager.getValidAccessToken(
+                baseUrl = cleanBase,
+                fallbackToken = token,
+                httpClient = httpClient
+            ) ?: token
         } else {
             token
         }
@@ -621,7 +664,7 @@ class ApiClient(
         }
 
         if (statusCode == 401 && allowRefresh && !initialToken.isNullOrBlank() && tokenManager != null) {
-            when (val refresh = tokenManager.refreshOnUnauthorized(cleanBase, initialToken)) {
+            when (val refresh = tokenManager.refreshOnUnauthorized(cleanBase, initialToken, httpClient = httpClient)) {
                 is AuthRefreshResult.Refreshed -> {
                     client.newCall(buildRequest(refresh.tokens.accessToken)).execute().use { retryResp ->
                         val retryRaw = retryResp.body?.string().orEmpty()
