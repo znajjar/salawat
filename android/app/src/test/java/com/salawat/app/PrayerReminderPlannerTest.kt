@@ -143,6 +143,37 @@ class PrayerReminderPlannerTest {
     }
 
     @Test
+    fun planUpcomingRemindersReturnsEmptyForPureSpectatorEvenWithConfiguredSchedule() {
+        val today = DailySchedule(
+            locationConfigured = true,
+            date = "2026-12-19",
+            timezone = "Asia/Amman",
+            location = sampleLocation,
+            prayers = listOf(
+                PrayerScheduleItem(
+                    prayer = PrayerName.DHUHR,
+                    windowStart = "2026-12-19T09:30:00Z",
+                    windowEnd = "2026-12-19T12:00:00Z",
+                    log = null
+                )
+            )
+        )
+        val upcoming = UpcomingSchedule(
+            locationConfigured = true,
+            timezone = "Asia/Amman",
+            days = listOf(today)
+        )
+        val nowMillis = Instant.parse("2026-12-19T01:00:00Z").toEpochMilli()
+        assertEquals(
+            1,
+            planUpcomingReminders(upcoming, minutesBeforeEnd = 15, nowMillis = nowMillis, isPureSpectator = false).size
+        )
+        assertTrue(
+            planUpcomingReminders(upcoming, minutesBeforeEnd = 15, nowMillis = nowMillis, isPureSpectator = true).isEmpty()
+        )
+    }
+
+    @Test
     fun upcomingScheduleJsonRoundTripPreservesDaysAndLogs() {
         val original = UpcomingSchedule(
             locationConfigured = true,

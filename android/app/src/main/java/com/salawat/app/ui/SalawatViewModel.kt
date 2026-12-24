@@ -29,8 +29,10 @@ import com.salawat.app.data.GroupPrayerLogItem
 import com.salawat.app.data.GroupPrayerLogSort
 import com.salawat.app.data.GroupPrayerLogsResponse
 import com.salawat.app.data.GroupPrayerLogsSummary
+import com.salawat.app.data.GroupRole
 import com.salawat.app.data.GroupScoringConfig
 import com.salawat.app.data.GroupSummary
+import com.salawat.app.data.InvitePreview
 import com.salawat.app.data.InviteResponse
 import com.salawat.app.data.LeaderboardResponse
 import com.salawat.app.data.MadhabOption
@@ -53,6 +55,10 @@ import com.salawat.app.update.AppUpdateLogic
 import com.salawat.app.update.AppUpdater
 import com.salawat.app.util.InviteLinkParser
 import com.salawat.app.util.buildPrayedAtIso
+import com.salawat.app.util.coerceActiveTab
+import com.salawat.app.util.filterCompetingMembers
+import com.salawat.app.util.isPureSpectator
+import com.salawat.app.util.syncGroupsWithDetail
 import com.salawat.app.widget.DayLandscapeWidgetUpdater
 import com.salawat.app.widget.PrayerRowWidgetUpdater
 import kotlinx.coroutines.CancellationException
@@ -191,7 +197,11 @@ data class SalawatUiState(
     val groupPrayerLogs: GroupPrayerLogsUiState = GroupPrayerLogsUiState(),
     val latestInvite: InviteResponse? = null,
     val pendingInviteCode: String? = null,
+    val pendingInviteRoleHint: GroupRole? = null,
+    val pendingInvitePreview: InvitePreview? = null,
+    val loadingInvitePreview: Boolean = false,
     val pendingTimePickerRequest: PendingTimePickerRequest? = null,
+    val isPureSpectator: Boolean = false,
     val activeTab: MainTab = MainTab.TODAY,
     val showAvatarCreator: Boolean = false,
     val showGroupSettings: Boolean = false,
@@ -215,6 +225,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     private val api = ApiClient(tokenManager = tokenManager)
     private var updateDownloadJob: Job? = null
     private var prayerLogsJob: Job? = null
+    private var invitePreviewJob: Job? = null
     private var prayerLogsRequestSeq: Long = 0L
     private var pendingNotificationDate: LocalDate? = null
     private var liveConfigLoaded = false
@@ -237,6 +248,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             serverConfig = initialServerConfig,
             isLoadingConfig = initialServerConfig == null,
             pendingInviteCode = store.pendingInviteCode,
+            isPureSpectator = store.isPureSpectator,
+            activeTab = coerceActiveTab(MainTab.TODAY, store.isPureSpectator),
             themeMode = store.themeMode,
             timeFormatMode = store.timeFormatMode,
             remindersEnabled = store.remindersEnabled,
@@ -505,8 +518,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 GroupPrayerLogsUiState(groupId = group.id)
             }
+            val competingMembers = filterCompetingMembers(group.members)
             val memberFilterStillValid = baseLogs.filter.userId == null ||
-                group.members.any { it.userId == baseLogs.filter.userId }
+                competingMembers.any { it.userId == baseLogs.filter.userId }
             val currentLogs = if (memberFilterStillValid) {
                 baseLogs
             } else {
@@ -703,6 +717,19 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         prayerDate: String? = null,
         pickTimePrayerKey: String? = null
     ) {
+        if (_uiState.value.isPureSpectator || store.isPureSpectator) {
+            _uiState.update {
+                it.copy(
+                    activeTab = MainTab.LEADERBOARD,
+                    pendingTimePickerRequest = null,
+                    showAvatarCreator = false,
+                    showGroupSettings = false,
+                    showGroupPrayerLog = false
+                )
+            }
+            return
+        }
+
         val parsedDate = prayerDate?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
             try {
                 LocalDate.parse(raw)
@@ -750,7 +777,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshScheduleIfDateMatches(prayerDate: String?) {
-        if (_uiState.value.currentUser == null) return
+        if (_uiState.value.currentUser == null || _uiState.value.isPureSpectator) return
         val selectedDateStr = _uiState.value.selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
         if (prayerDate.isNullOrBlank() || prayerDate == selectedDateStr) {
             loadSchedule(_uiState.value.selectedDate)
@@ -800,12 +827,127 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun computePureSpectator(
+        groups: List<GroupSummary>,
+        userLocation: UserLocation?
+    ): Boolean = isPureSpectator(
+        groups = groups,
+        userLocation = userLocation,
+        hasOptedIntoTracking = store.hasOptedIntoTracking
+    )
+
+    private fun applySpectatorTransitionSideEffects(
+        wasPure: Boolean,
+        nowPure: Boolean,
+        triggerParticipantSync: Boolean = true
+    ) {
+        store.isPureSpectator = nowPure
+        val appContext = getApplication<Application>()
+        if (nowPure && !wasPure) {
+            PrayerReminderScheduler.cancelAll(appContext)
+            PrayerRowWidgetUpdater.updateAll(appContext)
+            DayLandscapeWidgetUpdater.updateAll(appContext)
+        } else if (!nowPure && wasPure) {
+            PrayerRowWidgetUpdater.updateAll(appContext)
+            DayLandscapeWidgetUpdater.updateAll(appContext)
+            if (triggerParticipantSync && _uiState.value.currentUser != null) {
+                refreshReminderSettingsFromServer()
+                loadSchedule(_uiState.value.selectedDate)
+                refreshUpcomingReminders()
+            }
+        }
+    }
+
+    private fun sanitizeLogsForGroup(
+        logsState: GroupPrayerLogsUiState,
+        group: GroupDetail
+    ): Pair<GroupPrayerLogsUiState, Boolean> {
+        val currentFilterUid = logsState.filter.userId ?: return logsState to false
+        val stillCompeting = filterCompetingMembers(group.members).any { it.userId == currentFilterUid }
+        if (stillCompeting) return logsState to false
+        return logsState.copy(
+            filter = logsState.filter.copy(userId = null),
+            loadedFilter = null,
+            response = null,
+            items = emptyList(),
+            summary = GroupPrayerLogsSummary(),
+            isMonthComplete = false,
+            nextCursor = null,
+            hasMore = false
+        ) to true
+    }
+
+    private fun fetchInvitePreview(code: String) {
+        val cleanCode = code.trim()
+        if (cleanCode.isEmpty() || _uiState.value.currentUser != null) return
+        invitePreviewJob?.cancel()
+        invitePreviewJob = viewModelScope.launch {
+            _uiState.update { it.copy(loadingInvitePreview = true) }
+            try {
+                val preview = api.previewInvite(_uiState.value.serverUrl, cleanCode)
+                if (_uiState.value.pendingInviteCode.equals(cleanCode, ignoreCase = true) &&
+                    _uiState.value.currentUser == null
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            pendingInvitePreview = preview,
+                            loadingInvitePreview = false
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(loadingInvitePreview = false) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        pendingInvitePreview = null,
+                        loadingInvitePreview = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun enablePersonalTracking() {
+        val wasPure = _uiState.value.isPureSpectator
+        store.hasOptedIntoTracking = true
+        store.isPureSpectator = false
+        val tz = safeZoneId(_uiState.value.userLocation?.timezone)
+        val today = LocalDate.now(tz)
+        _uiState.update {
+            it.copy(
+                isPureSpectator = false,
+                activeTab = MainTab.TODAY,
+                selectedDate = today,
+                showGroupSettings = false,
+                showGroupPrayerLog = false,
+                statusMessage = "Prayer tracking enabled"
+            )
+        }
+        val appContext = getApplication<Application>()
+        PrayerRowWidgetUpdater.updateAll(appContext)
+        DayLandscapeWidgetUpdater.updateAll(appContext)
+        if (_uiState.value.currentUser != null) {
+            refreshReminderSettingsFromServer()
+            loadSchedule(today)
+            refreshUpcomingReminders()
+        } else if (wasPure) {
+            store.isPureSpectator = false
+        }
+    }
+
     private fun bootstrap() {
         viewModelScope.launch {
             val baseUrl = store.serverUrl
             fetchServerConfig(baseUrl)
             if (!store.authToken.isNullOrBlank()) {
                 hydrateStoredSession(baseUrl)
+            } else {
+                store.pendingInviteCode?.takeIf { it.isNotBlank() }?.let { pending ->
+                    fetchInvitePreview(pending)
+                }
             }
         }
     }
@@ -842,38 +984,92 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         try {
             val user = api.getMe(baseUrl, token)
             val activeToken = store.authToken ?: token
-            val groups = api.listGroups(baseUrl, activeToken)
+            val pending = store.pendingInviteCode?.trim()?.takeIf { it.isNotEmpty() }
+            var joinedGroup: GroupDetail? = null
+            var joinError: String? = null
+            if (pending != null) {
+                store.pendingInviteCode = null
+                try {
+                    joinedGroup = api.joinInvite(baseUrl, activeToken, pending)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    joinError = e.message ?: "Failed to join group"
+                }
+            }
+
+            var groups = api.listGroups(baseUrl, activeToken)
+            if (joinedGroup != null) {
+                groups = syncGroupsWithDetail(groups, joinedGroup)
+            }
+
+            val pureSpectator = computePureSpectator(groups, user.location)
+            store.isPureSpectator = pureSpectator
+
             val notifDate = pendingNotificationDate
             pendingNotificationDate = null
             val tz = safeZoneId(user.location?.timezone)
             val initialDate = notifDate ?: LocalDate.now(tz)
+            val joinedMonth = joinedGroup?.let { YearMonth.now(safeZoneId(it.timezone)) }
+            if (joinedGroup != null) {
+                store.activeGroupId = joinedGroup.id
+            }
 
-            _uiState.update {
-                it.copy(
+            val resolvedTab = when {
+                joinedGroup != null -> MainTab.LEADERBOARD
+                pureSpectator -> MainTab.LEADERBOARD
+                else -> coerceActiveTab(_uiState.value.activeTab, pureSpectator)
+            }
+            val joinStatusMsg = joinedGroup?.let { g ->
+                if (g.isSpectator) "Joined \"${g.name}\" as Spectator" else "Joined \"${g.name}\""
+            }
+
+            invitePreviewJob?.cancel()
+            _uiState.update { state ->
+                state.copy(
                     currentUser = user,
                     userLocation = user.location,
                     groups = groups,
+                    activeGroup = joinedGroup ?: state.activeGroup,
+                    selectedMonth = joinedMonth ?: state.selectedMonth,
+                    leaderboard = if (joinedGroup != null) null else state.leaderboard,
+                    groupPrayerLogs = if (joinedGroup != null) GroupPrayerLogsUiState() else state.groupPrayerLogs,
+                    latestInvite = if (joinedGroup != null) null else state.latestInvite,
                     selectedDate = initialDate,
+                    isPureSpectator = pureSpectator,
+                    activeTab = resolvedTab,
+                    pendingInviteCode = null,
+                    pendingInviteRoleHint = null,
+                    pendingInvitePreview = null,
+                    loadingInvitePreview = false,
+                    pendingTimePickerRequest = if (pureSpectator) null else state.pendingTimePickerRequest,
                     isLoading = false,
-                    authError = null
+                    authError = null,
+                    errorMessage = joinError ?: state.errorMessage,
+                    statusMessage = joinStatusMsg ?: state.statusMessage
                 )
             }
 
-            refreshReminderSettingsFromServer()
-            loadSchedule(initialDate)
-            refreshUpcomingReminders()
-
-            val pending = store.pendingInviteCode
-            if (!pending.isNullOrBlank()) {
-                joinInviteInput(pending)
-                return
+            val appContext = getApplication<Application>()
+            if (pureSpectator) {
+                PrayerReminderScheduler.cancelAll(appContext)
+                PrayerRowWidgetUpdater.updateAll(appContext)
+                DayLandscapeWidgetUpdater.updateAll(appContext)
+            } else {
+                refreshReminderSettingsFromServer()
+                loadSchedule(initialDate)
+                refreshUpcomingReminders()
             }
 
-            val savedGroupId = store.activeGroupId
-            val targetGroupId = savedGroupId?.takeIf { id -> groups.any { it.id == id } }
-                ?: groups.firstOrNull()?.id
-            if (targetGroupId != null) {
-                openGroup(targetGroupId, switchToLeaderboard = false)
+            if (joinedGroup != null && joinedMonth != null) {
+                loadLeaderboard(joinedGroup.id, joinedMonth)
+            } else {
+                val savedGroupId = store.activeGroupId
+                val targetGroupId = savedGroupId?.takeIf { id -> groups.any { it.id == id } }
+                    ?: groups.firstOrNull()?.id
+                if (targetGroupId != null) {
+                    openGroup(targetGroupId, switchToLeaderboard = pureSpectator)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -973,11 +1169,15 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 pendingInviteCode = parsed.code,
-                statusMessage = "Invite code ${parsed.code} ready"
+                pendingInviteRoleHint = parsed.roleHint,
+                pendingInvitePreview = null,
+                statusMessage = if (it.currentUser == null) "Invite code ${parsed.code} ready" else it.statusMessage
             )
         }
         if (_uiState.value.currentUser != null) {
             joinInviteInput(parsed.code)
+        } else {
+            fetchInvitePreview(parsed.code)
         }
     }
 
@@ -1250,37 +1450,94 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun completeLogin(token: String, user: User) {
-        val groups = api.listGroups(_uiState.value.serverUrl, token)
+        val baseUrl = _uiState.value.serverUrl
+        val pending = store.pendingInviteCode?.trim()?.takeIf { it.isNotEmpty() }
+        var joinedGroup: GroupDetail? = null
+        var joinError: String? = null
+        if (pending != null) {
+            store.pendingInviteCode = null
+            try {
+                joinedGroup = api.joinInvite(baseUrl, token, pending)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                joinError = e.message ?: "Failed to join group"
+            }
+        }
+
+        var groups = api.listGroups(baseUrl, token)
+        if (joinedGroup != null) {
+            groups = syncGroupsWithDetail(groups, joinedGroup)
+        }
+
+        val pureSpectator = computePureSpectator(groups, user.location)
+        store.isPureSpectator = pureSpectator
+
         val tz = safeZoneId(user.location?.timezone)
         val today = LocalDate.now(tz)
+        val joinedMonth = joinedGroup?.let { YearMonth.now(safeZoneId(it.timezone)) }
+        if (joinedGroup != null) {
+            store.activeGroupId = joinedGroup.id
+        }
+
+        val resolvedTab = if (joinedGroup != null || pureSpectator) {
+            MainTab.LEADERBOARD
+        } else {
+            MainTab.TODAY
+        }
+        val statusMsg = when {
+            joinedGroup != null && joinedGroup.isSpectator -> "Joined \"${joinedGroup.name}\" as Spectator"
+            joinedGroup != null -> "Joined \"${joinedGroup.name}\""
+            else -> "Welcome, ${user.displayName}"
+        }
+
+        invitePreviewJob?.cancel()
         _uiState.update {
             it.copy(
                 currentUser = user,
                 userLocation = user.location,
                 groups = groups,
+                activeGroup = joinedGroup,
+                selectedMonth = joinedMonth ?: it.selectedMonth,
+                leaderboard = null,
                 selectedDate = today,
-                activeTab = MainTab.TODAY,
+                isPureSpectator = pureSpectator,
+                activeTab = resolvedTab,
+                pendingInviteCode = null,
+                pendingInviteRoleHint = null,
+                pendingInvitePreview = null,
+                loadingInvitePreview = false,
+                pendingTimePickerRequest = if (pureSpectator) null else it.pendingTimePickerRequest,
                 showGroupSettings = false,
                 showGroupPrayerLog = false,
                 groupPrayerLogs = GroupPrayerLogsUiState(),
+                latestInvite = null,
                 isLoading = false,
                 authError = null,
                 configLoadError = null,
-                statusMessage = "Welcome, ${user.displayName}"
+                errorMessage = joinError,
+                statusMessage = statusMsg
             )
         }
-        refreshReminderSettingsFromServer()
-        loadSchedule(today)
-        refreshUpcomingReminders()
 
-        val pending = store.pendingInviteCode
-        if (!pending.isNullOrBlank()) {
-            joinInviteInput(pending)
+        val appContext = getApplication<Application>()
+        if (pureSpectator) {
+            PrayerReminderScheduler.cancelAll(appContext)
+            PrayerRowWidgetUpdater.updateAll(appContext)
+            DayLandscapeWidgetUpdater.updateAll(appContext)
+        } else {
+            refreshReminderSettingsFromServer()
+            loadSchedule(today)
+            refreshUpcomingReminders()
+        }
+
+        if (joinedGroup != null && joinedMonth != null) {
+            loadLeaderboard(joinedGroup.id, joinedMonth)
         } else if (groups.isNotEmpty()) {
             val savedGroupId = store.activeGroupId
             val targetGroupId = savedGroupId?.takeIf { id -> groups.any { it.id == id } }
                 ?: groups.first().id
-            openGroup(targetGroupId, switchToLeaderboard = false)
+            openGroup(targetGroupId, switchToLeaderboard = pureSpectator)
         }
     }
 
@@ -1326,9 +1583,15 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(activeTab = tab, showGroupSettings = false, showGroupPrayerLog = false) }
-        when (tab) {
-            MainTab.TODAY -> loadSchedule(_uiState.value.selectedDate)
+        val isPure = _uiState.value.isPureSpectator
+        val effectiveTab = coerceActiveTab(tab, isPure)
+        _uiState.update { it.copy(activeTab = effectiveTab, showGroupSettings = false, showGroupPrayerLog = false) }
+        when (effectiveTab) {
+            MainTab.TODAY -> {
+                if (!isPure) {
+                    loadSchedule(_uiState.value.selectedDate)
+                }
+            }
             MainTab.LEADERBOARD -> {
                 val activeId = _uiState.value.activeGroup?.id
                 if (activeId != null) {
@@ -1348,7 +1611,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             }
             MainTab.SETTINGS -> {
                 refreshMyLocation()
-                refreshReminderSettingsFromServer()
+                if (!isPure) {
+                    refreshReminderSettingsFromServer()
+                }
             }
         }
     }
@@ -1358,12 +1623,18 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             try {
                 val res = api.getMyLocation(_uiState.value.serverUrl, token)
+                val wasPure = _uiState.value.isPureSpectator
+                var nowPure = wasPure
                 _uiState.update { state ->
+                    nowPure = computePureSpectator(state.groups, res.location)
                     state.copy(
                         userLocation = res.location,
-                        currentUser = state.currentUser?.copy(location = res.location)
+                        currentUser = state.currentUser?.copy(location = res.location),
+                        isPureSpectator = nowPure,
+                        activeTab = coerceActiveTab(state.activeTab, nowPure)
                     )
                 }
+                applySpectatorTransitionSideEffects(wasPure, nowPure)
             } catch (_: Exception) {
                 // Keep cached location when offline
             }
@@ -1384,25 +1655,35 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 }
                 val nextGroupId = remainingGroups.firstOrNull()?.id
                 store.activeGroupId = nextGroupId
-                val msg = if (res.groupDeleted) {
-                    "Left and deleted \"${group.name}\""
-                } else {
-                    "You left \"${group.name}\""
+                val msg = when {
+                    group.isSpectator -> "Stopped watching \"${group.name}\""
+                    res.groupDeleted -> "Left and deleted \"${group.name}\""
+                    else -> "You left \"${group.name}\""
                 }
                 prayerLogsJob?.cancel()
-                _uiState.update {
-                    it.copy(
+                val wasPure = _uiState.value.isPureSpectator
+                val nowPure = computePureSpectator(remainingGroups, _uiState.value.userLocation)
+                _uiState.update { state ->
+                    val nextTab = if (remainingGroups.isEmpty() && wasPure) {
+                        MainTab.LEADERBOARD
+                    } else {
+                        coerceActiveTab(state.activeTab, nowPure)
+                    }
+                    state.copy(
                         groups = remainingGroups,
                         activeGroup = null,
                         leaderboard = null,
                         groupPrayerLogs = GroupPrayerLogsUiState(),
                         latestInvite = null,
+                        isPureSpectator = nowPure,
+                        activeTab = nextTab,
                         showGroupSettings = false,
                         showGroupPrayerLog = false,
                         isLoading = false,
                         statusMessage = msg
                     )
                 }
+                applySpectatorTransitionSideEffects(wasPure, nowPure)
                 if (nextGroupId != null) {
                     openGroup(nextGroupId, switchToLeaderboard = false)
                 }
@@ -1427,28 +1708,23 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val updated = api.kickMember(_uiState.value.serverUrl, token, group.id, userId)
+                val wasPure = _uiState.value.isPureSpectator
+                var nowPure = wasPure
                 _uiState.update { state ->
-                    val updatedLogs = if (state.groupPrayerLogs.filter.userId == userId) {
-                        state.groupPrayerLogs.copy(
-                            filter = state.groupPrayerLogs.filter.copy(userId = null),
-                            loadedFilter = null,
-                            response = null,
-                            items = emptyList(),
-                            summary = GroupPrayerLogsSummary(),
-                            isMonthComplete = false,
-                            nextCursor = null,
-                            hasMore = false
-                        )
-                    } else {
-                        state.groupPrayerLogs
-                    }
+                    val syncedGroups = syncGroupsWithDetail(state.groups, updated)
+                    nowPure = computePureSpectator(syncedGroups, state.userLocation)
+                    val (updatedLogs, _) = sanitizeLogsForGroup(state.groupPrayerLogs, updated)
                     state.copy(
+                        groups = syncedGroups,
                         activeGroup = updated,
                         groupPrayerLogs = updatedLogs,
+                        isPureSpectator = nowPure,
+                        activeTab = coerceActiveTab(state.activeTab, nowPure),
                         isLoading = false,
                         statusMessage = "Removed $targetName from \"${updated.name}\""
                     )
                 }
+                applySpectatorTransitionSideEffects(wasPure, nowPure)
                 refreshGroups()
                 loadLeaderboard(updated.id, _uiState.value.selectedMonth)
             } catch (e: Exception) {
@@ -1462,12 +1738,78 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateMemberRole(
+        groupId: String,
+        userId: String,
+        role: String,
+        displayName: String? = null
+    ) {
+        val token = store.authToken ?: return
+        val currentGroup = _uiState.value.activeGroup
+        val targetName = displayName
+            ?: currentGroup?.members?.firstOrNull { it.userId == userId }?.displayName
+            ?: "Member"
+        val targetRole = GroupRole.fromApi(role)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val updated = api.updateMemberRole(_uiState.value.serverUrl, token, groupId, userId, role)
+                val wasPure = _uiState.value.isPureSpectator
+                var nowPure = wasPure
+                var filterCleared = false
+                _uiState.update { state ->
+                    val syncedGroups = syncGroupsWithDetail(state.groups, updated)
+                    nowPure = computePureSpectator(syncedGroups, state.userLocation)
+                    val (updatedLogs, cleared) = sanitizeLogsForGroup(state.groupPrayerLogs, updated)
+                    filterCleared = cleared
+                    state.copy(
+                        groups = syncedGroups,
+                        activeGroup = if (state.activeGroup?.id == updated.id) updated else state.activeGroup,
+                        groupPrayerLogs = updatedLogs,
+                        isPureSpectator = nowPure,
+                        activeTab = coerceActiveTab(state.activeTab, nowPure),
+                        isLoading = false,
+                        statusMessage = if (targetRole.isSpectator) {
+                            "$targetName is now a Spectator"
+                        } else {
+                            "$targetName is now a Competing Member"
+                        }
+                    )
+                }
+                applySpectatorTransitionSideEffects(wasPure, nowPure)
+                refreshGroups()
+                if (_uiState.value.activeGroup?.id == updated.id) {
+                    loadLeaderboard(updated.id, _uiState.value.selectedMonth)
+                    if (filterCleared && _uiState.value.showGroupPrayerLog) {
+                        loadGroupPrayerLogs(reset = true)
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Failed to update role"
+                    )
+                }
+            }
+        }
+    }
+
     fun refreshGroups() {
         val token = store.authToken ?: return
         viewModelScope.launch {
             try {
                 val groups = api.listGroups(_uiState.value.serverUrl, token)
-                _uiState.update { it.copy(groups = groups) }
+                val wasPure = _uiState.value.isPureSpectator
+                val nowPure = computePureSpectator(groups, _uiState.value.userLocation)
+                _uiState.update {
+                    it.copy(
+                        groups = groups,
+                        isPureSpectator = nowPure,
+                        activeTab = coerceActiveTab(it.activeTab, nowPure)
+                    )
+                }
+                applySpectatorTransitionSideEffects(wasPure, nowPure)
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = e.message ?: "Failed to load groups") }
             }
@@ -1488,11 +1830,13 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     name = name,
                     timezone = timezone
                 )
-                val groups = api.listGroups(_uiState.value.serverUrl, token)
+                val groups = syncGroupsWithDetail(api.listGroups(_uiState.value.serverUrl, token), group)
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.timezone)
                 val month = YearMonth.now(tz)
                 prayerLogsJob?.cancel()
+                val wasPure = _uiState.value.isPureSpectator
+                val nowPure = computePureSpectator(groups, _uiState.value.userLocation)
                 _uiState.update {
                     it.copy(
                         groups = groups,
@@ -1501,6 +1845,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         leaderboard = null,
                         groupPrayerLogs = GroupPrayerLogsUiState(),
                         latestInvite = null,
+                        isPureSpectator = nowPure,
                         activeTab = MainTab.LEADERBOARD,
                         showGroupSettings = false,
                         showGroupPrayerLog = false,
@@ -1508,6 +1853,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         statusMessage = "Group \"${group.name}\" created"
                     )
                 }
+                applySpectatorTransitionSideEffects(wasPure, nowPure)
                 loadLeaderboard(group.id, month)
             } catch (e: Exception) {
                 _uiState.update {
@@ -1525,7 +1871,14 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
         val token = store.authToken ?: run {
             store.pendingInviteCode = parsed.code
-            _uiState.update { it.copy(pendingInviteCode = parsed.code) }
+            _uiState.update {
+                it.copy(
+                    pendingInviteCode = parsed.code,
+                    pendingInviteRoleHint = parsed.roleHint,
+                    pendingInvitePreview = null
+                )
+            }
+            fetchInvitePreview(parsed.code)
             return
         }
 
@@ -1533,34 +1886,49 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val group = api.joinInvite(_uiState.value.serverUrl, token, parsed.code)
-                val groups = api.listGroups(_uiState.value.serverUrl, token)
+                val groups = syncGroupsWithDetail(api.listGroups(_uiState.value.serverUrl, token), group)
                 store.pendingInviteCode = null
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.timezone)
                 val month = YearMonth.now(tz)
                 prayerLogsJob?.cancel()
+                invitePreviewJob?.cancel()
+                val wasPure = _uiState.value.isPureSpectator
+                val nowPure = computePureSpectator(groups, _uiState.value.userLocation)
                 _uiState.update {
                     it.copy(
                         pendingInviteCode = null,
+                        pendingInviteRoleHint = null,
+                        pendingInvitePreview = null,
+                        loadingInvitePreview = false,
                         groups = groups,
                         activeGroup = group,
                         selectedMonth = month,
                         leaderboard = null,
                         groupPrayerLogs = GroupPrayerLogsUiState(),
                         latestInvite = null,
+                        isPureSpectator = nowPure,
                         activeTab = MainTab.LEADERBOARD,
                         showGroupSettings = false,
                         showGroupPrayerLog = false,
                         isLoading = false,
-                        statusMessage = "Joined \"${group.name}\""
+                        statusMessage = if (group.isSpectator) {
+                            "Joined \"${group.name}\" as Spectator"
+                        } else {
+                            "Joined \"${group.name}\""
+                        }
                     )
                 }
+                applySpectatorTransitionSideEffects(wasPure, nowPure)
                 loadLeaderboard(group.id, month)
             } catch (e: Exception) {
                 store.pendingInviteCode = null
                 _uiState.update {
                     it.copy(
                         pendingInviteCode = null,
+                        pendingInviteRoleHint = null,
+                        pendingInvitePreview = null,
+                        loadingInvitePreview = false,
                         isLoading = false,
                         errorMessage = e.message ?: "Failed to join group"
                     )
@@ -1579,23 +1947,36 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 val tz = safeZoneId(group.timezone)
                 val month = YearMonth.now(tz)
                 prayerLogsJob?.cancel()
-                _uiState.update {
-                    it.copy(
+                val wasPure = _uiState.value.isPureSpectator
+                var nowPure = wasPure
+                _uiState.update { state ->
+                    val syncedGroups = syncGroupsWithDetail(state.groups, group)
+                    nowPure = computePureSpectator(syncedGroups, state.userLocation)
+                    val baseLogs = if (state.groupPrayerLogs.groupId == group.id) {
+                        sanitizeLogsForGroup(state.groupPrayerLogs, group).first
+                    } else {
+                        GroupPrayerLogsUiState()
+                    }
+                    val targetTab = if (switchToLeaderboard) {
+                        MainTab.LEADERBOARD
+                    } else {
+                        coerceActiveTab(state.activeTab, nowPure)
+                    }
+                    state.copy(
+                        groups = syncedGroups,
                         activeGroup = group,
                         selectedMonth = month,
-                        leaderboard = it.leaderboard?.takeIf { lb -> lb.groupId == group.id },
-                        groupPrayerLogs = if (it.groupPrayerLogs.groupId == group.id) {
-                            it.groupPrayerLogs
-                        } else {
-                            GroupPrayerLogsUiState()
-                        },
+                        leaderboard = state.leaderboard?.takeIf { lb -> lb.groupId == group.id },
+                        groupPrayerLogs = baseLogs,
                         latestInvite = null,
+                        isPureSpectator = nowPure,
                         showGroupSettings = false,
                         showGroupPrayerLog = false,
-                        activeTab = if (switchToLeaderboard) MainTab.LEADERBOARD else it.activeTab,
+                        activeTab = targetTab,
                         isLoading = false
                     )
                 }
+                applySpectatorTransitionSideEffects(wasPure, nowPure)
                 loadLeaderboard(group.id, month)
             } catch (e: ApiException) {
                 if (e.statusCode == 403 || e.statusCode == 404) {
@@ -1620,7 +2001,26 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val group = api.getGroup(_uiState.value.serverUrl, token, groupId)
                 if (_uiState.value.activeGroup?.id == groupId) {
-                    _uiState.update { it.copy(activeGroup = group) }
+                    val wasPure = _uiState.value.isPureSpectator
+                    var nowPure = wasPure
+                    var filterCleared = false
+                    _uiState.update { state ->
+                        val syncedGroups = syncGroupsWithDetail(state.groups, group)
+                        nowPure = computePureSpectator(syncedGroups, state.userLocation)
+                        val (sanitizedLogs, cleared) = sanitizeLogsForGroup(state.groupPrayerLogs, group)
+                        filterCleared = cleared
+                        state.copy(
+                            groups = syncedGroups,
+                            activeGroup = group,
+                            groupPrayerLogs = sanitizedLogs,
+                            isPureSpectator = nowPure,
+                            activeTab = coerceActiveTab(state.activeTab, nowPure)
+                        )
+                    }
+                    applySpectatorTransitionSideEffects(wasPure, nowPure)
+                    if (filterCleared && _uiState.value.showGroupPrayerLog) {
+                        loadGroupPrayerLogs(reset = true)
+                    }
                 }
             } catch (e: ApiException) {
                 if (e.statusCode == 403 || e.statusCode == 404) {
@@ -1647,6 +2047,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         // Detach immediately so concurrent 403/404s from refreshActiveGroup + loadLeaderboard
         // only execute recovery once.
         prayerLogsJob?.cancel()
+        val wasPure = _uiState.value.isPureSpectator
         _uiState.update {
             it.copy(
                 activeGroup = null,
@@ -1665,19 +2066,28 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
         val nextGroupId = remainingGroups.firstOrNull()?.id
         store.activeGroupId = nextGroupId
-        _uiState.update {
-            it.copy(
+        val nowPure = computePureSpectator(remainingGroups, _uiState.value.userLocation)
+        _uiState.update { state ->
+            val nextTab = if (remainingGroups.isEmpty() && wasPure) {
+                MainTab.LEADERBOARD
+            } else {
+                coerceActiveTab(state.activeTab, nowPure)
+            }
+            state.copy(
                 groups = remainingGroups,
                 activeGroup = null,
                 leaderboard = null,
                 groupPrayerLogs = GroupPrayerLogsUiState(),
                 latestInvite = null,
+                isPureSpectator = nowPure,
+                activeTab = nextTab,
                 showGroupSettings = false,
                 showGroupPrayerLog = false,
                 isLoading = false,
                 errorMessage = message ?: "You are no longer a member of this group"
             )
         }
+        applySpectatorTransitionSideEffects(wasPure, nowPure)
         if (nextGroupId != null) {
             openGroup(nextGroupId, switchToLeaderboard = false)
         }
@@ -1858,7 +2268,16 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             viewModelScope.launch {
                 try {
                     val groups = api.listGroups(_uiState.value.serverUrl, token)
-                    _uiState.update { it.copy(groups = groups) }
+                    val wasPure = _uiState.value.isPureSpectator
+                    val nowPure = computePureSpectator(groups, _uiState.value.userLocation)
+                    _uiState.update {
+                        it.copy(
+                            groups = groups,
+                            isPureSpectator = nowPure,
+                            activeTab = coerceActiveTab(it.activeTab, nowPure)
+                        )
+                    }
+                    applySpectatorTransitionSideEffects(wasPure, nowPure)
                     val nextId = store.activeGroupId?.takeIf { id -> groups.any { it.id == id } }
                         ?: groups.firstOrNull()?.id
                     if (nextId != null) {
@@ -1909,18 +2328,22 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun generateInvite() {
+    fun generateInvite(role: String = GroupRole.MEMBER.apiKey) {
         val token = store.authToken ?: return
         val groupId = _uiState.value.activeGroup?.id ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val invite = api.createInvite(_uiState.value.serverUrl, token, groupId)
+                val invite = api.createInvite(_uiState.value.serverUrl, token, groupId, role = role)
                 _uiState.update {
                     it.copy(
                         latestInvite = invite,
                         isLoading = false,
-                        statusMessage = "Invite created: ${invite.code}"
+                        statusMessage = if (invite.isSpectator) {
+                            "Spectator invite created: ${invite.code}"
+                        } else {
+                            "Invite created: ${invite.code}"
+                        }
                     )
                 }
             } catch (e: Exception) {
@@ -1994,15 +2417,23 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 val savedLoc = res.location ?: loc
                 val tz = safeZoneId(savedLoc.timezone)
                 val today = LocalDate.now(tz)
+                val wasPure = _uiState.value.isPureSpectator
+                store.isPureSpectator = false
                 _uiState.update { state ->
                     state.copy(
                         userLocation = savedLoc,
                         currentUser = state.currentUser?.copy(location = savedLoc),
                         schedule = state.schedule?.takeIf { it.locationConfigured },
                         selectedDate = today,
+                        isPureSpectator = false,
                         savingLocation = false,
                         statusMessage = "Prayer location saved (${savedLoc.timezone})"
                     )
+                }
+                if (wasPure) {
+                    val appContext = getApplication<Application>()
+                    PrayerRowWidgetUpdater.updateAll(appContext)
+                    DayLandscapeWidgetUpdater.updateAll(appContext)
                 }
                 loadSchedule(today)
                 refreshUpcomingReminders()

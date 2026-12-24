@@ -40,7 +40,8 @@ object DayLandscapeWidgetStateResolver {
         nowMillis: Long,
         isSignedIn: Boolean,
         fallbackZoneId: ZoneId = ZoneId.systemDefault(),
-        use24Hour: Boolean = true
+        use24Hour: Boolean = true,
+        isPureSpectator: Boolean = false
     ): DayLandscapeWidgetModel {
         val nowInstant = Instant.ofEpochMilli(nowMillis)
 
@@ -61,6 +62,28 @@ object DayLandscapeWidgetStateResolver {
                 scheduleDate = null,
                 staleMessage = null,
                 emptyMessage = "Tap to sign in to Salawat",
+                needsNetworkRefresh = false,
+                nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
+            )
+        }
+
+        if (isPureSpectator) {
+            val minutes = DayLandscapeEngine.getMinutesOfDay(nowInstant, fallbackZoneId)
+            val frame = DayLandscapeEngine.computeFrame(minutes, DayLandscapeEngine.CANONICAL_ANCHORS)
+            val bannerInfo = DayLandscapeEngine.resolveCurrentPrayerBannerInfo(
+                prayers = null,
+                now = nowInstant,
+                zoneId = fallbackZoneId,
+                use24Hour = use24Hour,
+                isToday = true
+            )
+            return DayLandscapeWidgetModel(
+                frame = frame,
+                bannerInfo = bannerInfo,
+                completedCount = 0,
+                scheduleDate = null,
+                staleMessage = null,
+                emptyMessage = "Spectator mode \u2014 tap to view your group",
                 needsNetworkRefresh = false,
                 nextRefreshAtMillis = nextQuarterHourMillis(nowMillis)
             )

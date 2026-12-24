@@ -74,6 +74,7 @@ import com.salawat.app.ui.components.PrayerLogDetailSheet
 import com.salawat.app.ui.components.TimingStatusPill
 import com.salawat.app.ui.components.UserAvatar
 import com.salawat.app.ui.components.timingStatusStyle
+import com.salawat.app.util.filterCompetingMembers
 import com.salawat.app.util.formatInstantTime
 import com.salawat.app.util.formatLogDateHeader
 import com.salawat.app.util.formatLogTimingOffset
@@ -140,15 +141,25 @@ fun GroupPrayerLogScreen(
 
     val groupTimezone = logsState.timezone ?: state.leaderboard?.timezone ?: group.timezone
     val groupZoneId = remember(groupTimezone) { safeZoneIdOrDefault(groupTimezone) }
-    val viewerTimezone = state.userLocation?.timezone ?: groupTimezone
+    val viewerTimezone = state.userLocation?.timezone ?: ZoneId.systemDefault().id
     val viewerZoneId = remember(viewerTimezone) { safeZoneIdOrDefault(viewerTimezone) }
     val currentMonth = remember(groupZoneId) { YearMonth.now(groupZoneId) }
     val isCurrentMonth = state.selectedMonth == currentMonth
     val todayInViewerZone = remember(now, viewerZoneId) { now.atZone(viewerZoneId).toLocalDate() }
 
-    val selectedMemberName = remember(filter.userId, group.members) {
+    val competingMembers = remember(group.members) {
+        filterCompetingMembers(group.members)
+    }
+
+    LaunchedEffect(filter.userId, competingMembers) {
+        if (filter.userId != null && competingMembers.none { it.userId == filter.userId }) {
+            onSelectMember(null)
+        }
+    }
+
+    val selectedMemberName = remember(filter.userId, competingMembers) {
         filter.userId?.let { uid ->
-            group.members.firstOrNull { it.userId == uid }?.displayName
+            competingMembers.firstOrNull { it.userId == uid }?.displayName
         }
     }
 
@@ -606,7 +617,7 @@ fun GroupPrayerLogScreen(
 
     if (showMemberPicker) {
         MemberFilterSheet(
-            members = group.members,
+            members = competingMembers,
             selectedUserId = filter.userId,
             currentUserId = myId,
             onDismiss = { showMemberPicker = false },
@@ -993,7 +1004,7 @@ private fun MemberFilterSheet(
                                     }
                                 )
                                 Text(
-                                    text = "${members.size} participants",
+                                    text = "${members.size} ${if (members.size == 1) "participant" else "participants"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (isSelected) {
                                         MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)

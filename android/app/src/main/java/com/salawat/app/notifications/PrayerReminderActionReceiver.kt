@@ -28,7 +28,7 @@ class PrayerReminderActionReceiver : BroadcastReceiver() {
         val token = store.authToken
         val prayer = PrayerName.fromApi(prayerKey)
 
-        if (token.isNullOrBlank()) {
+        if (store.isPureSpectator || token.isNullOrBlank()) {
             PrayerReminderNotifications.dismiss(appContext, notificationId)
             return
         }

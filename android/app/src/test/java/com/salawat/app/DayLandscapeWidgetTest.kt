@@ -314,6 +314,27 @@ class DayLandscapeWidgetTest {
     }
 
     @Test
+    fun pureSpectatorShowsCalmPromptWithoutNetworkPollingOrQuickLogEvenWithCachedSchedule() {
+        val upcoming = makeUpcoming(loggedPrayers = mapOf(PrayerName.FAJR to false))
+        val nowMs = Instant.parse("2026-12-20T16:45:00+03:00").toEpochMilli()
+        val model = DayLandscapeWidgetStateResolver.resolve(
+            upcoming = upcoming,
+            nowMillis = nowMs,
+            isSignedIn = true,
+            fallbackZoneId = ZoneId.of("Asia/Amman"),
+            use24Hour = true,
+            isPureSpectator = true
+        )
+
+        assertEquals("Spectator mode \u2014 tap to view your group", model.emptyMessage)
+        assertFalse(model.needsNetworkRefresh)
+        assertNull(model.loggableActivePrayer)
+        assertNull(model.scheduleDate)
+        assertEquals(0, model.completedCount)
+        assertTrue(model.nextRefreshAtMillis > nowMs)
+    }
+
+    @Test
     fun widgetLayoutsContainOnlyRemoteViewsSafeTags() {
         val allowedTags = setOf(
             "FrameLayout",

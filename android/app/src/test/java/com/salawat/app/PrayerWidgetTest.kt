@@ -214,4 +214,20 @@ class PrayerWidgetTest {
         assertEquals("05:45", model24.slots[0].formattedTime)
         assertEquals("15:25", model24.slots[3].formattedTime)
     }
+
+    @Test
+    fun pureSpectatorModeShowsCalmMessageWithoutNetworkPollingEvenWithCachedSchedule() {
+        val now = Instant.parse("2026-12-20T11:00:00Z").toEpochMilli()
+        val model = PrayerWidgetStateResolver.resolve(
+            upcoming = sampleUpcoming(fajrLogged = true),
+            config = PrayerWidgetConfig(),
+            nowMillis = now,
+            isSignedIn = true,
+            isPureSpectator = true
+        )
+        assertTrue(model.slots.isEmpty())
+        assertEquals("Spectator mode \u2014 tap to view your group", model.emptyMessage)
+        assertFalse(model.needsNetworkRefresh)
+        assertNull(model.nextRefreshAtMillis)
+    }
 }

@@ -35,12 +35,23 @@ object PrayerWidgetStateResolver {
         config: PrayerWidgetConfig,
         nowMillis: Long,
         isSignedIn: Boolean,
-        defaultIs24Hour: Boolean = true
+        defaultIs24Hour: Boolean = true,
+        isPureSpectator: Boolean = false
     ): WidgetRowModel {
         if (!isSignedIn) {
             return WidgetRowModel(
                 slots = emptyList(),
                 emptyMessage = "Tap to sign in to Salawat",
+                timezone = null,
+                needsNetworkRefresh = false,
+                nextRefreshAtMillis = null
+            )
+        }
+
+        if (isPureSpectator) {
+            return WidgetRowModel(
+                slots = emptyList(),
+                emptyMessage = "Spectator mode \u2014 tap to view your group",
                 timezone = null,
                 needsNetworkRefresh = false,
                 nextRefreshAtMillis = null

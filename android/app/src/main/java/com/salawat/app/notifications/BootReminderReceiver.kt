@@ -41,7 +41,12 @@ class BootReminderReceiver : BroadcastReceiver() {
             DayLandscapeWidgetUpdater.updateAll(appContext)
         }
 
-        val shouldSyncReminders = store.remindersEnabled && !store.authToken.isNullOrBlank()
+        if (store.isPureSpectator) {
+            PrayerReminderScheduler.cancelAll(appContext)
+            return
+        }
+
+        val shouldSyncReminders = !store.isPureSpectator && store.remindersEnabled && !store.authToken.isNullOrBlank()
         if (!shouldSyncReminders && !hasWidgets) {
             return
         }

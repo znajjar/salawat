@@ -96,8 +96,9 @@ class MainActivity : ComponentActivity() {
             // so configuration changes / screen rotation never replay a consumed OAuth code.
             viewModel.handleAuthCallbackUri(incomingUri)
             intent.data = null
-        } else {
+        } else if (incomingUri != null) {
             viewModel.handleInviteUri(incomingUri)
+            intent.data = null
         }
 
         val dismissNotificationId = intent.getIntExtra(

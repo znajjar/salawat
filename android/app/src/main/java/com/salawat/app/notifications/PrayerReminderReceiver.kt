@@ -25,7 +25,7 @@ class PrayerReminderReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val store = SessionStore(appContext)
         val token = store.authToken
-        if (!store.remindersEnabled || token.isNullOrBlank()) return
+        if (store.isPureSpectator || !store.remindersEnabled || token.isNullOrBlank()) return
 
         val nowMillis = System.currentTimeMillis()
         if (windowEndMillis - nowMillis < 10_000L) return

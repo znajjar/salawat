@@ -14,6 +14,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -95,6 +99,7 @@ import com.salawat.app.data.GroupSummary
 import com.salawat.app.data.LeaderboardEntry
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.TimingStatus
+import com.salawat.app.data.TodayPrayerSlot
 import com.salawat.app.data.formatMultiplierPct
 import com.salawat.app.data.formatZoneSummary
 import com.salawat.app.ui.SalawatUiState
@@ -104,18 +109,22 @@ import com.salawat.app.ui.components.TimezonePickerSheet
 import com.salawat.app.ui.components.UserAvatar
 import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 import com.salawat.app.util.LeaderboardStripMode
+import com.salawat.app.util.MatrixTileVisualState
 import com.salawat.app.util.computeLeaderMargin
 import com.salawat.app.util.computeOnTimePercentage
 import com.salawat.app.util.computeTodayMatrixProgress
 import com.salawat.app.util.formatCompletedMonthPointsHeader
+import com.salawat.app.util.formatGroupRoleLabel
 import com.salawat.app.util.formatLeaderboardPoints
 import com.salawat.app.util.formatLeaderMarginLabel
 import com.salawat.app.util.formatMatrixPrayerLabel
 import com.salawat.app.util.formatMatrixTileStatusLine
 import com.salawat.app.util.formatMatrixTileTimeLine
 import com.salawat.app.util.formatTodayContextChip
+import com.salawat.app.util.hasTodayPrayerSlots
 import com.salawat.app.util.isGoldLeaderEntry
 import com.salawat.app.util.resolveLeaderboardStripMode
+import com.salawat.app.util.resolveMatrixTileState
 import com.salawat.app.util.safeZoneIdOrDefault
 import kotlinx.coroutines.delay
 import java.time.Instant
@@ -168,6 +177,7 @@ fun LeaderboardScreen(
             groups = state.groups,
             activeGroupId = state.activeGroup?.id,
             pendingInviteCode = state.pendingInviteCode,
+            isPureSpectator = state.isPureSpectator,
             isLoading = state.isLoading,
             onDismiss = { showGroupSwitcher = false },
             onSelectGroup = { groupId ->
@@ -315,6 +325,15 @@ private fun ActiveGroupLeaderboardContent(
     val group = state.activeGroup
     val lb = state.leaderboard
     val myId = state.currentUser?.id
+    val extended = LocalSalawatExtendedColors.current
+    val activeGroupSummary = remember(group?.id, state.groups) {
+        group?.let { g -> state.groups.firstOrNull { it.id == g.id } } ?: state.groups.firstOrNull()
+    }
+    val isSpectatingActiveGroup = group?.isSpectator ?: (activeGroupSummary?.isSpectator == true)
+    val isMixedRoleSpectator = isSpectatingActiveGroup && !state.isPureSpectator
+    val spectatorCount = remember(group, activeGroupSummary) {
+        group?.members?.count { it.isSpectator } ?: (activeGroupSummary?.spectatorCount ?: 0)
+    }
     val displayGroupName = group?.name ?: state.groups.firstOrNull()?.name ?: "Leaderboard"
     val effectiveGroupTimezone = lb?.timezone ?: group?.timezone ?: viewerTimezone
     val groupZoneId = remember(effectiveGroupTimezone) {
@@ -392,14 +411,36 @@ private fun ActiveGroupLeaderboardContent(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onOpenPrayerLog,
-                        enabled = group != null
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_prayer_log),
-                            contentDescription = "Prayer Log"
-                        )
+                    if (isSpectatingActiveGroup) {
+                        FilledTonalButton(
+                            onClick = onOpenPrayerLog,
+                            enabled = group != null,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_prayer_log),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Prayer Log",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onOpenPrayerLog,
+                            enabled = group != null
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_prayer_log),
+                                contentDescription = "Prayer Log"
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onOpenGroupSettings,
@@ -407,11 +448,56 @@ private fun ActiveGroupLeaderboardContent(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_group_settings),
-                            contentDescription = "Group settings"
+                            contentDescription = if (isSpectatingActiveGroup) "Group info" else "Group settings"
                         )
                     }
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh leaderboard")
+                    }
+                }
+            }
+
+            if (isSpectatingActiveGroup) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = extended.spectatorBg,
+                        border = BorderStroke(1.dp, extended.spectatorBorder),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_spectator),
+                                contentDescription = null,
+                                tint = extended.spectatorFg,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Viewing as Spectator",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = extended.spectatorFg,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    if (isMixedRoleSpectator) {
+                        Text(
+                            text = "Your prayers aren't counted here",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -423,10 +509,25 @@ private fun ActiveGroupLeaderboardContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else if (lb.entries.isEmpty()) {
-                Text("No members in this group yet.")
+                Text(
+                    text = if (spectatorCount > 0 || isSpectatingActiveGroup) {
+                        "No competing members in this group yet."
+                    } else {
+                        "No members in this group yet."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             } else {
                 val anyEntryHasToday = remember(lb.entries) {
                     lb.entries.any { it.todayPrayerDate != null }
+                }
+                val showSlotLegend = remember(lb.entries) {
+                    hasTodayPrayerSlots(lb.entries)
+                }
+                val isViewingActiveMonth = !lb.isMonthComplete && (anyEntryHasToday || isCurrentMonth)
+                if (isViewingActiveMonth) {
+                    PrayerMatrixLegendStrip(hasLiveSlots = showSlotLegend)
                 }
                 val completedMonthHeader = remember(lb.month, state.selectedMonth) {
                     formatCompletedMonthPointsHeader(lb.month, state.selectedMonth)
@@ -615,12 +716,14 @@ private fun GroupSwitcherSheet(
     groups: List<GroupSummary>,
     activeGroupId: String?,
     pendingInviteCode: String?,
+    isPureSpectator: Boolean,
     isLoading: Boolean,
     onDismiss: () -> Unit,
     onSelectGroup: (String) -> Unit,
     onJoinInvite: (String) -> Unit,
     onOpenCreateGroup: () -> Unit
 ) {
+    val extended = LocalSalawatExtendedColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var inviteInput by remember(pendingInviteCode) { mutableStateOf(pendingInviteCode.orEmpty()) }
 
@@ -680,25 +783,61 @@ private fun GroupSwitcherSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val memberWord = if (group.memberCount == 1) "member" else "members"
+                                val spectatorSuffix = if (group.spectatorCount > 0) {
+                                    val specWord = if (group.spectatorCount == 1) "spectator" else "spectators"
+                                    " \u00B7 ${group.spectatorCount} $specWord"
+                                } else {
+                                    ""
+                                }
                                 Text(
-                                    text = "${group.memberCount} members • ${group.timezone}",
+                                    text = "${group.memberCount} $memberWord$spectatorSuffix \u2022 ${group.timezone}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (isSelected) {
                                         MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (group.role == "admin") "Admin" else "Member",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                if (group.isSpectator) {
+                                    Surface(
+                                        color = extended.spectatorBg,
+                                        border = BorderStroke(1.dp, extended.spectatorBorder),
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_spectator),
+                                                contentDescription = null,
+                                                tint = extended.spectatorFg,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = "Spectator",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = extended.spectatorFg
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = formatGroupRoleLabel(group.role),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
@@ -740,18 +879,34 @@ private fun GroupSwitcherSheet(
                 }
             }
 
-            FilledTonalButton(
-                onClick = onOpenCreateGroup,
-                enabled = !isLoading,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Create New Group")
+            if (isPureSpectator) {
+                TextButton(
+                    onClick = onOpenCreateGroup,
+                    enabled = !isLoading,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Start a competing group")
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = onOpenCreateGroup,
+                    enabled = !isLoading,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Create New Group")
+                }
             }
         }
     }
@@ -1301,6 +1456,91 @@ private fun MultiplierBadge(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PrayerMatrixLegendStrip(hasLiveSlots: Boolean) {
+    val extended = LocalSalawatExtendedColors.current
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        LegendSwatchItem(
+            label = "On Time",
+            fillColor = MaterialTheme.colorScheme.primaryContainer,
+            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        )
+        LegendSwatchItem(
+            label = "Late",
+            fillColor = extended.lateContainer,
+            borderColor = extended.lateBorder
+        )
+        LegendSwatchItem(
+            label = "Later",
+            fillColor = MaterialTheme.colorScheme.errorContainer,
+            borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+        )
+        if (hasLiveSlots) {
+            LegendSwatchItem(
+                label = "Open",
+                fillColor = extended.tileOpenBg,
+                borderColor = extended.tileOpenBorder
+            )
+            LegendSwatchItem(
+                label = "Missed",
+                fillColor = extended.tileMissedBg,
+                borderColor = extended.tileMissedBorder
+            )
+            LegendSwatchItem(
+                label = "Upcoming",
+                fillColor = extended.tileUpcomingBg,
+                borderColor = extended.tileUpcomingBorder
+            )
+        } else {
+            LegendSwatchItem(
+                label = "Not Logged",
+                fillColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                borderColor = MaterialTheme.colorScheme.outlineVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegendSwatchItem(
+    label: String,
+    fillColor: Color,
+    borderColor: Color
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(fillColor)
+                .drawBehind {
+                    drawCircle(
+                        color = borderColor,
+                        radius = size.minDimension / 2f - 0.6.dp.toPx(),
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                }
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
 @Composable
 private fun TodayPrayerMatrixStrip(
     entry: LeaderboardEntry,
@@ -1318,6 +1558,9 @@ private fun TodayPrayerMatrixStrip(
     }
     val prayersByName = remember(entry.todayPrayers) {
         entry.todayPrayers.associateBy { it.prayer }
+    }
+    val slotsByName = remember(entry.todayPrayerSlots) {
+        entry.todayPrayerSlots.associateBy { it.prayer }
     }
     val progress = remember(entry.todayPrayers) {
         computeTodayMatrixProgress(entry.todayPrayers)
@@ -1444,10 +1687,12 @@ private fun TodayPrayerMatrixStrip(
         ) {
             PrayerName.entries.forEach { prayer ->
                 val log = prayersByName[prayer]
+                val slot = slotsByName[prayer]
                 DailyMatrixTile(
                     memberName = entry.displayName,
                     prayer = prayer,
                     log = log,
+                    slot = slot,
                     isGoldLeader = isGoldLeader,
                     memberZoneId = memberZoneId,
                     use24Hour = use24Hour,
@@ -1469,6 +1714,7 @@ private fun DailyMatrixTile(
     memberName: String,
     prayer: PrayerName,
     log: GroupPrayerLogItem?,
+    slot: TodayPrayerSlot?,
     isGoldLeader: Boolean,
     memberZoneId: ZoneId,
     use24Hour: Boolean,
@@ -1478,51 +1724,76 @@ private fun DailyMatrixTile(
 ) {
     val extended = LocalSalawatExtendedColors.current
     val tileShape = RoundedCornerShape(8.dp)
+    val tileState = remember(log, slot) { resolveMatrixTileState(log, slot) }
 
     val bgColor: Color
     val borderColor: Color
     val textColor: Color
-    val isDashed = log == null
+    val isDashed = tileState == MatrixTileVisualState.EMPTY || tileState == MatrixTileVisualState.UPCOMING
+    val borderWidth = if (tileState == MatrixTileVisualState.OPEN) 1.5.dp else 1.dp
 
-    when {
-        log == null -> {
-            bgColor = if (isGoldLeader) extended.goldTileEmptyBg else MaterialTheme.colorScheme.surfaceContainerLow
-            borderColor = if (isGoldLeader) extended.goldTileEmptyBorder else MaterialTheme.colorScheme.outlineVariant
-            textColor = if (isGoldLeader) extended.goldTileEmptyInk else MaterialTheme.colorScheme.outline
-        }
-        log.timingStatus == TimingStatus.ON_TIME && log.inGracePeriod -> {
+    when (tileState) {
+        MatrixTileVisualState.ON_TIME_GRACE -> {
             bgColor = if (isGoldLeader) extended.goldTileGraceBg else MaterialTheme.colorScheme.primaryContainer
             borderColor = if (isGoldLeader) extended.goldTileGraceBorder else MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
             textColor = if (isGoldLeader) extended.goldTileGraceInk else MaterialTheme.colorScheme.onPrimaryContainer
         }
-        log.timingStatus == TimingStatus.ON_TIME -> {
+        MatrixTileVisualState.ON_TIME_DECAY -> {
             bgColor = if (isGoldLeader) extended.goldTileDecayBg else extended.onTimeDecayBg
             borderColor = if (isGoldLeader) extended.goldTileDecayBorder else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
             textColor = if (isGoldLeader) extended.goldTileDecayInk else MaterialTheme.colorScheme.onPrimaryContainer
         }
-        log.timingStatus == TimingStatus.LATE -> {
+        MatrixTileVisualState.LATE -> {
             bgColor = extended.lateContainer
             borderColor = extended.lateBorder
             textColor = extended.lateOnContainer
         }
-        else -> {
+        MatrixTileVisualState.LATER_DAY -> {
             bgColor = if (isGoldLeader) extended.goldTileLaterDayBg else MaterialTheme.colorScheme.errorContainer
             borderColor = if (isGoldLeader) extended.goldTileLaterDayBorder else MaterialTheme.colorScheme.error.copy(alpha = 0.34f)
             textColor = MaterialTheme.colorScheme.onErrorContainer
         }
+        MatrixTileVisualState.OPEN -> {
+            bgColor = if (isGoldLeader) extended.goldTileOpenBg else extended.tileOpenBg
+            borderColor = if (isGoldLeader) extended.goldTileOpenBorder else extended.tileOpenBorder
+            textColor = if (isGoldLeader) extended.goldTileOpenFg else extended.tileOpenFg
+        }
+        MatrixTileVisualState.MISSED -> {
+            bgColor = if (isGoldLeader) extended.goldTileMissedBg else extended.tileMissedBg
+            borderColor = if (isGoldLeader) extended.goldTileMissedBorder else extended.tileMissedBorder
+            textColor = if (isGoldLeader) extended.goldTileMissedFg else extended.tileMissedFg
+        }
+        MatrixTileVisualState.UPCOMING -> {
+            bgColor = if (isGoldLeader) extended.goldTileUpcomingBg else extended.tileUpcomingBg
+            borderColor = if (isGoldLeader) extended.goldTileUpcomingBorder else extended.tileUpcomingBorder
+            textColor = if (isGoldLeader) extended.goldTileUpcomingFg else extended.tileUpcomingFg
+        }
+        MatrixTileVisualState.EMPTY -> {
+            bgColor = if (isGoldLeader) extended.goldTileEmptyBg else MaterialTheme.colorScheme.surfaceContainerLow
+            borderColor = if (isGoldLeader) extended.goldTileEmptyBorder else MaterialTheme.colorScheme.outlineVariant
+            textColor = if (isGoldLeader) extended.goldTileEmptyInk else MaterialTheme.colorScheme.outline
+        }
     }
 
     val prayerLabel = formatMatrixPrayerLabel(prayer, abbreviate)
-    val statusLine = remember(log) { formatMatrixTileStatusLine(log) }
-    val timeLine = remember(log, memberZoneId, use24Hour) {
-        formatMatrixTileTimeLine(log, memberZoneId, use24Hour)
+    val statusLine = remember(log, slot) { formatMatrixTileStatusLine(log, slot) }
+    val timeLine = remember(log, slot, memberZoneId, use24Hour) {
+        formatMatrixTileTimeLine(log, slot, memberZoneId, use24Hour)
     }
-    val tileDescription = remember(memberName, prayer, log, statusLine, timeLine) {
-        if (log == null) {
-            "$memberName ${prayer.label}: Not logged"
-        } else {
+    val tileDescription = remember(memberName, prayer, log, tileState, statusLine, timeLine) {
+        if (log != null) {
             val timePart = if (timeLine.isNotEmpty()) " at $timeLine" else ""
             "$memberName ${prayer.label}: ${log.timingStatus.label}, $statusLine$timePart. Tap for details"
+        } else {
+            when (tileState) {
+                MatrixTileVisualState.OPEN -> {
+                    val endPart = if (timeLine.isNotEmpty()) ", ends ${timeLine.removePrefix("\u2192")}" else ""
+                    "$memberName ${prayer.label}: Open now$endPart"
+                }
+                MatrixTileVisualState.MISSED -> "$memberName ${prayer.label}: Missed"
+                MatrixTileVisualState.UPCOMING -> "$memberName ${prayer.label}: Upcoming"
+                else -> "$memberName ${prayer.label}: Not logged"
+            }
         }
     }
 
@@ -1568,7 +1839,7 @@ private fun DailyMatrixTile(
                     fontFeatureSettings = "tnum"
                 ),
                 fontWeight = FontWeight.Medium,
-                color = textColor.copy(alpha = if (isDashed) 0.55f else 0.82f),
+                color = textColor.copy(alpha = if (isDashed) 0.55f else 0.85f),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
@@ -1583,12 +1854,22 @@ private fun DailyMatrixTile(
             modifier = modifier.semantics { contentDescription = tileDescription },
             shape = tileShape,
             color = bgColor,
-            border = BorderStroke(1.dp, borderColor)
+            border = BorderStroke(borderWidth, borderColor)
+        ) {
+            tileContent()
+        }
+    } else if (!isDashed) {
+        // Non-interactive solid state (Open Now / Missed)
+        Surface(
+            modifier = modifier.semantics { contentDescription = tileDescription },
+            shape = tileShape,
+            color = bgColor,
+            border = BorderStroke(borderWidth, borderColor)
         ) {
             tileContent()
         }
     } else {
-        // Unlogged tile: static dashed box with no ripple
+        // Unlogged/upcoming tile: static dashed box with no ripple
         Box(
             modifier = modifier
                 .clip(tileShape)

@@ -2,6 +2,7 @@ package com.salawat.app
 
 import com.salawat.app.data.ApiClient
 import com.salawat.app.data.DecayCurve
+import com.salawat.app.data.GroupMember
 import com.salawat.app.data.GroupPrayerLogItem
 import com.salawat.app.data.GroupPrayerLogSort
 import com.salawat.app.data.GroupPrayerLogsResponse
@@ -12,6 +13,7 @@ import com.salawat.app.data.TimingStatus
 import com.salawat.app.ui.GroupPrayerLogsFilter
 import com.salawat.app.ui.GroupPrayerLogsUiState
 import com.salawat.app.util.computeWindowBarMetrics
+import com.salawat.app.util.filterCompetingMembers
 import com.salawat.app.util.formatBackdatedDelayNote
 import com.salawat.app.util.formatDurationMinutes
 import com.salawat.app.util.formatInstantDateTime
@@ -539,5 +541,21 @@ class GroupPrayerLogsTest {
 
         // Guard rejects stale cursor if active month does not match loaded month
         assertFalse(loaded.canLoadMoreFor("grp-1", "2026-12"))
+    }
+
+    @Test
+    fun memberFilterListExcludesSpectatorsAndDetectsStaleDemotedFilter() {
+        val members = listOf(
+            GroupMember("u-admin", "Omar", null, null, "admin", "2026-12-01T08:00:00Z", "Asia/Amman"),
+            GroupMember("u-member", "Zaid", null, null, "member", "2026-12-02T08:00:00Z", "Asia/Amman"),
+            GroupMember("u-spec", "Mom", null, null, "spectator", "2026-12-03T08:00:00Z", null)
+        )
+        val competing = filterCompetingMembers(members)
+        assertEquals(listOf("u-admin", "u-member"), competing.map { it.userId })
+        assertFalse(competing.any { it.userId == "u-spec" })
+
+        val filter = GroupPrayerLogsFilter(userId = "u-spec")
+        val stillValid = competing.any { it.userId == filter.userId }
+        assertFalse(stillValid)
     }
 }

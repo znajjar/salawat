@@ -1,12 +1,14 @@
 package com.salawat.app.util
 
+import com.salawat.app.data.GroupRole
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 data class ParsedInvite(
     val code: String,
-    val serverUrl: String? = null
+    val serverUrl: String? = null,
+    val roleHint: GroupRole? = null
 )
 
 object InviteLinkParser {
@@ -44,7 +46,8 @@ object InviteLinkParser {
             val server = params["server"]?.trim()?.trimEnd('/')?.takeIf {
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
             }
-            ParsedInvite(code = code, serverUrl = server)
+            val roleHint = parseRoleHint(params["role"])
+            ParsedInvite(code = code, serverUrl = server, roleHint = roleHint)
         } catch (_: Exception) {
             null
         }
@@ -58,19 +61,28 @@ object InviteLinkParser {
             val portSuffix = if (uri.port != -1) ":${uri.port}" else ""
             val serverUrl = "$scheme://$host$portSuffix"
 
+            val params = parseQueryParams(uri.rawQuery.orEmpty())
             val segments = uri.path.orEmpty().trim('/').split('/').filter { it.isNotEmpty() }
             val joinIdx = segments.indexOfFirst { it.equals("join", ignoreCase = true) }
             val code = when {
                 joinIdx >= 0 && joinIdx + 1 < segments.size -> segments[joinIdx + 1]
                 segments.isNotEmpty() -> segments.last()
-                else -> parseQueryParams(uri.rawQuery.orEmpty())["code"]
+                else -> params["code"]
             }?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return null
 
-            ParsedInvite(code = code, serverUrl = serverUrl)
+            val roleHint = parseRoleHint(params["role"])
+            ParsedInvite(code = code, serverUrl = serverUrl, roleHint = roleHint)
         } catch (_: Exception) {
             null
         }
     }
+
+    private fun parseRoleHint(raw: String?): GroupRole? =
+        when (GroupRole.parseOrNull(raw)) {
+            GroupRole.MEMBER -> GroupRole.MEMBER
+            GroupRole.SPECTATOR -> GroupRole.SPECTATOR
+            else -> null
+        }
 
     private fun parseQueryParams(rawQuery: String): Map<String, String> {
         if (rawQuery.isEmpty()) return emptyMap()

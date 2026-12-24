@@ -4,6 +4,7 @@ import com.salawat.app.data.GroupPrayerLogItem
 import com.salawat.app.data.LeaderboardEntry
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.TimingStatus
+import com.salawat.app.data.TodayPrayerSlot
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.YearMonth
@@ -17,6 +18,17 @@ enum class LeaderboardStripMode {
     UNCONFIGURED_LOCATION,
     COMPLETED_MONTH_POINTS,
     NONE
+}
+
+enum class MatrixTileVisualState {
+    ON_TIME_GRACE,
+    ON_TIME_DECAY,
+    LATE,
+    LATER_DAY,
+    OPEN,
+    MISSED,
+    UPCOMING,
+    EMPTY
 }
 
 data class TodayMatrixProgress(
@@ -98,12 +110,45 @@ fun formatMatrixPrayerLabel(prayer: PrayerName, abbreviate: Boolean): String {
     }
 }
 
-fun formatMatrixTileStatusLine(log: GroupPrayerLogItem?): String {
-    if (log == null) return "\u2014"
-    return when (log.timingStatus) {
-        TimingStatus.ON_TIME -> "+${formatLeaderboardPoints(log.points)}"
-        TimingStatus.LATE -> "Late"
-        TimingStatus.LATER_DAY -> "Later"
+fun hasTodayPrayerSlots(entries: List<LeaderboardEntry>): Boolean =
+    entries.any { it.todayPrayerSlots.isNotEmpty() }
+
+fun resolveMatrixTileState(
+    log: GroupPrayerLogItem?,
+    slot: TodayPrayerSlot? = null
+): MatrixTileVisualState {
+    if (log != null) {
+        return when (log.timingStatus) {
+            TimingStatus.ON_TIME ->
+                if (log.inGracePeriod) MatrixTileVisualState.ON_TIME_GRACE else MatrixTileVisualState.ON_TIME_DECAY
+            TimingStatus.LATE -> MatrixTileVisualState.LATE
+            TimingStatus.LATER_DAY -> MatrixTileVisualState.LATER_DAY
+        }
+    }
+    return when (slot?.state?.lowercase()) {
+        TodayPrayerSlot.STATE_OPEN -> MatrixTileVisualState.OPEN
+        TodayPrayerSlot.STATE_MISSED -> MatrixTileVisualState.MISSED
+        TodayPrayerSlot.STATE_UPCOMING -> MatrixTileVisualState.UPCOMING
+        else -> MatrixTileVisualState.EMPTY
+    }
+}
+
+fun formatMatrixTileStatusLine(
+    log: GroupPrayerLogItem?,
+    slot: TodayPrayerSlot? = null
+): String {
+    if (log != null) {
+        return when (log.timingStatus) {
+            TimingStatus.ON_TIME -> "+${formatLeaderboardPoints(log.points)}"
+            TimingStatus.LATE -> "Late"
+            TimingStatus.LATER_DAY -> "Later"
+        }
+    }
+    return when (slot?.state?.lowercase()) {
+        TodayPrayerSlot.STATE_OPEN -> "Open"
+        TodayPrayerSlot.STATE_MISSED -> "Missed"
+        TodayPrayerSlot.STATE_UPCOMING -> "\u2014"
+        else -> "\u2014"
     }
 }
 
@@ -111,13 +156,34 @@ fun formatMatrixTileTimeLine(
     log: GroupPrayerLogItem?,
     memberZoneId: ZoneId,
     use24Hour: Boolean
+): String = formatMatrixTileTimeLine(
+    log = log,
+    slot = null,
+    memberZoneId = memberZoneId,
+    use24Hour = use24Hour
+)
+
+fun formatMatrixTileTimeLine(
+    log: GroupPrayerLogItem?,
+    slot: TodayPrayerSlot?,
+    memberZoneId: ZoneId,
+    use24Hour: Boolean
 ): String {
-    if (log == null) return ""
-    return when (log.timingStatus) {
-        TimingStatus.ON_TIME, TimingStatus.LATE ->
-            formatCompactInstantTime(log.prayedAt, memberZoneId, use24Hour)
-        TimingStatus.LATER_DAY -> formatMatrixLaterDayLabel(log, memberZoneId)
+    if (log != null) {
+        return when (log.timingStatus) {
+            TimingStatus.ON_TIME, TimingStatus.LATE ->
+                formatCompactInstantTime(log.prayedAt, memberZoneId, use24Hour)
+            TimingStatus.LATER_DAY -> formatMatrixLaterDayLabel(log, memberZoneId)
+        }
     }
+    val windowEnd = slot?.windowEnd
+    if (slot != null && slot.state.equals(TodayPrayerSlot.STATE_OPEN, ignoreCase = true) && !windowEnd.isNullOrBlank()) {
+        val compact = formatCompactInstantTime(windowEnd, memberZoneId, use24Hour)
+        if (compact.isNotEmpty()) {
+            return "\u2192$compact"
+        }
+    }
+    return ""
 }
 
 private fun formatMatrixLaterDayLabel(

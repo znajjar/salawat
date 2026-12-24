@@ -201,6 +201,18 @@ class SessionStore(context: Context) : AuthTokenStore {
             prefs.edit().putString(KEY_SKIPPED_UPDATE_VERSION, value).apply()
         }
 
+    var isPureSpectator: Boolean
+        get() = prefs.getBoolean(KEY_IS_PURE_SPECTATOR, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_IS_PURE_SPECTATOR, value).apply()
+        }
+
+    var hasOptedIntoTracking: Boolean
+        get() = prefs.getBoolean(KEY_HAS_OPTED_INTO_TRACKING, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HAS_OPTED_INTO_TRACKING, value).apply()
+        }
+
     override fun saveTokens(tokens: AuthTokens) {
         prefs.edit().apply {
             putString(KEY_AUTH_TOKEN, tokens.accessToken)
@@ -231,6 +243,8 @@ class SessionStore(context: Context) : AuthTokenStore {
             .remove(KEY_ACTIVE_GROUP_ID)
             .remove(KEY_CACHED_UPCOMING_SCHEDULE)
             .remove(KEY_SCHEDULED_ALARM_CODES)
+            .remove(KEY_IS_PURE_SPECTATOR)
+            .remove(KEY_HAS_OPTED_INTO_TRACKING)
             .apply()
     }
 
@@ -255,5 +269,7 @@ class SessionStore(context: Context) : AuthTokenStore {
         private const val KEY_SCHEDULED_ALARM_CODES = "scheduled_alarm_codes"
         private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at_ms"
         private const val KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version"
+        private const val KEY_IS_PURE_SPECTATOR = "is_pure_spectator"
+        private const val KEY_HAS_OPTED_INTO_TRACKING = "has_opted_into_tracking"
     }
 }

@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -20,13 +21,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -48,14 +52,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.salawat.app.R
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.TimeFormatMode
 import com.salawat.app.data.UpcomingSchedule
 import com.salawat.app.ui.components.rememberSystemIs24Hour
+import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 import com.salawat.app.ui.theme.SalawatTheme
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -97,6 +104,7 @@ class PrayerRowWidgetConfigureActivity : ComponentActivity() {
                     appTimeFormatMode = sessionStore.timeFormatMode,
                     upcoming = cachedUpcoming,
                     isSignedIn = !sessionStore.authToken.isNullOrBlank(),
+                    isPureSpectator = sessionStore.isPureSpectator,
                     onCancel = { finish() },
                     onSave = { updated ->
                         configStore.save(appWidgetId, updated)
@@ -124,22 +132,25 @@ private fun PrayerRowWidgetConfigureScreen(
     appTimeFormatMode: TimeFormatMode,
     upcoming: UpcomingSchedule?,
     isSignedIn: Boolean,
+    isPureSpectator: Boolean,
     onCancel: () -> Unit,
     onSave: (PrayerWidgetConfig) -> Unit
 ) {
+    val extended = LocalSalawatExtendedColors.current
     var config by remember { mutableStateOf(initialConfig) }
     var darkWallpaperPreview by remember { mutableStateOf(true) }
     val systemDark = isSystemInDarkTheme()
     val systemIs24Hour = rememberSystemIs24Hour()
     val appDefaultIs24Hour = appTimeFormatMode.is24Hour(systemIs24Hour)
 
-    val previewSlots = remember(upcoming, config, isSignedIn, appDefaultIs24Hour) {
+    val previewSlots = remember(upcoming, config, isSignedIn, isPureSpectator, appDefaultIs24Hour) {
         val resolved = PrayerWidgetStateResolver.resolve(
             upcoming = upcoming,
             config = config,
             nowMillis = System.currentTimeMillis(),
             isSignedIn = isSignedIn,
-            defaultIs24Hour = appDefaultIs24Hour
+            defaultIs24Hour = appDefaultIs24Hour,
+            isPureSpectator = isPureSpectator
         )
         if (resolved.slots.size == 5) {
             resolved.slots
@@ -168,6 +179,42 @@ private fun PrayerRowWidgetConfigureScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (isPureSpectator) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = extended.spectatorBg),
+                    border = BorderStroke(1.dp, extended.spectatorBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_spectator),
+                                contentDescription = null,
+                                tint = extended.spectatorFg,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Spectator Mode Active",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = extended.spectatorFg
+                            )
+                        }
+                        Text(
+                            text = "Prayer time widgets display personal prayer schedules for participating members. In Spectator Mode, tapping this widget opens your group's leaderboard. You can enable personal prayer tracking anytime in Settings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extended.spectatorFg.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+            }
+
             // Live Widget Preview on simulated wallpaper
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(

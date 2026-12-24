@@ -38,6 +38,8 @@ import com.salawat.app.ui.screens.GroupSettingsScreen
 import com.salawat.app.ui.screens.LeaderboardScreen
 import com.salawat.app.ui.screens.SignInScreen
 import com.salawat.app.ui.screens.TodayPrayersScreen
+import com.salawat.app.util.coerceActiveTab
+import com.salawat.app.util.visibleMainTabs
 import java.time.ZoneId
 
 @Composable
@@ -71,20 +73,22 @@ fun SalawatApp(viewModel: SalawatViewModel) {
 
     val showingGroupSettings = state.showGroupSettings && state.activeGroup != null
     val showingGroupPrayerLog = state.showGroupPrayerLog && state.activeGroup != null
+    val navTabs = remember(state.isPureSpectator) { visibleMainTabs(state.isPureSpectator) }
+    val effectiveTab = coerceActiveTab(state.activeTab, state.isPureSpectator)
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             if (state.currentUser != null && !state.showAvatarCreator && !showingGroupSettings && !showingGroupPrayerLog) {
                 NavigationBar {
-                    MainTab.entries.forEach { tab ->
+                    navTabs.forEach { tab ->
                         val icon = when (tab) {
                             MainTab.TODAY -> Icons.Default.CheckCircle
                             MainTab.LEADERBOARD -> Icons.Default.DateRange
                             MainTab.SETTINGS -> Icons.Default.Settings
                         }
                         NavigationBarItem(
-                            selected = state.activeTab == tab,
+                            selected = effectiveTab == tab,
                             onClick = { viewModel.selectTab(tab) },
                             icon = { Icon(icon, contentDescription = tab.label) },
                             label = { Text(tab.label) }
@@ -145,7 +149,12 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                             onSaveScoring = viewModel::saveScoringConfig,
                             onSaveGroupDetails = viewModel::saveGroupDetails,
                             onLeaveGroup = viewModel::leaveGroup,
-                            onKickMember = viewModel::kickMember
+                            onKickMember = viewModel::kickMember,
+                            onUpdateMemberRole = { userId, role, displayName ->
+                                state.activeGroup?.id?.let { groupId ->
+                                    viewModel.updateMemberRole(groupId, userId, role, displayName)
+                                }
+                            }
                         )
                     }
                     showingGroupPrayerLog -> {
@@ -164,7 +173,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                         )
                     }
                     else -> {
-                        when (state.activeTab) {
+                        when (effectiveTab) {
                             MainTab.TODAY -> TodayPrayersScreen(
                                 state = state,
                                 use24Hour = use24Hour,
@@ -203,6 +212,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 onSendTestReminder = viewModel::sendTestReminderNotification,
                                 onSaveMyLocation = viewModel::saveMyLocation,
                                 onCustomizeAvatar = viewModel::openAvatarCreator,
+                                onEnablePersonalTracking = viewModel::enablePersonalTracking,
                                 onCheckForUpdates = { viewModel.checkForAppUpdate(manual = true) },
                                 onOpenUpdateDialog = viewModel::openUpdateDialog,
                                 onOpenAccountManagement = { viewModel.openAccountManagement(context) },

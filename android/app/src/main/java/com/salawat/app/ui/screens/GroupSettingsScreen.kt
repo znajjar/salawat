@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,10 +31,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +49,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -61,14 +72,17 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.salawat.app.R
 import com.salawat.app.data.DecayCurve
 import com.salawat.app.data.GroupMember
+import com.salawat.app.data.GroupRole
 import com.salawat.app.data.GroupScoringConfig
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScoringRule
@@ -83,8 +97,13 @@ import com.salawat.app.data.weeklyMultiplierSchedulePct
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.TimezonePickerSheet
 import com.salawat.app.ui.components.UserAvatar
+import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 import com.salawat.app.util.buildLeaveGroupDialogCopy
+import com.salawat.app.util.canChangeMemberRole
 import com.salawat.app.util.canKickMember
+import com.salawat.app.util.formatGroupRoleLabel
+import com.salawat.app.util.nextToggleRole
+import com.salawat.app.util.partitionGroupMembers
 
 internal enum class GroupSettingsTab(val label: String) {
     GROUP("Group"),
@@ -112,14 +131,16 @@ private enum class CurveKind(val label: String) {
 fun GroupSettingsScreen(
     state: SalawatUiState,
     onClose: () -> Unit,
-    onGenerateInvite: () -> Unit,
+    onGenerateInvite: (role: String) -> Unit,
     onSaveScoring: (GroupScoringConfig) -> Unit,
     onSaveGroupDetails: (name: String, timezone: String) -> Unit,
     onLeaveGroup: () -> Unit,
-    onKickMember: (userId: String, displayName: String) -> Unit
+    onKickMember: (userId: String, displayName: String) -> Unit,
+    onUpdateMemberRole: (userId: String, role: String, displayName: String) -> Unit = { _, _, _ -> }
 ) {
     val group = state.activeGroup ?: return
     val context = LocalContext.current
+    val extended = LocalSalawatExtendedColors.current
 
     BackHandler(onBack = onClose)
 
@@ -159,6 +180,10 @@ fun GroupSettingsScreen(
     val selectedTabIndex = availableTabs.indexOf(activeTab).coerceAtLeast(0)
     var showLeaveConfirmDialog by remember(group.id) { mutableStateOf(false) }
     var kickTarget by remember(group.id) { mutableStateOf<GroupMember?>(null) }
+    var roleChangeTarget by remember(group.id) { mutableStateOf<Pair<GroupMember, GroupRole>?>(null) }
+    var inviteRole by remember(group.id) { mutableStateOf(GroupRole.MEMBER) }
+    var scoringExpandedForSpectator by remember(group.id) { mutableStateOf(false) }
+    val partitioned = remember(group.members) { partitionGroupMembers(group.members) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -166,7 +191,7 @@ fun GroupSettingsScreen(
             title = {
                 Column {
                     Text(
-                        text = "Group Settings",
+                        text = if (group.isSpectator) "Group Info" else "Group Settings",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -211,106 +236,149 @@ fun GroupSettingsScreen(
         ) {
             when (activeTab) {
                 GroupSettingsTab.GROUP -> {
-                    // Members list
+                    // 1. Competing Members list
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Members (${group.members.size})",
+                                text = "Competing Members (${partitioned.competing.size})",
                                 style = MaterialTheme.typography.titleMedium
                             )
-                            group.members.forEach { member ->
-                                val isMe = member.userId == state.currentUser?.id
-                                val kickable = canKickMember(group, state.currentUser?.id, member)
+                            if (partitioned.competing.isEmpty()) {
+                                Text(
+                                    text = "No competing members yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                partitioned.competing.forEach { member ->
+                                    GroupMemberRosterRow(
+                                        member = member,
+                                        isMe = member.userId == state.currentUser?.id,
+                                        isSpectatorRow = false,
+                                        canChangeRole = canChangeMemberRole(group, state.currentUser?.id, member),
+                                        canKick = canKickMember(group, state.currentUser?.id, member),
+                                        isLoading = state.isLoading,
+                                        onRequestRoleChange = { next -> roleChangeTarget = member to next },
+                                        onRequestKick = { kickTarget = member }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Spectators list (visible whenever spectators exist or viewer is admin)
+                    if (partitioned.spectators.isNotEmpty() || group.isAdmin) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        UserAvatar(
-                                            displayName = member.displayName,
-                                            avatarUrl = member.avatarUrl,
-                                            size = 40.dp
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_spectator),
+                                        contentDescription = null,
+                                        tint = extended.spectatorFg,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Spectators (${partitioned.spectators.size})",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                                if (partitioned.spectators.isEmpty()) {
+                                    Text(
+                                        text = "No spectators yet. Generate a Spectator invite in the Admin tab to let parents or family view prayer progress without competing.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    partitioned.spectators.forEach { member ->
+                                        GroupMemberRosterRow(
+                                            member = member,
+                                            isMe = member.userId == state.currentUser?.id,
+                                            isSpectatorRow = true,
+                                            canChangeRole = canChangeMemberRole(group, state.currentUser?.id, member),
+                                            canKick = canKickMember(group, state.currentUser?.id, member),
+                                            isLoading = state.isLoading,
+                                            onRequestRoleChange = { next -> roleChangeTarget = member to next },
+                                            onRequestKick = { kickTarget = member }
                                         )
-                                        Column {
-                                            Text(
-                                                text = if (isMe) "${member.displayName} (You)" else member.displayName,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                            val subtitle = listOfNotNull(
-                                                member.email,
-                                                member.timezone
-                                            ).joinToString(" • ")
-                                            if (subtitle.isNotBlank()) {
-                                                Text(
-                                                    text = subtitle,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = if (member.role == "admin") "Admin (Competing)" else "Member",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        if (kickable) {
-                                            TextButton(
-                                                onClick = { kickTarget = member },
-                                                enabled = !state.isLoading,
-                                                colors = ButtonDefaults.textButtonColors(
-                                                    contentColor = MaterialTheme.colorScheme.error
-                                                )
-                                            ) {
-                                                Text("Kick")
-                                            }
-                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Read-only scoring rules for non-admin members (admins configure them in the Admin tab)
+                    // Read-only scoring rules for non-admin members (collapsed behind expandable section for spectators)
                     if (!group.isAdmin) {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text("Scoring Rules", style = MaterialTheme.typography.titleMedium)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    PrayerName.entries.forEach { p ->
-                                        FilterChip(
-                                            selected = selectedPrayer == p,
-                                            onClick = { selectedPrayer = p },
-                                            label = { Text(p.label) }
+                                if (group.isSpectator) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { scoringExpandedForSpectator = !scoringExpandedForSpectator }
+                                            .padding(vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "How Group Scoring Works",
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                text = "Tap to view point curves and streak bonuses",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (scoringExpandedForSpectator) {
+                                                Icons.Default.KeyboardArrowUp
+                                            } else {
+                                                Icons.Default.KeyboardArrowDown
+                                            },
+                                            contentDescription = if (scoringExpandedForSpectator) "Collapse scoring rules" else "Expand scoring rules",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                } else {
+                                    Text("Scoring Rules", style = MaterialTheme.typography.titleMedium)
                                 }
-                                PrayerScoringSummary(
-                                    prayer = selectedPrayer,
-                                    rule = editableScoring.ruleFor(selectedPrayer),
-                                    latePoints = editableScoring.latePoints
-                                )
-                                HorizontalDivider()
-                                StreakScoringSummary(
-                                    dayCompletionBonus = editableScoring.dayCompletionBonus,
-                                    startPct = editableScoring.streakMultiplierStartPct,
-                                    stepPct = editableScoring.streakMultiplierStepPct
-                                )
+
+                                if (!group.isSpectator || scoringExpandedForSpectator) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        PrayerName.entries.forEach { p ->
+                                            FilterChip(
+                                                selected = selectedPrayer == p,
+                                                onClick = { selectedPrayer = p },
+                                                label = { Text(p.label) }
+                                            )
+                                        }
+                                    }
+                                    PrayerScoringSummary(
+                                        prayer = selectedPrayer,
+                                        rule = editableScoring.ruleFor(selectedPrayer),
+                                        latePoints = editableScoring.latePoints
+                                    )
+                                    HorizontalDivider()
+                                    StreakScoringSummary(
+                                        dayCompletionBonus = editableScoring.dayCompletionBonus,
+                                        startPct = editableScoring.streakMultiplierStartPct,
+                                        stepPct = editableScoring.streakMultiplierStepPct
+                                    )
+                                }
                             }
                         }
                     }
@@ -324,7 +392,7 @@ fun GroupSettingsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Leave Group")
+                        Text(if (group.isSpectator) "Stop Watching Group" else "Leave Group")
                     }
                 }
 
@@ -335,27 +403,111 @@ fun GroupSettingsScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Invite Siblings", style = MaterialTheme.typography.titleMedium)
+                            Text("Invite Family & Friends", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Create an invite link to add other devices to \"${group.name}\".",
+                                text = "Choose whether the invite adds a competing member or a view-only spectator to \"${group.name}\".",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            val inviteOptions = remember {
+                                listOf(
+                                    GroupRole.MEMBER to "Competing Member",
+                                    GroupRole.SPECTATOR to "Spectator (View-Only)"
+                                )
+                            }
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                inviteOptions.forEachIndexed { idx, (roleOption, label) ->
+                                    SegmentedButton(
+                                        selected = inviteRole == roleOption,
+                                        onClick = { inviteRole = roleOption },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, inviteOptions.size),
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = if (inviteRole == GroupRole.SPECTATOR) {
+                                    "Spectators can view today's prayers, monthly leaderboard, and prayer log without competing or setting a prayer location."
+                                } else {
+                                    "Competing members appear on the monthly leaderboard and earn points from their daily prayer logs."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
                             Button(
-                                onClick = onGenerateInvite,
+                                onClick = { onGenerateInvite(inviteRole.apiKey) },
                                 enabled = !state.isLoading,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Generate Invite Link")
+                                Text(
+                                    if (inviteRole == GroupRole.SPECTATOR) {
+                                        "Generate Spectator Invite"
+                                    } else {
+                                        "Generate Member Invite"
+                                    }
+                                )
                             }
 
                             state.latestInvite?.let { invite ->
                                 HorizontalDivider()
-                                Text(
-                                    text = "Code: ${invite.code}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Code: ${invite.code}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(
+                                        color = if (invite.isSpectator) {
+                                            extended.spectatorBg
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        border = if (invite.isSpectator) {
+                                            BorderStroke(1.dp, extended.spectatorBorder)
+                                        } else {
+                                            null
+                                        },
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (invite.isSpectator) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_spectator),
+                                                    contentDescription = null,
+                                                    tint = extended.spectatorFg,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (invite.isSpectator) "Spectator Invite" else "Member Invite",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (invite.isSpectator) {
+                                                    extended.spectatorFg
+                                                } else {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = "Web Link: ${invite.webLink}",
                                     style = MaterialTheme.typography.bodySmall
@@ -367,16 +519,27 @@ fun GroupSettingsScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            val shareText =
+                                            val shareText = if (invite.isSpectator) {
+                                                "Watch our Salawat group \"${group.name}\" as a spectator!\n" +
+                                                    "Open link: ${invite.webLink}\n" +
+                                                    "Or app link: ${invite.appLink}\n" +
+                                                    "Invite code: ${invite.code}"
+                                            } else {
                                                 "Join our Salawat group \"${group.name}\"!\n" +
                                                     "Open link: ${invite.webLink}\n" +
                                                     "Or app link: ${invite.appLink}\n" +
                                                     "Invite code: ${invite.code}"
+                                            }
+                                            val chooserTitle = if (invite.isSpectator) {
+                                                "Share Spectator Invite"
+                                            } else {
+                                                "Share Salawat Invite"
+                                            }
                                             val intent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, shareText)
                                             }
-                                            context.startActivity(Intent.createChooser(intent, "Share Salawat Invite"))
+                                            context.startActivity(Intent.createChooser(intent, chooserTitle))
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -385,11 +548,12 @@ fun GroupSettingsScreen(
                                     OutlinedButton(
                                         onClick = {
                                             val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cb.setPrimaryClip(ClipData.newPlainText("Salawat Invite", invite.appLink))
+                                            cb.setPrimaryClip(ClipData.newPlainText("Salawat Invite", invite.webLink))
+                                            Toast.makeText(context, "Web link copied", Toast.LENGTH_SHORT).show()
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Copy Link")
+                                        Text("Copy Web Link")
                                     }
                                 }
                             }
@@ -607,15 +771,65 @@ fun GroupSettingsScreen(
         )
     }
 
+    roleChangeTarget?.let { (member, nextRole) ->
+        val toSpectator = nextRole == GroupRole.SPECTATOR
+        AlertDialog(
+            onDismissRequest = {
+                if (!state.isLoading) roleChangeTarget = null
+            },
+            title = {
+                Text(
+                    if (toSpectator) {
+                        "Move ${member.displayName} to Spectator?"
+                    } else {
+                        "Promote ${member.displayName} to Member?"
+                    }
+                )
+            },
+            text = {
+                Text(
+                    if (toSpectator) {
+                        "${member.displayName} will be removed from the leaderboard and switched to view-only access in \"${group.name}\". Their personal prayer history will be kept intact."
+                    } else {
+                        "${member.displayName} will appear on the \"${group.name}\" leaderboard and their prayers will count toward monthly group scores."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        roleChangeTarget = null
+                        onUpdateMemberRole(member.userId, nextRole.apiKey, member.displayName)
+                    },
+                    enabled = !state.isLoading
+                ) {
+                    Text(if (toSpectator) "Move to Spectator" else "Promote to Member")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { roleChangeTarget = null },
+                    enabled = !state.isLoading
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     kickTarget?.let { member ->
         AlertDialog(
             onDismissRequest = {
                 if (!state.isLoading) kickTarget = null
             },
-            title = { Text("Kick ${member.displayName}?") },
+            title = { Text("Remove ${member.displayName}?") },
             text = {
                 Text(
-                    "${member.displayName} will be removed from \"${group.name}\" and its leaderboard. They will need a new invite link to rejoin."
+                    if (member.isSpectator) {
+                        "${member.displayName} will no longer be able to view \"${group.name}\". They will need a new invite link to watch again."
+                    } else {
+                        "${member.displayName} will be removed from \"${group.name}\" and its leaderboard. They will need a new invite link to rejoin."
+                    }
                 )
             },
             confirmButton = {
@@ -630,7 +844,7 @@ fun GroupSettingsScreen(
                         contentColor = MaterialTheme.colorScheme.onError
                     )
                 ) {
-                    Text("Kick Member")
+                    Text(if (member.isSpectator) "Remove Spectator" else "Remove Member")
                 }
             },
             dismissButton = {
@@ -642,6 +856,145 @@ fun GroupSettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun GroupMemberRosterRow(
+    member: GroupMember,
+    isMe: Boolean,
+    isSpectatorRow: Boolean,
+    canChangeRole: Boolean,
+    canKick: Boolean,
+    isLoading: Boolean,
+    onRequestRoleChange: (GroupRole) -> Unit,
+    onRequestKick: () -> Unit
+) {
+    val extended = LocalSalawatExtendedColors.current
+    var menuExpanded by remember(member.userId, member.role) { mutableStateOf(false) }
+    val nextRole = remember(member) { nextToggleRole(member) }
+    val showAdminMenu = (canChangeRole && nextRole != null) || canKick
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            UserAvatar(
+                displayName = member.displayName,
+                avatarUrl = member.avatarUrl,
+                size = 40.dp
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isMe) "${member.displayName} (You)" else member.displayName,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val metaParts = if (isSpectatorRow) {
+                    listOfNotNull(
+                        member.email?.takeIf { it.isNotBlank() },
+                        "Viewing only"
+                    )
+                } else {
+                    listOfNotNull(
+                        member.email?.takeIf { it.isNotBlank() },
+                        member.timezone?.takeIf { it.isNotBlank() } ?: "Location not set"
+                    )
+                }
+                val subtitle = metaParts.joinToString(" \u2022 ")
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isSpectatorRow) {
+                Surface(
+                    color = extended.spectatorBg,
+                    border = BorderStroke(1.dp, extended.spectatorBorder),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "Spectator",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = extended.spectatorFg
+                    )
+                }
+            } else {
+                Text(
+                    text = formatGroupRoleLabel(member.role, detailedAdmin = true),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (showAdminMenu) {
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        enabled = !isLoading
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Manage ${member.displayName}"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        if (canChangeRole && nextRole != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (nextRole == GroupRole.SPECTATOR) {
+                                            "Move to Spectator"
+                                        } else {
+                                            "Promote to Member"
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRequestRoleChange(nextRole)
+                                }
+                            )
+                        }
+                        if (canKick) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (member.isSpectator) "Remove Spectator" else "Remove Member",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRequestKick()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

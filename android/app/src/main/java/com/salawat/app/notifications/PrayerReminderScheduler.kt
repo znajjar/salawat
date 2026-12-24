@@ -65,7 +65,7 @@ object PrayerReminderScheduler {
         val store = SessionStore(context)
         cancelAll(context)
 
-        if (!store.remindersEnabled || store.authToken.isNullOrBlank()) {
+        if (store.isPureSpectator || !store.remindersEnabled || store.authToken.isNullOrBlank()) {
             return 0
         }
 
@@ -89,7 +89,8 @@ object PrayerReminderScheduler {
         val planned = planUpcomingReminders(
             upcoming = upcoming,
             minutesBeforeEnd = store.reminderMinutesBeforeEnd,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            isPureSpectator = store.isPureSpectator
         )
 
         val exactAllowed = canScheduleExactAlarms(context)

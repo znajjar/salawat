@@ -82,7 +82,7 @@ class PrayerRowWidgetProvider : AppWidgetProvider() {
 
         val store = SessionStore(appContext)
         val token = store.authToken
-        if (token.isNullOrBlank()) return
+        if (store.isPureSpectator || token.isNullOrBlank()) return
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -184,12 +184,14 @@ object PrayerRowWidgetUpdater {
 
         val nowMillis = System.currentTimeMillis()
         val defaultIs24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
+        val isPureSpectator = store.isPureSpectator
         val model = PrayerWidgetStateResolver.resolve(
             upcoming = upcoming,
             config = config,
             nowMillis = nowMillis,
             isSignedIn = !store.authToken.isNullOrBlank(),
-            defaultIs24Hour = defaultIs24Hour
+            defaultIs24Hour = defaultIs24Hour,
+            isPureSpectator = isPureSpectator
         )
 
         val isSystemDark = (appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -214,7 +216,9 @@ object PrayerRowWidgetUpdater {
 
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, true)
+            if (!isPureSpectator) {
+                putExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, true)
+            }
         }
         val launchPi = PendingIntent.getActivity(
             appContext,

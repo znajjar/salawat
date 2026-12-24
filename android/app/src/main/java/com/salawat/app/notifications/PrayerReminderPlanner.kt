@@ -59,9 +59,10 @@ fun stableReminderRequestCode(
 fun planUpcomingReminders(
     upcoming: UpcomingSchedule,
     minutesBeforeEnd: Int,
-    nowMillis: Long
+    nowMillis: Long,
+    isPureSpectator: Boolean = false
 ): List<PlannedReminder> {
-    if (!upcoming.locationConfigured) return emptyList()
+    if (isPureSpectator || !upcoming.locationConfigured) return emptyList()
     val planned = mutableListOf<PlannedReminder>()
     val clamped = clampReminderMinutes(minutesBeforeEnd)
 

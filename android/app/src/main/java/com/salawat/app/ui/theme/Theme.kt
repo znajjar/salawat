@@ -122,7 +122,30 @@ data class SalawatExtendedColors(
     val goldPastTileBorder: Color,
     val goldPastTileInk: Color,
     // Standard #2+ On-Time decay fill (grace uses primaryContainer)
-    val onTimeDecayBg: Color
+    val onTimeDecayBg: Color,
+    // Spectator role badge & pill tokens
+    val spectatorBg: Color,
+    val spectatorBorder: Color,
+    val spectatorFg: Color,
+    // Live today_prayer_slots unlogged tile tokens (standard & gold #1)
+    val tileOpenBg: Color,
+    val tileOpenBorder: Color,
+    val tileOpenFg: Color,
+    val tileMissedBg: Color,
+    val tileMissedBorder: Color,
+    val tileMissedFg: Color,
+    val tileUpcomingBg: Color,
+    val tileUpcomingBorder: Color,
+    val tileUpcomingFg: Color,
+    val goldTileOpenBg: Color,
+    val goldTileOpenBorder: Color,
+    val goldTileOpenFg: Color,
+    val goldTileMissedBg: Color,
+    val goldTileMissedBorder: Color,
+    val goldTileMissedFg: Color,
+    val goldTileUpcomingBg: Color,
+    val goldTileUpcomingBorder: Color,
+    val goldTileUpcomingFg: Color
 )
 
 private val LightExtendedColors = SalawatExtendedColors(
@@ -165,7 +188,28 @@ private val LightExtendedColors = SalawatExtendedColors(
     goldPastTileBg = Color(0xFFF7D788).copy(alpha = 0.46f),
     goldPastTileBorder = Color(0xFFB68216).copy(alpha = 0.38f),
     goldPastTileInk = Color(0xFF382300),
-    onTimeDecayBg = LightColors.primaryContainer.copy(alpha = 0.56f)
+    onTimeDecayBg = LightColors.primaryContainer.copy(alpha = 0.56f),
+    spectatorBg = Color(0xFFE5F0F7),
+    spectatorBorder = Color(0xFF185A80).copy(alpha = 0.28f),
+    spectatorFg = Color(0xFF154A69),
+    tileOpenBg = Color(0xFF0F6B56).copy(alpha = 0.08f),
+    tileOpenBorder = LightColors.primary,
+    tileOpenFg = LightColors.primary,
+    tileMissedBg = Color(0xFFB3261E).copy(alpha = 0.08f),
+    tileMissedBorder = Color(0xFFB3261E).copy(alpha = 0.34f),
+    tileMissedFg = Color(0xFF8C1D18),
+    tileUpcomingBg = LightColors.surfaceContainerLow,
+    tileUpcomingBorder = Color(0xFF6F7E78).copy(alpha = 0.28f),
+    tileUpcomingFg = LightColors.outline,
+    goldTileOpenBg = Color.White.copy(alpha = 0.82f),
+    goldTileOpenBorder = Color(0xFF9A6C0E).copy(alpha = 0.72f),
+    goldTileOpenFg = Color(0xFF5E3F04),
+    goldTileMissedBg = Color(0xFFF9D4D1).copy(alpha = 0.65f),
+    goldTileMissedBorder = Color(0xFFB3261E).copy(alpha = 0.42f),
+    goldTileMissedFg = Color(0xFF7A1812),
+    goldTileUpcomingBg = Color.White.copy(alpha = 0.48f),
+    goldTileUpcomingBorder = Color(0xFFA2761C).copy(alpha = 0.28f),
+    goldTileUpcomingFg = Color(0xFF8C6D32)
 )
 
 private val DarkExtendedColors = SalawatExtendedColors(
@@ -208,7 +252,28 @@ private val DarkExtendedColors = SalawatExtendedColors(
     goldPastTileBg = Color(0xFF5C430A).copy(alpha = 0.48f),
     goldPastTileBorder = Color(0xFFE9BA58).copy(alpha = 0.34f),
     goldPastTileInk = Color(0xFFF7E3AE),
-    onTimeDecayBg = DarkColors.primaryContainer.copy(alpha = 0.62f)
+    onTimeDecayBg = DarkColors.primaryContainer.copy(alpha = 0.62f),
+    spectatorBg = Color(0xFF428CB8).copy(alpha = 0.22f),
+    spectatorBorder = Color(0xFF87C6E8).copy(alpha = 0.36f),
+    spectatorFg = Color(0xFFC1E5F9),
+    tileOpenBg = Color(0xFF6CD9BC).copy(alpha = 0.12f),
+    tileOpenBorder = DarkColors.primary,
+    tileOpenFg = DarkColors.primary,
+    tileMissedBg = Color(0xFF8C1D18).copy(alpha = 0.34f),
+    tileMissedBorder = Color(0xFFF2B8B5).copy(alpha = 0.42f),
+    tileMissedFg = Color(0xFFF7CBC8),
+    tileUpcomingBg = Color.White.copy(alpha = 0.03f),
+    tileUpcomingBorder = Color(0xFF86948E).copy(alpha = 0.26f),
+    tileUpcomingFg = DarkColors.outline,
+    goldTileOpenBg = Color(0xFFFFE5B4).copy(alpha = 0.14f),
+    goldTileOpenBorder = Color(0xFFF4C868).copy(alpha = 0.78f),
+    goldTileOpenFg = Color(0xFFFFE8B8),
+    goldTileMissedBg = Color(0xFF8C1D18).copy(alpha = 0.50f),
+    goldTileMissedBorder = Color(0xFFF2B8B5).copy(alpha = 0.50f),
+    goldTileMissedFg = Color(0xFFF9DEDC),
+    goldTileUpcomingBg = Color(0xFFFFE5B4).copy(alpha = 0.04f),
+    goldTileUpcomingBorder = Color(0xFFE9BA58).copy(alpha = 0.24f),
+    goldTileUpcomingFg = Color(0xFFA89368)
 )
 
 val LocalSalawatExtendedColors = staticCompositionLocalOf { LightExtendedColors }

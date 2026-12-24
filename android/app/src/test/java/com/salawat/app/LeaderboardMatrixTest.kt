@@ -4,7 +4,9 @@ import com.salawat.app.data.GroupPrayerLogItem
 import com.salawat.app.data.LeaderboardEntry
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.TimingStatus
+import com.salawat.app.data.TodayPrayerSlot
 import com.salawat.app.util.LeaderboardStripMode
+import com.salawat.app.util.MatrixTileVisualState
 import com.salawat.app.util.computeLeaderMargin
 import com.salawat.app.util.computeOnTimePercentage
 import com.salawat.app.util.computeTodayMatrixProgress
@@ -16,8 +18,10 @@ import com.salawat.app.util.formatMatrixPrayerLabel
 import com.salawat.app.util.formatMatrixTileStatusLine
 import com.salawat.app.util.formatMatrixTileTimeLine
 import com.salawat.app.util.formatTodayContextChip
+import com.salawat.app.util.hasTodayPrayerSlots
 import com.salawat.app.util.isGoldLeaderEntry
 import com.salawat.app.util.resolveLeaderboardStripMode
+import com.salawat.app.util.resolveMatrixTileState
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -374,5 +378,56 @@ class LeaderboardMatrixTest {
             "November points",
             formatCompletedMonthPointsHeader("2026-11", YearMonth.of(2026, 12))
         )
+    }
+
+    @Test
+    fun parsesAndRendersTodayPrayerSlotsWithGracefulLegacyFallback() {
+        val jsonWithSlots = sampleEntryJson()
+            .put("member_timezone", "Europe/Warsaw")
+            .put("today_prayer_date", "2026-12-23")
+            .put(
+                "today_prayer_slots",
+                JSONArray()
+                    .put(JSONObject().put("prayer", "fajr").put("state", "on_time").put("window_end", "2026-12-23T06:20:00Z"))
+                    .put(JSONObject().put("prayer", "dhuhr").put("state", "missed").put("window_end", "2026-12-23T12:20:00Z"))
+                    .put(JSONObject().put("prayer", "asr").put("state", "open").put("window_end", "2026-12-23T14:25:00Z"))
+                    .put(JSONObject().put("prayer", "maghrib").put("state", "upcoming").put("window_end", "2026-12-23T16:10:00Z"))
+                    .put(JSONObject().put("prayer", "isha").put("state", "upcoming"))
+            )
+
+        val entry = LeaderboardEntry.fromJson(jsonWithSlots)
+        assertTrue(hasTodayPrayerSlots(listOf(entry)))
+        assertEquals(5, entry.todayPrayerSlots.size)
+
+        val slotsByPrayer = entry.todayPrayerSlots.associateBy { it.prayer }
+        val warsaw = ZoneId.of("Europe/Warsaw")
+
+        // Open slot renders "Open" + compact window end time
+        val asrSlot = slotsByPrayer[PrayerName.ASR]!!
+        assertEquals(MatrixTileVisualState.OPEN, resolveMatrixTileState(log = null, slot = asrSlot))
+        assertEquals("Open", formatMatrixTileStatusLine(log = null, slot = asrSlot))
+        assertEquals("\u21923:25p", formatMatrixTileTimeLine(log = null, slot = asrSlot, memberZoneId = warsaw, use24Hour = false))
+        assertEquals("\u219215:25", formatMatrixTileTimeLine(log = null, slot = asrSlot, memberZoneId = warsaw, use24Hour = true))
+
+        // Missed slot renders "Missed" with empty time line
+        val dhuhrSlot = slotsByPrayer[PrayerName.DHUHR]!!
+        assertEquals(MatrixTileVisualState.MISSED, resolveMatrixTileState(log = null, slot = dhuhrSlot))
+        assertEquals("Missed", formatMatrixTileStatusLine(log = null, slot = dhuhrSlot))
+        assertEquals("", formatMatrixTileTimeLine(log = null, slot = dhuhrSlot, memberZoneId = warsaw, use24Hour = false))
+
+        // Upcoming slot renders em-dash with empty time line
+        val maghribSlot = slotsByPrayer[PrayerName.MAGHRIB]!!
+        assertEquals(MatrixTileVisualState.UPCOMING, resolveMatrixTileState(log = null, slot = maghribSlot))
+        assertEquals("\u2014", formatMatrixTileStatusLine(log = null, slot = maghribSlot))
+        assertEquals("", formatMatrixTileTimeLine(log = null, slot = maghribSlot, memberZoneId = warsaw, use24Hour = false))
+
+        // Absent / null slots fall back gracefully to EMPTY
+        val legacyEntry = LeaderboardEntry.fromJson(
+            sampleEntryJson().put("today_prayer_slots", JSONObject.NULL)
+        )
+        assertFalse(hasTodayPrayerSlots(listOf(legacyEntry)))
+        assertTrue(legacyEntry.todayPrayerSlots.isEmpty())
+        assertEquals(MatrixTileVisualState.EMPTY, resolveMatrixTileState(log = null, slot = null))
+        assertEquals("\u2014", formatMatrixTileStatusLine(log = null, slot = null))
     }
 }

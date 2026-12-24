@@ -183,13 +183,50 @@ data class AuthResponse(
     val user: User
 )
 
+enum class GroupRole(val apiKey: String, val label: String) {
+    ADMIN("admin", "Admin"),
+    MEMBER("member", "Member"),
+    SPECTATOR("spectator", "Spectator");
+
+    val isAdmin: Boolean get() = this == ADMIN
+    val isSpectator: Boolean get() = this == SPECTATOR
+    val isParticipant: Boolean get() = this == ADMIN || this == MEMBER
+
+    companion object {
+        fun fromApi(value: String?): GroupRole =
+            parseOrNull(value) ?: MEMBER
+
+        fun parseOrNull(value: String?): GroupRole? {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return entries.firstOrNull { it.apiKey.equals(cleaned, ignoreCase = true) }
+        }
+    }
+}
+
 data class GroupSummary(
     val id: String,
     val name: String,
     val role: String,
     val memberCount: Int,
-    val timezone: String
-)
+    val timezone: String,
+    val spectatorCount: Int = 0
+) {
+    val groupRole: GroupRole get() = GroupRole.fromApi(role)
+    val isAdmin: Boolean get() = groupRole.isAdmin
+    val isSpectator: Boolean get() = groupRole.isSpectator
+    val isParticipant: Boolean get() = groupRole.isParticipant
+
+    companion object {
+        fun fromJson(obj: JSONObject): GroupSummary = GroupSummary(
+            id = obj.getString("id"),
+            name = obj.getString("name"),
+            role = obj.getString("role"),
+            memberCount = obj.getInt("member_count"),
+            timezone = obj.getString("timezone"),
+            spectatorCount = obj.optInt("spectator_count", 0).coerceAtLeast(0)
+        )
+    }
+}
 
 data class GroupMember(
     val userId: String,
@@ -199,7 +236,24 @@ data class GroupMember(
     val role: String,
     val joinedAt: String,
     val timezone: String?
-)
+) {
+    val groupRole: GroupRole get() = GroupRole.fromApi(role)
+    val isAdmin: Boolean get() = groupRole.isAdmin
+    val isSpectator: Boolean get() = groupRole.isSpectator
+    val isParticipant: Boolean get() = groupRole.isParticipant
+
+    companion object {
+        fun fromJson(m: JSONObject): GroupMember = GroupMember(
+            userId = m.getString("user_id"),
+            displayName = m.getString("display_name"),
+            email = optJsonString(m, "email"),
+            avatarUrl = optJsonString(m, "avatar_url"),
+            role = m.getString("role"),
+            joinedAt = m.getString("joined_at"),
+            timezone = optJsonString(m, "timezone")
+        )
+    }
+}
 
 data class ScoreStep(
     val withinMinutes: Int,
@@ -354,7 +408,29 @@ data class GroupDetail(
     val myRole: String,
     val members: List<GroupMember>
 ) {
-    val isAdmin: Boolean get() = myRole == "admin"
+    val groupRole: GroupRole get() = GroupRole.fromApi(myRole)
+    val isAdmin: Boolean get() = groupRole.isAdmin
+    val isSpectator: Boolean get() = groupRole.isSpectator
+    val isParticipant: Boolean get() = groupRole.isParticipant
+
+    companion object {
+        fun fromJson(json: JSONObject): GroupDetail {
+            val membersArr = json.getJSONArray("members")
+            val members = buildList {
+                for (i in 0 until membersArr.length()) {
+                    add(GroupMember.fromJson(membersArr.getJSONObject(i)))
+                }
+            }
+            return GroupDetail(
+                id = json.getString("id"),
+                name = json.getString("name"),
+                timezone = json.getString("timezone"),
+                scoringConfig = GroupScoringConfig.fromJson(json.getJSONObject("scoring_config")),
+                myRole = json.getString("my_role"),
+                members = members
+            )
+        }
+    }
 }
 
 data class LeaveGroupResponse(
@@ -368,8 +444,44 @@ data class InviteResponse(
     val webLink: String,
     val appLink: String,
     val expiresAt: String?,
-    val maxUses: Int?
-)
+    val maxUses: Int?,
+    val role: String = GroupRole.MEMBER.apiKey
+) {
+    val groupRole: GroupRole get() = GroupRole.fromApi(role)
+    val isSpectator: Boolean get() = groupRole.isSpectator
+
+    companion object {
+        fun fromJson(json: JSONObject): InviteResponse = InviteResponse(
+            code = json.getString("code"),
+            webLink = json.getString("web_link"),
+            appLink = json.getString("app_link"),
+            expiresAt = optJsonString(json, "expires_at"),
+            maxUses = if (json.has("max_uses") && !json.isNull("max_uses")) json.getInt("max_uses") else null,
+            role = optJsonString(json, "role") ?: GroupRole.MEMBER.apiKey
+        )
+    }
+}
+
+data class InvitePreview(
+    val code: String,
+    val groupName: String,
+    val role: String = GroupRole.MEMBER.apiKey,
+    val valid: Boolean,
+    val reason: String? = null
+) {
+    val groupRole: GroupRole get() = GroupRole.fromApi(role)
+    val isSpectator: Boolean get() = groupRole.isSpectator
+
+    companion object {
+        fun fromJson(json: JSONObject): InvitePreview = InvitePreview(
+            code = json.getString("code"),
+            groupName = json.getString("group_name"),
+            role = optJsonString(json, "role") ?: GroupRole.MEMBER.apiKey,
+            valid = json.optBoolean("valid", false),
+            reason = optJsonString(json, "reason")
+        )
+    }
+}
 
 data class PrayerLog(
     val id: String,
@@ -755,6 +867,34 @@ data class ReminderSettings(
     val minutesBeforeEnd: Int
 )
 
+data class TodayPrayerSlot(
+    val prayer: PrayerName,
+    val state: String,
+    val windowEnd: String? = null
+) {
+    companion object {
+        const val STATE_UPCOMING = "upcoming"
+        const val STATE_OPEN = "open"
+        const val STATE_MISSED = "missed"
+        const val STATE_ON_TIME = "on_time"
+        const val STATE_LATE = "late"
+        const val STATE_LATER_DAY = "later_day"
+
+        fun fromJson(obj: JSONObject): TodayPrayerSlot? {
+            val prayerRaw = optJsonString(obj, "prayer") ?: return null
+            val prayer = PrayerName.entries.firstOrNull {
+                it.apiKey.equals(prayerRaw, ignoreCase = true)
+            } ?: return null
+            val state = optJsonString(obj, "state")?.lowercase() ?: return null
+            return TodayPrayerSlot(
+                prayer = prayer,
+                state = state,
+                windowEnd = optJsonString(obj, "window_end")
+            )
+        }
+    }
+}
+
 data class LeaderboardEntry(
     val rank: Int,
     val userId: String,
@@ -774,7 +914,8 @@ data class LeaderboardEntry(
     val dayCompletionBonusPoints: Int = 0,
     val memberTimezone: String? = null,
     val todayPrayerDate: String? = null,
-    val todayPrayers: List<GroupPrayerLogItem> = emptyList()
+    val todayPrayers: List<GroupPrayerLogItem> = emptyList(),
+    val todayPrayerSlots: List<TodayPrayerSlot> = emptyList()
 ) {
     companion object {
         fun fromJson(e: JSONObject): LeaderboardEntry {
@@ -807,6 +948,18 @@ data class LeaderboardEntry(
             } else {
                 emptyList()
             }
+            val todaySlotsArr = e.optJSONArray("today_prayer_slots")
+            val todayPrayerSlots = if (todaySlotsArr != null) {
+                buildList {
+                    for (i in 0 until todaySlotsArr.length()) {
+                        todaySlotsArr.optJSONObject(i)?.let { slotJson ->
+                            TodayPrayerSlot.fromJson(slotJson)?.let { add(it) }
+                        }
+                    }
+                }
+            } else {
+                emptyList()
+            }
             return LeaderboardEntry(
                 rank = e.getInt("rank"),
                 userId = e.getString("user_id"),
@@ -828,7 +981,8 @@ data class LeaderboardEntry(
                 dayCompletionBonusPoints = e.optInt("day_completion_bonus_points", 0),
                 memberTimezone = optJsonString(e, "member_timezone"),
                 todayPrayerDate = optJsonString(e, "today_prayer_date"),
-                todayPrayers = todayPrayers
+                todayPrayers = todayPrayers,
+                todayPrayerSlots = todayPrayerSlots
             )
         }
     }

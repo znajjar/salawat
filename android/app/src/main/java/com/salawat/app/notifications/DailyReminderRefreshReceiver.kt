@@ -17,7 +17,7 @@ class DailyReminderRefreshReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val store = SessionStore(appContext)
         val token = store.authToken
-        if (!store.remindersEnabled || token.isNullOrBlank()) {
+        if (store.isPureSpectator || !store.remindersEnabled || token.isNullOrBlank()) {
             return
         }
 

@@ -136,16 +136,7 @@ class ApiClient(
         val arr = executeJsonArray("GET", baseUrl, "/api/groups", token = token)
         return buildList {
             for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                add(
-                    GroupSummary(
-                        id = obj.getString("id"),
-                        name = obj.getString("name"),
-                        role = obj.getString("role"),
-                        memberCount = obj.getInt("member_count"),
-                        timezone = obj.getString("timezone")
-                    )
-                )
+                add(GroupSummary.fromJson(arr.getJSONObject(i)))
             }
         }
     }
@@ -224,6 +215,24 @@ class ApiClient(
         return parseGroupDetail(json)
     }
 
+    suspend fun updateMemberRole(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        userId: String,
+        role: String
+    ): GroupDetail {
+        val encodedUserId = URLEncoder.encode(userId.trim(), StandardCharsets.UTF_8.name())
+        val json = executeJson(
+            "PATCH",
+            baseUrl,
+            "/api/groups/$groupId/members/$encodedUserId/role",
+            token = token,
+            body = JSONObject().put("role", role)
+        )
+        return parseGroupDetail(json)
+    }
+
     suspend fun updateScoring(
         baseUrl: String,
         token: String,
@@ -240,21 +249,33 @@ class ApiClient(
         return parseGroupDetail(json)
     }
 
-    suspend fun createInvite(baseUrl: String, token: String, groupId: String): InviteResponse {
+    suspend fun createInvite(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        role: String = GroupRole.MEMBER.apiKey
+    ): InviteResponse {
         val json = executeJson(
             "POST",
             baseUrl,
             "/api/groups/$groupId/invites",
             token = token,
-            body = JSONObject()
+            body = JSONObject().put("role", role)
         )
-        return InviteResponse(
-            code = json.getString("code"),
-            webLink = json.getString("web_link"),
-            appLink = json.getString("app_link"),
-            expiresAt = json.optString("expires_at").takeIf { it.isNotEmpty() && it != "null" },
-            maxUses = if (json.has("max_uses") && !json.isNull("max_uses")) json.getInt("max_uses") else null
+        return InviteResponse.fromJson(json)
+    }
+
+    suspend fun previewInvite(baseUrl: String, code: String): InvitePreview {
+        val encoded = URLEncoder.encode(code.trim(), StandardCharsets.UTF_8.name())
+        val json = executeJson(
+            method = "GET",
+            baseUrl = baseUrl,
+            path = "/api/invites/$encoded",
+            token = null,
+            body = null,
+            allowRefresh = false
         )
+        return InvitePreview.fromJson(json)
     }
 
     suspend fun joinInvite(baseUrl: String, token: String, code: String): GroupDetail {
@@ -518,39 +539,7 @@ class ApiClient(
         )
     }
 
-    private fun parseGroupDetail(json: JSONObject): GroupDetail {
-        val groupTz = json.getString("timezone")
-        val membersArr = json.getJSONArray("members")
-        val members = buildList {
-            for (i in 0 until membersArr.length()) {
-                val m = membersArr.getJSONObject(i)
-                val memberTz = if (m.has("timezone") && !m.isNull("timezone")) {
-                    m.optString("timezone").takeIf { it.isNotBlank() }
-                } else {
-                    null
-                }
-                add(
-                    GroupMember(
-                        userId = m.getString("user_id"),
-                        displayName = m.getString("display_name"),
-                        email = m.optString("email").takeIf { !m.isNull("email") && it.isNotEmpty() },
-                        avatarUrl = m.optString("avatar_url").takeIf { !m.isNull("avatar_url") && it.isNotEmpty() },
-                        role = m.getString("role"),
-                        joinedAt = m.getString("joined_at"),
-                        timezone = memberTz
-                    )
-                )
-            }
-        }
-        return GroupDetail(
-            id = json.getString("id"),
-            name = json.getString("name"),
-            timezone = groupTz,
-            scoringConfig = GroupScoringConfig.fromJson(json.getJSONObject("scoring_config")),
-            myRole = json.getString("my_role"),
-            members = members
-        )
-    }
+    private fun parseGroupDetail(json: JSONObject): GroupDetail = GroupDetail.fromJson(json)
 
     private suspend fun executeJson(
         method: String,

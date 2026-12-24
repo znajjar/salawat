@@ -1,5 +1,6 @@
 package com.salawat.app
 
+import com.salawat.app.data.GroupRole
 import com.salawat.app.util.InviteLinkParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,5 +34,24 @@ class InviteLinkParserTest {
     fun rejectsBlankOrInvalidInput() {
         assertNull(InviteLinkParser.parse("   "))
         assertNull(InviteLinkParser.parse("salawat://join"))
+    }
+
+    @Test
+    fun parsesOptionalRoleHintFromDeepLinkAndWebUrl() {
+        val deepSpec = InviteLinkParser.parse("salawat://join?code=abcd1234&role=spectator")
+        assertEquals("ABCD1234", deepSpec?.code)
+        assertEquals(GroupRole.SPECTATOR, deepSpec?.roleHint)
+
+        val webSpec = InviteLinkParser.parse("https://hudhud.znajjar.dev/join/xy99zz11?role=spectator")
+        assertEquals("XY99ZZ11", webSpec?.code)
+        assertEquals("https://hudhud.znajjar.dev", webSpec?.serverUrl)
+        assertEquals(GroupRole.SPECTATOR, webSpec?.roleHint)
+
+        val memberLink = InviteLinkParser.parse("salawat://join?code=abcd1234&role=member")
+        assertEquals(GroupRole.MEMBER, memberLink?.roleHint)
+
+        // Admin or invalid role hints are safely ignored
+        val adminHint = InviteLinkParser.parse("salawat://join?code=abcd1234&role=admin")
+        assertNull(adminHint?.roleHint)
     }
 }

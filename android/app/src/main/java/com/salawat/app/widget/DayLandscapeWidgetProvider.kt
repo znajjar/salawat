@@ -86,7 +86,7 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
 
         val store = SessionStore(appContext)
         val token = store.authToken
-        if (token.isNullOrBlank()) return
+        if (store.isPureSpectator || token.isNullOrBlank()) return
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -115,7 +115,7 @@ class DayLandscapeWidgetProvider : AppWidgetProvider() {
         val appContext = context.applicationContext
         val store = SessionStore(appContext)
         val token = store.authToken
-        if (token.isNullOrBlank()) {
+        if (store.isPureSpectator || token.isNullOrBlank()) {
             DayLandscapeWidgetUpdater.updateAll(appContext)
             return
         }
@@ -310,11 +310,13 @@ object DayLandscapeWidgetUpdater {
 
         val nowMillis = System.currentTimeMillis()
         val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
+        val isPureSpectator = store.isPureSpectator
         val model = DayLandscapeWidgetStateResolver.resolve(
             upcoming = upcoming,
             nowMillis = nowMillis,
             isSignedIn = !store.authToken.isNullOrBlank(),
-            use24Hour = use24Hour
+            use24Hour = use24Hour,
+            isPureSpectator = isPureSpectator
         )
 
         val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
@@ -356,7 +358,9 @@ object DayLandscapeWidgetUpdater {
 
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, true)
+            if (!isPureSpectator) {
+                putExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, true)
+            }
         }
         val launchPi = PendingIntent.getActivity(
             appContext,
