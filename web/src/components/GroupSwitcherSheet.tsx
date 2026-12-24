@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Plus, UserPlus, Users } from 'lucide-react';
+import { Check, Eye, Plus, UserPlus, Users } from 'lucide-react';
 import { SheetModal } from './ui';
+import { formatMemberRoleLabel, getRoleBadgeClass } from '../lib/spectatorMode';
 import type { GroupSummaryDto } from '../types/api';
 
 export interface GroupSwitcherSheetProps {
@@ -8,6 +9,7 @@ export interface GroupSwitcherSheetProps {
   groups: GroupSummaryDto[];
   activeGroupId: string | null;
   pendingInviteCode: string | null;
+  isPureSpectator?: boolean;
   isLoading: boolean;
   onClose: () => void;
   onSelectGroup: (groupId: string) => Promise<void>;
@@ -20,6 +22,7 @@ export const GroupSwitcherSheet: React.FC<GroupSwitcherSheetProps> = ({
   groups,
   activeGroupId,
   pendingInviteCode,
+  isPureSpectator = false,
   isLoading,
   onClose,
   onSelectGroup,
@@ -51,7 +54,9 @@ export const GroupSwitcherSheet: React.FC<GroupSwitcherSheetProps> = ({
       title="Switch Group"
       subtitle={
         groups.length === 1
-          ? '1 group · or create / join another'
+          ? isPureSpectator
+            ? '1 group · or join another with an invite'
+            : '1 group · or create / join another'
           : `${groups.length} groups · choose a leaderboard to view`
       }
       size="lg"
@@ -71,18 +76,20 @@ export const GroupSwitcherSheet: React.FC<GroupSwitcherSheetProps> = ({
               <Users size={14} className="text-primary" aria-hidden="true" />
               Your Groups
             </span>
-            <button
-              type="button"
-              className="btn btn-tonal btn-sm btn-pill"
-              disabled={isLoading}
-              onClick={() => {
-                onClose();
-                onOpenCreateGroup();
-              }}
-            >
-              <Plus size={15} />
-              New Group
-            </button>
+            {!isPureSpectator && (
+              <button
+                type="button"
+                className="btn btn-tonal btn-sm btn-pill"
+                disabled={isLoading}
+                onClick={() => {
+                  onClose();
+                  onOpenCreateGroup();
+                }}
+              >
+                <Plus size={15} />
+                New Group
+              </button>
+            )}
           </div>
 
           <div className="switcher-group-list">
@@ -90,6 +97,11 @@ export const GroupSwitcherSheet: React.FC<GroupSwitcherSheetProps> = ({
               const selected = group.id === activeGroupId;
               const memberLabel =
                 group.member_count === 1 ? '1 member' : `${group.member_count} members`;
+              const spectatorCount = group.spectator_count ?? 0;
+              const spectatorLabel =
+                spectatorCount > 0
+                  ? ` · ${spectatorCount} ${spectatorCount === 1 ? 'spectator' : 'spectators'}`
+                  : '';
               return (
                 <button
                   key={group.id}
@@ -118,18 +130,18 @@ export const GroupSwitcherSheet: React.FC<GroupSwitcherSheetProps> = ({
                         lineHeight: 1.35,
                       }}
                     >
-                      {memberLabel} • <span className="font-mono">{group.timezone}</span>
+                      {memberLabel}
+                      {spectatorLabel} • <span className="font-mono">{group.timezone}</span>
                     </div>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     <span
-                      className={`badge ${
-                        group.role === 'admin' ? 'badge-primary' : 'badge-secondary'
-                      }`}
+                      className={`badge ${getRoleBadgeClass(group.role)}`}
                       style={{ fontSize: 11.5 }}
                     >
-                      {group.role === 'admin' ? 'Admin' : 'Member'}
+                      {group.role === 'spectator' && <Eye size={11} aria-hidden="true" />}
+                      {formatMemberRoleLabel(group.role)}
                     </span>
                     {selected && (
                       <Check size={18} className="text-primary" aria-label="Selected group" />
@@ -175,6 +187,21 @@ export const GroupSwitcherSheet: React.FC<GroupSwitcherSheetProps> = ({
             </button>
           </div>
         </form>
+
+        {isPureSpectator && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm btn-full"
+            disabled={isLoading}
+            onClick={() => {
+              onClose();
+              onOpenCreateGroup();
+            }}
+          >
+            <Plus size={15} />
+            Create a new group instead
+          </button>
+        )}
       </div>
     </SheetModal>
   );

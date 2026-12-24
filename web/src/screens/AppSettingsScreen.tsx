@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   Download,
   ExternalLink,
+  Eye,
   LogOut,
   MapPin,
   Pencil,
@@ -47,6 +49,7 @@ export const AppSettingsScreen: React.FC = () => {
   const {
     serverConfig,
     currentUser,
+    isPureSpectator,
     myLocation,
     isLoading,
     themeMode,
@@ -68,6 +71,7 @@ export const AppSettingsScreen: React.FC = () => {
     saveMyLocation,
     saveDisplayName,
     openAvatarStudio,
+    enablePersonalTracking,
     signOut,
     openInstallGuide,
     showToast,
@@ -167,274 +171,325 @@ export const AppSettingsScreen: React.FC = () => {
     return null;
   }, [serverConfig?.auth?.endpoints.account_url]);
 
+  const accountAndDisplayColumn = (
+    <div className="app-settings-col">
+      {/* Account */}
+      <section className="card settings-card-stack">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
+        >
+          <h2 className="ss-section-title">Account</h2>
+          {isPureSpectator && (
+            <span className="badge badge-spectator" style={{ fontSize: 12 }}>
+              <Eye size={13} aria-hidden="true" />
+              Spectator
+            </span>
+          )}
+        </div>
+
+        {currentUser && (
+          <div className="account-header">
+            <UserAvatar
+              displayName={currentUser.display_name}
+              avatarUrl={currentUser.avatar_url}
+              size={56}
+              showEditBadge
+              borderVariant="primary"
+              onClick={openAvatarStudio}
+            />
+            <div className="account-info">
+              {editingName ? (
+                <form className="inline-name-editor" onSubmit={(e) => void handleSaveName(e)}>
+                  <input
+                    type="text"
+                    className="input"
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    placeholder="Your display name"
+                    autoFocus
+                    aria-label="Display name"
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={isLoading || !nameDraft.trim()}
+                  >
+                    <Check size={15} />
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setEditingName(false)}
+                    disabled={isLoading}
+                  >
+                    <X size={15} />
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <div
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                  >
+                    <span style={{ fontWeight: 700, fontSize: 16 }}>
+                      {currentUser.display_name}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={handleStartEditName}
+                      style={{ minHeight: 32, padding: '0 8px', fontSize: 13 }}
+                    >
+                      <Pencil size={13} />
+                      Edit Name
+                    </button>
+                  </div>
+                  {currentUser.email && (
+                    <span className="field-hint truncate">{currentUser.email}</span>
+                  )}
+                </>
+              )}
+            </div>
+
+            {!editingName && (
+              <button
+                type="button"
+                className="btn btn-tonal btn-sm"
+                onClick={openAvatarStudio}
+              >
+                <Sparkles size={15} />
+                Edit Avatar
+              </button>
+            )}
+          </div>
+        )}
+
+        <hr className="ss-divider" />
+
+        {accountUrl && (
+          <a
+            href={accountUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-tonal btn-full"
+          >
+            <ExternalLink size={16} />
+            Manage Account
+          </a>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-secondary btn-full"
+          onClick={() => void signOut()}
+        >
+          <LogOut size={17} />
+          Sign Out
+        </button>
+      </section>
+
+      {/* Appearance & Time Format */}
+      <section className="card settings-card-stack">
+        <h2 className="ss-section-title">Appearance &amp; Time</h2>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span className="field-label">Theme</span>
+          <ThemeModeSelector
+            value={themeMode}
+            resolvedTheme={resolvedTheme}
+            onChange={setThemeMode}
+          />
+        </div>
+        <hr className="ss-divider" />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span className="field-label">Time Format</span>
+          <TimeFormatSelector
+            value={timeFormatMode}
+            resolvedTimeFormat={resolvedTimeFormat}
+            onChange={setTimeFormatMode}
+          />
+        </div>
+      </section>
+
+      {/* Install App (hidden when already in standalone PWA mode) */}
+      {!platform.isStandalone && (
+        <section className="card settings-card-stack">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <img
+              src="/icons/icon-192.png"
+              alt=""
+              width={42}
+              height={42}
+              style={{ borderRadius: 10, flexShrink: 0 }}
+            />
+            <div style={{ minWidth: 0 }}>
+              <h2
+                className="ss-section-title"
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                {platform.isIPad ? (
+                  <Tablet size={17} className="text-primary" aria-hidden="true" />
+                ) : platform.isIPhone ? (
+                  <Smartphone size={17} className="text-primary" aria-hidden="true" />
+                ) : (
+                  <Download size={17} className="text-primary" aria-hidden="true" />
+                )}
+                {installTitle}
+              </h2>
+              <p className="field-hint" style={{ margin: '2px 0 0' }}>
+                {isPureSpectator
+                  ? 'Launch full-screen from your Home Screen for quick, one-tap family updates.'
+                  : 'Launch full-screen from your Home Screen with instant startup and offline cached prayer schedules.'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-tonal btn-full"
+            onClick={() => void handleInstallAction()}
+          >
+            <Download size={17} />
+            {canNativeInstall ? 'Install Salawat' : 'View Install Steps'}
+          </button>
+        </section>
+      )}
+
+      {/* Optional opt-in card for pure spectators who later want to log their own prayers */}
+      {isPureSpectator && (
+        <section className="card-subtle settings-card-stack">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <CheckCircle2 size={18} className="text-primary" aria-hidden="true" />
+            <h2 className="ss-section-title" style={{ fontSize: 16 }}>
+              Want to track your own prayers too?
+            </h2>
+          </div>
+          <p className="field-hint" style={{ margin: 0, lineHeight: 1.45 }}>
+            Enable personal prayer tracking to set your prayer location, log your five daily
+            prayers, and turn on reminders. Your spectator groups stay unchanged.
+          </p>
+          <button
+            type="button"
+            className="btn btn-secondary btn-full"
+            onClick={enablePersonalTracking}
+          >
+            Enable Prayer Tracking
+          </button>
+        </section>
+      )}
+    </div>
+  );
+
   return (
     <div className="ss-screen">
       <header className="ss-header">
         <div style={{ minWidth: 0 }}>
           <h1 className="ss-title">Settings</h1>
-          <p className="ss-subtitle">Prayer location, reminders, display &amp; account</p>
+          <p className="ss-subtitle">
+            {isPureSpectator
+              ? 'Account & display preferences'
+              : 'Prayer location, reminders, display & account'}
+          </p>
         </div>
       </header>
 
-      <div className="app-settings-grid">
-        {/* Column 1: Prayer Location & Reminders */}
-        <div className="app-settings-col">
-          {/* 1. My Prayer Location & Times */}
-          <section className="card settings-card-stack">
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <MapPin size={18} className="text-primary" aria-hidden="true" />
-                <h2 className="ss-section-title">My Prayer Location &amp; Times</h2>
-              </div>
-              <span
-                className={`badge ${myLocation ? 'badge-primary' : 'badge-secondary'}`}
-                style={{ fontSize: 12 }}
-              >
-                {myLocation ? myLocation.timezone : 'Not set'}
-              </span>
-            </div>
-
-            <p className="field-hint" style={{ margin: 0 }}>
-              Used to compute your daily prayer windows and reminders across the app.
-            </p>
-
-            <LocationEditor
-              latText={myLatText}
-              lonText={myLonText}
-              timezone={myTz}
-              method={myMethod}
-              madhab={myMadhab}
-              onLatChange={(v) => {
-                setMyLatText(v);
-                setMyLocError(null);
-              }}
-              onLonChange={(v) => {
-                setMyLonText(v);
-                setMyLocError(null);
-              }}
-              onTimezoneChange={(v) => {
-                setMyTz(v);
-                setMyLocError(null);
-              }}
-              onMethodChange={setMyMethod}
-              onMadhabChange={setMyMadhab}
-              showGeolocation
-            />
-
-            {myLocError && (
-              <p className="field-hint text-error" role="alert" style={{ margin: 0 }}>
-                {myLocError}
-              </p>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-primary btn-full"
-              onClick={() => void handleSaveMyLocation()}
-              disabled={isLoading}
-            >
-              Save My Location
-            </button>
-          </section>
-
-          {/* 2. Prayer Reminders */}
-          <ReminderSettingsCard
-            enabled={remindersEnabled}
-            minutesBeforeEnd={reminderMinutesBeforeEnd}
-            devicePushSubscribed={devicePushSubscribed}
-            notificationPermission={notificationPermission}
-            platform={platform}
-            isSaving={savingReminders}
-            isSendingTest={sendingTestReminder}
-            onToggle={toggleReminders}
-            onChangeMinutes={updateReminderMinutes}
-            onSendTest={sendTestReminder}
-            onOpenInstallGuide={openInstallGuide}
-          />
-        </div>
-
-        {/* Column 2: Account, Appearance & Install */}
-        <div className="app-settings-col">
-          {/* 3. Account */}
-          <section className="card settings-card-stack">
-            <h2 className="ss-section-title">Account</h2>
-
-            {currentUser && (
-              <div className="account-header">
-                <UserAvatar
-                  displayName={currentUser.display_name}
-                  avatarUrl={currentUser.avatar_url}
-                  size={56}
-                  showEditBadge
-                  borderVariant="primary"
-                  onClick={openAvatarStudio}
-                />
-                <div className="account-info">
-                  {editingName ? (
-                    <form className="inline-name-editor" onSubmit={(e) => void handleSaveName(e)}>
-                      <input
-                        type="text"
-                        className="input"
-                        value={nameDraft}
-                        onChange={(e) => setNameDraft(e.target.value)}
-                        placeholder="Your display name"
-                        autoFocus
-                        aria-label="Display name"
-                      />
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-sm"
-                        disabled={isLoading || !nameDraft.trim()}
-                      >
-                        <Check size={15} />
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setEditingName(false)}
-                        disabled={isLoading}
-                      >
-                        <X size={15} />
-                        Cancel
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <div
-                        style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
-                      >
-                        <span style={{ fontWeight: 700, fontSize: 16 }}>
-                          {currentUser.display_name}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={handleStartEditName}
-                          style={{ minHeight: 32, padding: '0 8px', fontSize: 13 }}
-                        >
-                          <Pencil size={13} />
-                          Edit Name
-                        </button>
-                      </div>
-                      {currentUser.email && (
-                        <span className="field-hint truncate">{currentUser.email}</span>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                {!editingName && (
-                  <button
-                    type="button"
-                    className="btn btn-tonal btn-sm"
-                    onClick={openAvatarStudio}
-                  >
-                    <Sparkles size={15} />
-                    Edit Avatar
-                  </button>
-                )}
-              </div>
-            )}
-
-            <hr className="ss-divider" />
-
-            {accountUrl && (
-              <a
-                href={accountUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-tonal btn-full"
-              >
-                <ExternalLink size={16} />
-                Manage Account
-              </a>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-secondary btn-full"
-              onClick={() => void signOut()}
-            >
-              <LogOut size={17} />
-              Sign Out
-            </button>
-          </section>
-
-          {/* 4. Appearance & Time Format */}
-          <section className="card settings-card-stack">
-            <h2 className="ss-section-title">Appearance &amp; Time</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span className="field-label">Theme</span>
-              <ThemeModeSelector
-                value={themeMode}
-                resolvedTheme={resolvedTheme}
-                onChange={setThemeMode}
-              />
-            </div>
-            <hr className="ss-divider" />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span className="field-label">Time Format</span>
-              <TimeFormatSelector
-                value={timeFormatMode}
-                resolvedTimeFormat={resolvedTimeFormat}
-                onChange={setTimeFormatMode}
-              />
-            </div>
-          </section>
-
-          {/* 5. Install App (hidden when already in standalone PWA mode) */}
-          {!platform.isStandalone && (
+      {isPureSpectator ? (
+        <div className="app-settings-single">{accountAndDisplayColumn}</div>
+      ) : (
+        <div className="app-settings-grid">
+          {/* Column 1: Prayer Location & Reminders */}
+          <div className="app-settings-col">
+            {/* 1. My Prayer Location & Times */}
             <section className="card settings-card-stack">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <img
-                  src="/icons/icon-192.png"
-                  alt=""
-                  width={42}
-                  height={42}
-                  style={{ borderRadius: 10, flexShrink: 0 }}
-                />
-                <div style={{ minWidth: 0 }}>
-                  <h2
-                    className="ss-section-title"
-                    style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-                  >
-                    {platform.isIPad ? (
-                      <Tablet size={17} className="text-primary" aria-hidden="true" />
-                    ) : platform.isIPhone ? (
-                      <Smartphone size={17} className="text-primary" aria-hidden="true" />
-                    ) : (
-                      <Download size={17} className="text-primary" aria-hidden="true" />
-                    )}
-                    {installTitle}
-                  </h2>
-                  <p className="field-hint" style={{ margin: '2px 0 0' }}>
-                    Launch full-screen from your Home Screen with instant startup and offline
-                    cached prayer schedules.
-                  </p>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <MapPin size={18} className="text-primary" aria-hidden="true" />
+                  <h2 className="ss-section-title">My Prayer Location &amp; Times</h2>
                 </div>
+                <span
+                  className={`badge ${myLocation ? 'badge-primary' : 'badge-secondary'}`}
+                  style={{ fontSize: 12 }}
+                >
+                  {myLocation ? myLocation.timezone : 'Not set'}
+                </span>
               </div>
+
+              <p className="field-hint" style={{ margin: 0 }}>
+                Used to compute your daily prayer windows and reminders across the app.
+              </p>
+
+              <LocationEditor
+                latText={myLatText}
+                lonText={myLonText}
+                timezone={myTz}
+                method={myMethod}
+                madhab={myMadhab}
+                onLatChange={(v) => {
+                  setMyLatText(v);
+                  setMyLocError(null);
+                }}
+                onLonChange={(v) => {
+                  setMyLonText(v);
+                  setMyLocError(null);
+                }}
+                onTimezoneChange={(v) => {
+                  setMyTz(v);
+                  setMyLocError(null);
+                }}
+                onMethodChange={setMyMethod}
+                onMadhabChange={setMyMadhab}
+                showGeolocation
+              />
+
+              {myLocError && (
+                <p className="field-hint text-error" role="alert" style={{ margin: 0 }}>
+                  {myLocError}
+                </p>
+              )}
 
               <button
                 type="button"
-                className="btn btn-tonal btn-full"
-                onClick={() => void handleInstallAction()}
+                className="btn btn-primary btn-full"
+                onClick={() => void handleSaveMyLocation()}
+                disabled={isLoading}
               >
-                <Download size={17} />
-                {canNativeInstall ? 'Install Salawat' : 'View Install Steps'}
+                Save My Location
               </button>
             </section>
-          )}
+
+            {/* 2. Prayer Reminders */}
+            <ReminderSettingsCard
+              enabled={remindersEnabled}
+              minutesBeforeEnd={reminderMinutesBeforeEnd}
+              devicePushSubscribed={devicePushSubscribed}
+              notificationPermission={notificationPermission}
+              platform={platform}
+              isSaving={savingReminders}
+              isSendingTest={sendingTestReminder}
+              onToggle={toggleReminders}
+              onChangeMinutes={updateReminderMinutes}
+              onSendTest={sendTestReminder}
+              onOpenInstallGuide={openInstallGuide}
+            />
+          </div>
+
+          {/* Column 2: Account, Appearance & Install */}
+          {accountAndDisplayColumn}
         </div>
-      </div>
+      )}
     </div>
   );
 };

@@ -351,6 +351,12 @@ a {
   color: var(--color-on-secondary-container);
 }
 
+.badge-spectator {
+  background: var(--spectator-bg);
+  color: var(--spectator-fg);
+  border: 1px solid var(--spectator-border);
+}
+
 .badge-late {
   background: var(--late-bg);
   color: var(--late-fg);

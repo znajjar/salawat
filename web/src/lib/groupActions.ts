@@ -1,4 +1,7 @@
 import type { GroupDetailDto, GroupMemberDto, GroupSummaryDto } from '../types/api';
+import { canChangeMemberRole } from './spectatorMode';
+
+export { canChangeMemberRole };
 
 export interface LeaveConfirmationCopy {
   title: string;
@@ -22,9 +25,9 @@ export function canKickMember(
 }
 
 /**
- * Mirrors backend admin handoff order (`ORDER BY joined_at ASC, user_id ASC LIMIT 1`):
- * if the leaving user is the sole remaining admin and other members exist, returns
- * the member who will automatically become the new admin.
+ * Mirrors backend admin handoff order (`AND role = 'member' ORDER BY joined_at ASC, user_id ASC LIMIT 1`):
+ * if the leaving user is the sole remaining admin and other competing members exist, returns
+ * the competing member who will automatically become the new admin. Spectators are NEVER promoted.
  */
 export function getNextAdminCandidate(
   group: GroupDetailDto,
@@ -32,11 +35,13 @@ export function getNextAdminCandidate(
 ): GroupMemberDto | null {
   if (group.my_role !== 'admin' || !currentUserId) return null;
 
-  const remaining = group.members.filter((m) => m.user_id !== currentUserId);
-  if (remaining.length === 0) return null;
-  if (remaining.some((m) => m.role === 'admin')) return null;
+  const remainingCompeting = group.members.filter(
+    (m) => m.user_id !== currentUserId && m.role !== 'spectator'
+  );
+  if (remainingCompeting.length === 0) return null;
+  if (remainingCompeting.some((m) => m.role === 'admin')) return null;
 
-  const sorted = [...remaining].sort((a, b) => {
+  const sorted = [...remainingCompeting].sort((a, b) => {
     const joinedCmp = a.joined_at.localeCompare(b.joined_at);
     if (joinedCmp !== 0) return joinedCmp;
     return a.user_id.localeCompare(b.user_id);
@@ -48,11 +53,31 @@ export function buildLeaveConfirmationCopy(
   group: GroupDetailDto,
   currentUserId: string | null | undefined
 ): LeaveConfirmationCopy {
-  const remainingCount = group.members.filter((m) => m.user_id !== currentUserId).length;
-  if (remainingCount === 0) {
+  if (group.my_role === 'spectator') {
+    return {
+      title: `Stop watching "${group.name}"?`,
+      body: `You will stop viewing "${group.name}" and its prayer progress. You'll need a new invite link to watch again.`,
+      confirmLabel: 'Leave Group',
+      willDeleteGroup: false,
+      nextAdminName: null,
+    };
+  }
+
+  const remainingOthers = group.members.filter((m) => m.user_id !== currentUserId);
+  const remainingCompeting = remainingOthers.filter((m) => m.role !== 'spectator');
+  const remainingSpectators = remainingOthers.filter((m) => m.role === 'spectator');
+
+  if (remainingCompeting.length === 0) {
+    const spectatorSuffix =
+      remainingSpectators.length > 0
+        ? ` and remove ${remainingSpectators.length} ${remainingSpectators.length === 1 ? 'spectator' : 'spectators'}`
+        : '';
     return {
       title: `Leave and delete "${group.name}"?`,
-      body: `You are the only member in "${group.name}". Leaving will permanently delete this group and its history.`,
+      body:
+        remainingSpectators.length > 0
+          ? `You are the only competing member in "${group.name}". Leaving will permanently delete this group, its history${spectatorSuffix}.`
+          : `You are the only member in "${group.name}". Leaving will permanently delete this group and its history.`,
       confirmLabel: 'Leave & Delete',
       willDeleteGroup: true,
       nextAdminName: null,

@@ -33,7 +33,9 @@ export type CalculationMethod =
 
 export type Madhab = 'shafi' | 'hanafi';
 
-export type MemberRole = 'admin' | 'member';
+export type MemberRole = 'admin' | 'member' | 'spectator';
+
+export type AssignableGroupRole = 'member' | 'spectator';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -165,6 +167,7 @@ export interface InvitePreviewResponse {
   group_name: string;
   valid: boolean;
   reason: 'revoked' | 'expired' | 'max_uses' | string | null;
+  role?: AssignableGroupRole;
 }
 
 export interface UserLocationDto {
@@ -215,6 +218,7 @@ export interface GroupSummaryDto {
   name: string;
   role: MemberRole;
   member_count: number;
+  spectator_count?: number;
   timezone: string;
 }
 
@@ -249,6 +253,7 @@ export interface InviteDto {
   app_link: string;
   expires_at: string | null;
   max_uses: number | null;
+  role?: AssignableGroupRole;
 }
 
 export interface PrayerLogDto {
@@ -351,6 +356,20 @@ export interface UpcomingScheduleResponse {
   days: DailyScheduleResponse[];
 }
 
+export type TodayPrayerSlotState =
+  | 'upcoming'
+  | 'open'
+  | 'missed'
+  | 'on_time'
+  | 'late'
+  | 'later_day';
+
+export interface TodayPrayerSlotDto {
+  prayer: PrayerName;
+  state: TodayPrayerSlotState;
+  window_end?: string | null;
+}
+
 export interface LeaderboardEntryDto {
   rank: number;
   user_id: string;
@@ -371,6 +390,7 @@ export interface LeaderboardEntryDto {
   member_timezone?: string | null;
   today_prayer_date?: string | null;
   today_prayers?: GroupPrayerLogItem[];
+  today_prayer_slots?: TodayPrayerSlotDto[];
 }
 
 export interface LeaderboardResponse {
@@ -471,6 +491,11 @@ export interface LogPrayerRequest {
 export interface CreateInviteRequest {
   expires_in_hours?: number;
   max_uses?: number | null;
+  role?: AssignableGroupRole;
+}
+
+export interface UpdateMemberRoleRequest {
+  role: AssignableGroupRole;
 }
 
 export interface UpdateMeRequest {

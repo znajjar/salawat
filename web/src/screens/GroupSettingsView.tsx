@@ -1,13 +1,16 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
   Copy,
+  Eye,
   Flame,
   LogOut,
   Plus,
   Share2,
   ShieldCheck,
   Trash2,
+  UserCheck,
   UserMinus,
   UserPlus,
   Users,
@@ -18,8 +21,14 @@ import {
   TimezonePickerField,
   UserAvatar,
 } from '../components/ui';
-import { buildLeaveConfirmationCopy, canKickMember } from '../lib/groupActions';
+import { buildLeaveConfirmationCopy, canChangeMemberRole, canKickMember } from '../lib/groupActions';
 import { copyToClipboard, shareOrCopy } from '../lib/platform';
+import {
+  formatMemberRoleLabel,
+  getRoleBadgeClass,
+  isSpectatorRole,
+  partitionGroupMembers,
+} from '../lib/spectatorMode';
 import {
   CURVE_KINDS,
   CURVE_KIND_LABELS,
@@ -45,6 +54,7 @@ import { useApp } from '../state/AppContext';
 import {
   PRAYER_LABELS,
   PRAYER_NAMES,
+  type AssignableGroupRole,
   type DecayCurve,
   type GroupMemberDto,
   type GroupScoringConfig,
@@ -63,8 +73,13 @@ interface SectionDef {
 }
 
 const ADMIN_SECTIONS: readonly SectionDef[] = [
-  { id: 'group', label: 'Group', subtitle: 'Members & leave group', Icon: Users },
+  { id: 'group', label: 'Group', subtitle: 'Members, spectators & leave', Icon: Users },
   { id: 'admin', label: 'Admin', subtitle: 'Invites, scoring & details', Icon: ShieldCheck },
+];
+
+const INVITE_ROLE_OPTIONS: ReadonlyArray<{ value: AssignableGroupRole; label: string }> = [
+  { value: 'member', label: 'Member (Competing)' },
+  { value: 'spectator', label: 'Spectator (View-Only)' },
 ];
 
 function validateScoringConfig(config: GroupScoringConfig): string | null {
@@ -161,14 +176,17 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
     saveScoringConfig,
     leaveGroup,
     kickMember,
+    updateMemberRole,
     showToast,
   } = useApp();
 
   const isAdmin = activeGroup?.my_role === 'admin';
+  const isSpectator = isSpectatorRole(activeGroup?.my_role);
   const [selectedSection, setSelectedSection] = useState<GroupSettingsSection>('group');
   const activeSection: GroupSettingsSection = isAdmin ? selectedSection : 'group';
 
   const [selectedPrayer, setSelectedPrayer] = useState<PrayerName>('fajr');
+  const [inviteRole, setInviteRole] = useState<AssignableGroupRole>('member');
 
   // --- Admin Group Details draft (Name + Timezone only) ---
   const [groupName, setGroupName] = useState('');
@@ -186,9 +204,13 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
   const [streakInputError, setStreakInputError] = useState<string | null>(null);
   const [scoringResetVersion, setScoringResetVersion] = useState(0);
 
-  // --- Leave Group & Kick Member confirmation modals ---
+  // --- Leave Group, Role Change & Kick Member confirmation modals ---
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [kickTarget, setKickTarget] = useState<GroupMemberDto | null>(null);
+  const [roleChangeTarget, setRoleChangeTarget] = useState<{
+    member: GroupMemberDto;
+    nextRole: AssignableGroupRole;
+  } | null>(null);
 
   // Sync admin group details draft when active group changes
   useEffect(() => {
@@ -208,9 +230,12 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
     setScoringResetVersion((v) => v + 1);
   }, [activeGroup?.id, normalizedServerScoring]);
 
-  // Reset selected section if switching groups
+  // Reset selected section & invite role if switching groups
   useEffect(() => {
     setSelectedSection('group');
+    setInviteRole('member');
+    setRoleChangeTarget(null);
+    setKickTarget(null);
   }, [activeGroup?.id]);
 
   const hasScoringChanges = useMemo(() => {
@@ -261,9 +286,14 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
 
   const handleShareInvite = async () => {
     if (!latestInvite) return;
+    const isSpectatorInvite = latestInvite.role === 'spectator';
     const result = await shareOrCopy({
-      title: `Join "${activeGroup.name}" on Salawat`,
-      text: `Join our Salawat group "${activeGroup.name}"!\nInvite code: ${latestInvite.code}`,
+      title: isSpectatorInvite
+        ? `Watch "${activeGroup.name}" on Salawat`
+        : `Join "${activeGroup.name}" on Salawat`,
+      text: isSpectatorInvite
+        ? `Watch our Salawat group "${activeGroup.name}" as a spectator!\nInvite code: ${latestInvite.code}`
+        : `Join our Salawat group "${activeGroup.name}"!\nInvite code: ${latestInvite.code}`,
       url: latestInvite.web_link,
     });
     if (result === 'copied') {
@@ -279,107 +309,254 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
     showToast(ok ? 'Web link copied' : 'Could not copy link', ok ? 'info' : 'error');
   };
 
+  const { competing: competingMembers, spectators: spectatorMembers } = partitionGroupMembers(
+    activeGroup.members
+  );
+
+  const readOnlyScoringInner = (
+    <>
+      <div className="chip-row" role="tablist" aria-label="Select prayer rule">
+        {PRAYER_NAMES.map((p) => (
+          <button
+            key={p}
+            type="button"
+            role="tab"
+            aria-selected={selectedPrayer === p}
+            className={`chip ${selectedPrayer === p ? 'chip-selected' : ''}`}
+            onClick={() => setSelectedPrayer(p)}
+          >
+            {PRAYER_LABELS[p]}
+          </button>
+        ))}
+      </div>
+
+      <ReadOnlyScoringSummary
+        prayer={selectedPrayer}
+        rule={getRuleForPrayer(normalizedServerScoring, selectedPrayer)}
+        latePoints={normalizedServerScoring.late_points}
+      />
+
+      <hr className="ss-divider" />
+
+      <ReadOnlyStreakScoringSummary
+        dayCompletionBonus={normalizedServerScoring.day_completion_bonus}
+        startPct={normalizedServerScoring.streak_multiplier_start_pct}
+        stepPct={normalizedServerScoring.streak_multiplier_step_pct}
+      />
+    </>
+  );
+
   const groupSectionContent = (
     <>
-      {/* 1. Members List */}
+      {/* 1. Competing Members List */}
       <section className="card settings-card-stack">
-        <h2 className="ss-section-title">Members ({activeGroup.members.length})</h2>
-        <div className="member-list">
-          {activeGroup.members.map((member) => {
-            const isMe = member.user_id === currentUser?.id;
-            const kickable = canKickMember(activeGroup, currentUser?.id, member);
-            return (
-              <div key={member.user_id} className="member-row">
-                <div className="member-row-main">
-                  <UserAvatar
-                    displayName={member.display_name}
-                    avatarUrl={member.avatar_url}
-                    size={40}
-                    borderVariant={isMe ? 'primary' : 'default'}
-                  />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontWeight: 600, fontSize: 15 }}>
-                      {member.display_name}
-                      {isMe ? ' (You)' : ''}
-                    </div>
-                    <div className="member-meta">
-                      <span>{member.email || 'No email'}</span>
-                      <span aria-hidden="true">•</span>
-                      <span className="font-mono">
-                        {member.timezone || 'Location not set'}
-                      </span>
+        <h2 className="ss-section-title">Competing Members ({competingMembers.length})</h2>
+        {competingMembers.length === 0 ? (
+          <p className="field-hint" style={{ margin: 0 }}>
+            No competing members yet.
+          </p>
+        ) : (
+          <div className="member-list">
+            {competingMembers.map((member) => {
+              const isMe = member.user_id === currentUser?.id;
+              const kickable = canKickMember(activeGroup, currentUser?.id, member);
+              const roleToggleable = canChangeMemberRole(
+                activeGroup.my_role,
+                member,
+                currentUser?.id
+              );
+              return (
+                <div key={member.user_id} className="member-row">
+                  <div className="member-row-main">
+                    <UserAvatar
+                      displayName={member.display_name}
+                      avatarUrl={member.avatar_url}
+                      size={40}
+                      borderVariant={isMe ? 'primary' : 'default'}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 15 }}>
+                        {member.display_name}
+                        {isMe ? ' (You)' : ''}
+                      </div>
+                      <div className="member-meta">
+                        {member.email && (
+                          <>
+                            <span>{member.email}</span>
+                            <span aria-hidden="true">•</span>
+                          </>
+                        )}
+                        <span className="font-mono">
+                          {member.timezone || 'Location not set'}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="member-row-actions">
-                  <span
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: 700,
-                      color: 'var(--color-primary)',
-                      whiteSpace: 'nowrap',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {member.role === 'admin' ? 'Admin (Competing)' : 'Member'}
-                  </span>
-                  {kickable && (
-                    <button
-                      type="button"
-                      className="btn btn-danger-ghost btn-sm"
-                      style={{ minHeight: 34, padding: '0 10px', fontSize: 13 }}
-                      disabled={isLoading}
-                      aria-label={`Kick ${member.display_name}`}
-                      onClick={() => setKickTarget(member)}
+                  <div className="member-row-actions">
+                    <span
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        color: 'var(--color-primary)',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                      }}
                     >
-                      <UserMinus size={14} />
-                      Kick
-                    </button>
-                  )}
+                      {formatMemberRoleLabel(member.role, { detailedAdmin: true })}
+                    </span>
+                    {roleToggleable && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ minHeight: 34, padding: '0 10px', fontSize: 12.5 }}
+                        disabled={isLoading}
+                        aria-label={`Make ${member.display_name} a Spectator`}
+                        onClick={() =>
+                          setRoleChangeTarget({ member, nextRole: 'spectator' })
+                        }
+                      >
+                        <Eye size={14} />
+                        Make Spectator
+                      </button>
+                    )}
+                    {kickable && (
+                      <button
+                        type="button"
+                        className="btn btn-danger-ghost btn-sm"
+                        style={{ minHeight: 34, padding: '0 10px', fontSize: 13 }}
+                        disabled={isLoading}
+                        aria-label={`Remove ${member.display_name}`}
+                        onClick={() => setKickTarget(member)}
+                      >
+                        <UserMinus size={14} />
+                        Remove
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      {/* 2. Read-only Scoring Rules (non-admin only) */}
-      {!isAdmin && (
+      {/* 2. Spectators List */}
+      {(spectatorMembers.length > 0 || isAdmin) && (
         <section className="card settings-card-stack">
-          <h2 className="ss-section-title">Scoring Rules</h2>
-          <div className="chip-row" role="tablist" aria-label="Select prayer rule">
-            {PRAYER_NAMES.map((p) => (
-              <button
-                key={p}
-                type="button"
-                role="tab"
-                aria-selected={selectedPrayer === p}
-                className={`chip ${selectedPrayer === p ? 'chip-selected' : ''}`}
-                onClick={() => setSelectedPrayer(p)}
-              >
-                {PRAYER_LABELS[p]}
-              </button>
-            ))}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Eye size={18} style={{ color: 'var(--spectator-fg)' }} aria-hidden="true" />
+            <h2 className="ss-section-title">Spectators ({spectatorMembers.length})</h2>
           </div>
+          <p className="field-hint" style={{ margin: 0 }}>
+            View-only — can follow daily prayer progress and the monthly leaderboard without
+            competing.
+          </p>
 
-          <ReadOnlyScoringSummary
-            prayer={selectedPrayer}
-            rule={getRuleForPrayer(normalizedServerScoring, selectedPrayer)}
-            latePoints={normalizedServerScoring.late_points}
-          />
+          {spectatorMembers.length === 0 ? (
+            <p className="field-hint" style={{ margin: 0 }}>
+              No spectators yet. Generate a Spectator invite in the Admin tab to invite parents or
+              family.
+            </p>
+          ) : (
+            <div className="member-list">
+              {spectatorMembers.map((member) => {
+                const isMe = member.user_id === currentUser?.id;
+                const kickable = canKickMember(activeGroup, currentUser?.id, member);
+                const roleToggleable = canChangeMemberRole(
+                  activeGroup.my_role,
+                  member,
+                  currentUser?.id
+                );
+                return (
+                  <div key={member.user_id} className="member-row">
+                    <div className="member-row-main">
+                      <UserAvatar
+                        displayName={member.display_name}
+                        avatarUrl={member.avatar_url}
+                        size={40}
+                        borderVariant={isMe ? 'primary' : 'default'}
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 600, fontSize: 15 }}>
+                          {member.display_name}
+                          {isMe ? ' (You)' : ''}
+                        </div>
+                        <div className="member-meta">
+                          {member.email && (
+                            <>
+                              <span>{member.email}</span>
+                              <span aria-hidden="true">•</span>
+                            </>
+                          )}
+                          <span>Viewing only</span>
+                        </div>
+                      </div>
+                    </div>
 
-          <hr className="ss-divider" />
-
-          <ReadOnlyStreakScoringSummary
-            dayCompletionBonus={normalizedServerScoring.day_completion_bonus}
-            startPct={normalizedServerScoring.streak_multiplier_start_pct}
-            stepPct={normalizedServerScoring.streak_multiplier_step_pct}
-          />
+                    <div className="member-row-actions">
+                      <span
+                        className="badge badge-spectator"
+                        style={{ fontSize: 12, padding: '3px 8px' }}
+                      >
+                        <Eye size={12} aria-hidden="true" />
+                        Spectator
+                      </span>
+                      {roleToggleable && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ minHeight: 34, padding: '0 10px', fontSize: 12.5 }}
+                          disabled={isLoading}
+                          aria-label={`Make ${member.display_name} a Participant`}
+                          onClick={() =>
+                            setRoleChangeTarget({ member, nextRole: 'member' })
+                          }
+                        >
+                          <UserCheck size={14} />
+                          Make Participant
+                        </button>
+                      )}
+                      {kickable && (
+                        <button
+                          type="button"
+                          className="btn btn-danger-ghost btn-sm"
+                          style={{ minHeight: 34, padding: '0 10px', fontSize: 13 }}
+                          disabled={isLoading}
+                          aria-label={`Remove ${member.display_name}`}
+                          onClick={() => setKickTarget(member)}
+                        >
+                          <UserMinus size={14} />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
-      {/* 3. Leave Group */}
+      {/* 3. Read-only Scoring Rules (collapsed by default for spectators to keep UI calm) */}
+      {!isAdmin &&
+        (isSpectator ? (
+          <details className="card gs-scoring-details">
+            <summary className="gs-scoring-summary">
+              <span>How Group Scoring Works</span>
+              <ChevronDown size={17} className="gs-scoring-chevron" aria-hidden="true" />
+            </summary>
+            <div className="gs-scoring-body">{readOnlyScoringInner}</div>
+          </details>
+        ) : (
+          <section className="card settings-card-stack">
+            <h2 className="ss-section-title">Scoring Rules</h2>
+            {readOnlyScoringInner}
+          </section>
+        ))}
+
+      {/* 4. Leave Group */}
       <button
         type="button"
         className="btn btn-danger-outline btn-full"
@@ -394,86 +571,111 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
 
   const adminSectionContent = (
     <>
-      {/* 1. Invite Siblings */}
+      {/* 1. Invite Members / Spectators */}
       <section className="card settings-card-stack">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <UserPlus size={18} className="text-primary" aria-hidden="true" />
-          <h2 className="ss-section-title">Invite Members</h2>
+          {inviteRole === 'spectator' ? (
+            <Eye size={18} style={{ color: 'var(--spectator-fg)' }} aria-hidden="true" />
+          ) : (
+            <UserPlus size={18} className="text-primary" aria-hidden="true" />
+          )}
+          <h2 className="ss-section-title">Invite to Group</h2>
         </div>
+
+        <SegmentedControl
+          options={INVITE_ROLE_OPTIONS}
+          value={inviteRole}
+          onChange={setInviteRole}
+          ariaLabel="Invite role"
+        />
+
         <p className="field-hint" style={{ margin: 0 }}>
-          Create an invite link to add others to &ldquo;{activeGroup.name}&rdquo;.
+          {inviteRole === 'spectator'
+            ? `Spectators (such as parents) can view "${activeGroup.name}" in a simplified read-only mode without logging prayers.`
+            : `Competing members log daily prayers and appear on "${activeGroup.name}"'s monthly leaderboard.`}
         </p>
 
         <button
           type="button"
           className="btn btn-primary btn-full"
-          onClick={() => void generateInvite()}
+          onClick={() => void generateInvite({ role: inviteRole })}
           disabled={isLoading}
         >
-          Generate Invite Link
+          {inviteRole === 'spectator' ? 'Generate Spectator Invite' : 'Generate Member Invite'}
         </button>
 
-        {latestInvite && (
-          <div className="invite-box">
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'baseline',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 8,
-              }}
-            >
+        {latestInvite && (() => {
+          const isSpectatorInvite = latestInvite.role === 'spectator';
+          return (
+            <div className="invite-box">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <span
+                  className={`badge ${isSpectatorInvite ? 'badge-spectator' : 'badge-primary'}`}
+                  style={{ fontSize: 12 }}
+                >
+                  {isSpectatorInvite ? <Eye size={12} aria-hidden="true" /> : null}
+                  {isSpectatorInvite ? 'Spectator Invite' : 'Member Invite'}
+                </span>
+                {(latestInvite.expires_at || latestInvite.max_uses != null) && (
+                  <span className="field-hint">
+                    {[
+                      latestInvite.expires_at
+                        ? `Expires ${formatExpiry(latestInvite.expires_at)}`
+                        : null,
+                      latestInvite.max_uses != null ? `Max ${latestInvite.max_uses} uses` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                )}
+              </div>
+
               <div>
                 <span className="field-label" style={{ display: 'block' }}>
                   Invite Code
                 </span>
                 <span className="invite-code-display">{latestInvite.code}</span>
               </div>
-              {(latestInvite.expires_at || latestInvite.max_uses != null) && (
-                <span className="field-hint">
-                  {[
-                    latestInvite.expires_at
-                      ? `Expires ${formatExpiry(latestInvite.expires_at)}`
-                      : null,
-                    latestInvite.max_uses != null ? `Max ${latestInvite.max_uses} uses` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-              )}
-            </div>
 
-            <hr className="ss-divider" />
+              <hr className="ss-divider" />
 
-            <div className="invite-link-line">
-              <strong>Web Link:</strong> <span className="font-mono">{latestInvite.web_link}</span>
-            </div>
-            <div className="invite-link-line">
-              <strong>App Deep Link:</strong>{' '}
-              <span className="font-mono">{latestInvite.app_link}</span>
-            </div>
+              <div className="invite-link-line">
+                <strong>Web Link:</strong> <span className="font-mono">{latestInvite.web_link}</span>
+              </div>
+              <div className="invite-link-line">
+                <strong>App Deep Link:</strong>{' '}
+                <span className="font-mono">{latestInvite.app_link}</span>
+              </div>
 
-            <div className="settings-btn-row" style={{ marginTop: 4 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void handleShareInvite()}
-              >
-                <Share2 size={17} />
-                Share Link
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void handleCopyWebLink()}
-              >
-                <Copy size={17} />
-                Copy Web Link
-              </button>
+              <div className="settings-btn-row" style={{ marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleShareInvite()}
+                >
+                  <Share2 size={17} />
+                  Share Link
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleCopyWebLink()}
+                >
+                  <Copy size={17} />
+                  Copy Web Link
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </section>
 
       {/* 2. Scoring Configuration */}
@@ -650,11 +852,12 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
 
       <header className="ss-header">
         <div style={{ minWidth: 0 }}>
-          <h1 className="ss-title">Group Settings</h1>
+          <h1 className="ss-title">{isSpectator ? 'Group Info' : 'Group Settings'}</h1>
           <p className="ss-subtitle truncate">{activeGroup.name}</p>
         </div>
-        <span className={`badge ${isAdmin ? 'badge-primary' : 'badge-secondary'}`}>
-          {isAdmin ? 'Admin' : 'Member'}
+        <span className={`badge ${getRoleBadgeClass(activeGroup.my_role)}`}>
+          {isSpectator && <Eye size={13} aria-hidden="true" />}
+          {formatMemberRoleLabel(activeGroup.my_role)}
         </span>
       </header>
 
@@ -756,13 +959,13 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
         );
       })()}
 
-      {/* Confirm Kick Member Modal */}
+      {/* Confirm Remove Member / Spectator Modal */}
       <SheetModal
         open={kickTarget !== null}
         onClose={() => {
           if (!isLoading) setKickTarget(null);
         }}
-        title={kickTarget ? `Kick ${kickTarget.display_name}?` : 'Kick Member'}
+        title={kickTarget ? `Remove ${kickTarget.display_name}?` : 'Remove Member'}
         footer={
           <>
             <button
@@ -784,15 +987,94 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
               }}
             >
               {isLoading ? <span className="spinner spinner-sm" /> : <UserMinus size={16} />}
-              Kick Member
+              {kickTarget?.role === 'spectator' ? 'Remove Spectator' : 'Remove Member'}
             </button>
           </>
         }
       >
         {kickTarget && (
           <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5 }}>
-            <strong>{kickTarget.display_name}</strong> will be removed from &ldquo;{activeGroup.name}
-            &rdquo; and its leaderboard. They will need a new invite link to rejoin.
+            {kickTarget.role === 'spectator' ? (
+              <>
+                <strong>{kickTarget.display_name}</strong> will no longer be able to view &ldquo;
+                {activeGroup.name}&rdquo;. They will need a new invite link to watch again.
+              </>
+            ) : (
+              <>
+                <strong>{kickTarget.display_name}</strong> will be removed from &ldquo;
+                {activeGroup.name}&rdquo; and its leaderboard. They will need a new invite link to
+                rejoin.
+              </>
+            )}
+          </p>
+        )}
+      </SheetModal>
+
+      {/* Confirm Role Change Modal (Member <-> Spectator) */}
+      <SheetModal
+        open={roleChangeTarget !== null}
+        onClose={() => {
+          if (!isLoading) setRoleChangeTarget(null);
+        }}
+        title={
+          roleChangeTarget
+            ? roleChangeTarget.nextRole === 'spectator'
+              ? `Make ${roleChangeTarget.member.display_name} a Spectator?`
+              : `Make ${roleChangeTarget.member.display_name} a Participant?`
+            : 'Change Member Role'
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setRoleChangeTarget(null)}
+              disabled={isLoading}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-pill"
+              disabled={isLoading || !roleChangeTarget}
+              onClick={async () => {
+                if (!roleChangeTarget) return;
+                const ok = await updateMemberRole(
+                  activeGroup.id,
+                  roleChangeTarget.member.user_id,
+                  roleChangeTarget.nextRole,
+                  roleChangeTarget.member.display_name
+                );
+                if (ok) setRoleChangeTarget(null);
+              }}
+            >
+              {isLoading ? (
+                <span className="spinner spinner-sm" />
+              ) : roleChangeTarget?.nextRole === 'spectator' ? (
+                <Eye size={16} />
+              ) : (
+                <UserCheck size={16} />
+              )}
+              {roleChangeTarget?.nextRole === 'spectator' ? 'Make Spectator' : 'Make Participant'}
+            </button>
+          </>
+        }
+      >
+        {roleChangeTarget && (
+          <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5 }}>
+            {roleChangeTarget.nextRole === 'spectator' ? (
+              <>
+                <strong>{roleChangeTarget.member.display_name}</strong> will be hidden from the
+                monthly leaderboard and rankings, and will have view-only access to &ldquo;
+                {activeGroup.name}&rdquo;. Their personal prayer logs will stay intact.
+              </>
+            ) : (
+              <>
+                <strong>{roleChangeTarget.member.display_name}</strong> will become an active
+                participant in &ldquo;{activeGroup.name}&rdquo; and appear on the monthly
+                leaderboard.
+              </>
+            )}
           </p>
         )}
       </SheetModal>

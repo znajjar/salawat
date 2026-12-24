@@ -28,6 +28,7 @@ import {
 } from '../lib/prayerLogFormat';
 import { formatMonthHeading } from '../lib/prayerTime';
 import { formatMultiplierPct, getRuleForPrayer, normalizeScoringConfig } from '../lib/scoring';
+import { isCompetingRole, resolveViewerTimezone } from '../lib/spectatorMode';
 import { getDeviceTimezone } from '../lib/worldCities';
 import { useApp } from '../state/AppContext';
 import {
@@ -118,11 +119,13 @@ export const GroupPrayerLogView: React.FC<GroupPrayerLogViewProps> = ({ onBack }
     setSelectedLog(null);
   }, [selectedMonth]);
 
-  // If the currently filtered member is no longer in the group, reset member filter
+  // If the currently filtered member is no longer a competing participant, reset member filter
   useEffect(() => {
     if (!activeGroup || !memberFilter) return;
-    const stillMember = activeGroup.members.some((m) => m.user_id === memberFilter);
-    if (!stillMember) {
+    const stillCompeting = activeGroup.members.some(
+      (m) => m.user_id === memberFilter && isCompetingRole(m.role)
+    );
+    if (!stillCompeting) {
       setMemberFilter(null);
     }
   }, [activeGroup, memberFilter]);
@@ -130,8 +133,12 @@ export const GroupPrayerLogView: React.FC<GroupPrayerLogViewProps> = ({ onBack }
   const effectiveGroupTimezone =
     responseMeta?.timezone || leaderboard?.timezone || activeGroup?.timezone || deviceTz;
 
-  const viewerTimezone =
-    myLocation?.timezone || currentUser?.location?.timezone || effectiveGroupTimezone || deviceTz;
+  const viewerTimezone = resolveViewerTimezone(
+    myLocation?.timezone,
+    currentUser?.location?.timezone,
+    deviceTz,
+    effectiveGroupTimezone
+  );
 
   const hasActiveFilters =
     memberFilter !== null || prayerFilter !== null || statusFilter !== null;
@@ -240,10 +247,10 @@ export const GroupPrayerLogView: React.FC<GroupPrayerLogViewProps> = ({ onBack }
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeGroup, changeMonth, memberPickerOpen, selectedLog]);
 
-  // Ordered member list for filter sidebar & mobile picker (current user first, then group order)
+  // Ordered competing member list for filter sidebar & mobile picker (exclude spectators)
   const orderedMembers = useMemo<GroupMemberDto[]>(() => {
     if (!activeGroup) return [];
-    const members = [...activeGroup.members];
+    const members = activeGroup.members.filter((m) => isCompetingRole(m.role));
     if (!currentUser) return members;
     members.sort((a, b) => {
       if (a.user_id === currentUser.id) return -1;

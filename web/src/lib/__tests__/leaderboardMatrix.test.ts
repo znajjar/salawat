@@ -8,6 +8,7 @@ import {
   buildTodayMatrixCells,
   computeLeaderEyebrow,
   formatMatrixTimezoneChip,
+  hasTodayPrayerSlots,
   isGoldLeaderEntry,
   resolveEntryStripMode,
   resolveLegendLiveDate,
@@ -354,5 +355,50 @@ describe('leaderboardMatrix helpers', () => {
     });
     expect(resolveLegendLiveDate(lb, '2026-12-23')).toBe('Dec 23');
     expect(resolveLegendLiveDate(lb, '2026-12-22')).toBe('Dec 24');
+  });
+
+  it('renders open, missed, and upcoming today_prayer_slots while preserving logged prayers and legacy fallback', () => {
+    const entryWithSlots = makeEntry({
+      member_timezone: 'Asia/Amman',
+      today_prayers: [
+        makeLog({
+          id: 'p-fajr',
+          prayer: 'fajr',
+          timing_status: 'on_time',
+          in_grace_period: true,
+          points: 200,
+          prayed_at: '2026-12-23T02:14:00Z', // 5:14 AM Amman
+        }),
+      ],
+      today_prayer_slots: [
+        { prayer: 'fajr', state: 'on_time', window_end: '2026-12-23T03:34:00Z' },
+        { prayer: 'dhuhr', state: 'missed', window_end: '2026-12-23T11:30:00Z' },
+        { prayer: 'asr', state: 'open', window_end: '2026-12-23T13:45:00Z' }, // 4:45 PM Amman
+        { prayer: 'maghrib', state: 'upcoming', window_end: '2026-12-23T15:10:00Z' },
+        { prayer: 'isha', state: 'upcoming', window_end: '2026-12-24T02:06:00Z' },
+      ],
+    });
+
+    const lbWithSlots = makeLeaderboard({ entries: [entryWithSlots] });
+    expect(hasTodayPrayerSlots(lbWithSlots)).toBe(true);
+    expect(hasTodayPrayerSlots(makeLeaderboard())).toBe(false);
+
+    const summary12 = buildTodayMatrixCells(entryWithSlots, 'Asia/Amman', false);
+    expect(summary12.loggedCount).toBe(1);
+    expect(summary12.onTimeCount).toBe(1);
+    expect(
+      summary12.cells.map((c) => [c.prayer, c.state, c.subText, c.timeText, c.interactive])
+    ).toEqual([
+      ['fajr', 'ontime', '+200', '5:14a', true],
+      ['dhuhr', 'missed', 'Missed', null, false],
+      ['asr', 'open', 'Open', '→4:45p', false],
+      ['maghrib', 'upcoming', '—', null, false],
+      ['isha', 'upcoming', '—', null, false],
+    ]);
+    expect(summary12.cells[2].windowEndLabel).toBe('4:45 PM');
+
+    const summary24 = buildTodayMatrixCells(entryWithSlots, 'Asia/Amman', true);
+    expect(summary24.cells[2].timeText).toBe('→16:45');
+    expect(summary24.cells[2].windowEndLabel).toBe('16:45');
   });
 });

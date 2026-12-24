@@ -5,13 +5,16 @@ import {
   type LeaderboardEntryDto,
   type LeaderboardResponse,
   type PrayerName,
+  type TodayPrayerSlotDto,
 } from '../types/api';
 import {
   formatCompactMatrixTime,
   formatShortCalendarDate,
   formatShortTimezoneLabel,
   isDifferentTimezone,
+  resolveValidTimezone,
 } from './prayerLogFormat';
+import { formatTimeInTimezone } from './prayerTime';
 
 export const PRAYER_SHORT_LABELS: Record<PrayerName, string> = {
   fajr: 'Faj',
@@ -38,6 +41,9 @@ export type MatrixCellState =
   | 'ontime_decay'
   | 'late'
   | 'later_day'
+  | 'open'
+  | 'missed'
+  | 'upcoming'
   | 'empty';
 
 export interface TodayMatrixCell {
@@ -47,6 +53,7 @@ export interface TodayMatrixCell {
   state: MatrixCellState;
   subText: string;
   timeText: string | null;
+  windowEndLabel?: string | null;
   log: GroupPrayerLogItem | null;
   interactive: boolean;
 }
@@ -156,11 +163,41 @@ export function resolveEntryStripMode(
   return 'none';
 }
 
+function formatCompactWindowEnd(
+  windowEndIso: string | null | undefined,
+  timezone: string,
+  use24Hour: boolean
+): { compact: string; full: string } | null {
+  if (!windowEndIso) return null;
+  const parsed = Date.parse(windowEndIso);
+  if (Number.isNaN(parsed)) return null;
+  const full = formatTimeInTimezone(windowEndIso, timezone, use24Hour);
+  if (!full || full === windowEndIso) return null;
+  const compact = use24Hour ? full : full.replace(' AM', 'a').replace(' PM', 'p');
+  return { compact: `→${compact}`, full };
+}
+
+/**
+ * Returns true if any entry in `leaderboard` includes `today_prayer_slots` metadata
+ * (used to adapt the status legend with Open Now / Missed / Upcoming badges).
+ */
+export function hasTodayPrayerSlots(
+  leaderboard: Pick<LeaderboardResponse, 'entries'> | null | undefined
+): boolean {
+  if (!leaderboard) return false;
+  return leaderboard.entries.some(
+    (entry) => Array.isArray(entry.today_prayer_slots) && entry.today_prayer_slots.length > 0
+  );
+}
+
 /**
  * Builds the 5 canonical prayer tiles (`fajr`..`isha`) for an active-month member card.
+ * When `today_prayer_slots` is provided, unlogged prayers distinguish `open` (active window now),
+ * `missed` (window already closed), and `upcoming` (window has not started yet).
+ * When `today_prayer_slots` is absent, falls back cleanly to `'empty'`.
  */
 export function buildTodayMatrixCells(
-  entry: Pick<LeaderboardEntryDto, 'today_prayers'>,
+  entry: Pick<LeaderboardEntryDto, 'today_prayers' | 'today_prayer_slots' | 'member_timezone'>,
   fallbackTimezone: string,
   use24Hour: boolean
 ): TodayMatrixSummary {
@@ -169,12 +206,63 @@ export function buildTodayMatrixCells(
     byPrayer.set(log.prayer, log);
   }
 
+  const slotByPrayer = new Map<PrayerName, TodayPrayerSlotDto>();
+  for (const slot of entry.today_prayer_slots ?? []) {
+    slotByPrayer.set(slot.prayer, slot);
+  }
+
+  const effectiveTz = resolveValidTimezone(entry.member_timezone, fallbackTimezone);
+
   let loggedCount = 0;
   let onTimeCount = 0;
 
   const cells: TodayMatrixCell[] = PRAYER_NAMES.map((prayer) => {
     const log = byPrayer.get(prayer) ?? null;
     if (!log) {
+      const slot = slotByPrayer.get(prayer);
+      if (slot) {
+        if (slot.state === 'open') {
+          const end = formatCompactWindowEnd(slot.window_end, effectiveTz, use24Hour);
+          return {
+            prayer,
+            label: PRAYER_LABELS[prayer],
+            shortLabel: PRAYER_SHORT_LABELS[prayer],
+            state: 'open',
+            subText: 'Open',
+            timeText: end?.compact ?? null,
+            windowEndLabel: end?.full ?? null,
+            log: null,
+            interactive: false,
+          };
+        }
+        if (slot.state === 'missed') {
+          return {
+            prayer,
+            label: PRAYER_LABELS[prayer],
+            shortLabel: PRAYER_SHORT_LABELS[prayer],
+            state: 'missed',
+            subText: 'Missed',
+            timeText: null,
+            windowEndLabel: null,
+            log: null,
+            interactive: false,
+          };
+        }
+        if (slot.state === 'upcoming') {
+          return {
+            prayer,
+            label: PRAYER_LABELS[prayer],
+            shortLabel: PRAYER_SHORT_LABELS[prayer],
+            state: 'upcoming',
+            subText: '—',
+            timeText: null,
+            windowEndLabel: null,
+            log: null,
+            interactive: false,
+          };
+        }
+      }
+
       return {
         prayer,
         label: PRAYER_LABELS[prayer],
@@ -182,6 +270,7 @@ export function buildTodayMatrixCells(
         state: 'empty',
         subText: '—',
         timeText: null,
+        windowEndLabel: null,
         log: null,
         interactive: false,
       };
@@ -210,6 +299,7 @@ export function buildTodayMatrixCells(
       state,
       subText,
       timeText: formatCompactMatrixTime(log, fallbackTimezone, use24Hour),
+      windowEndLabel: null,
       log,
       interactive: true,
     };

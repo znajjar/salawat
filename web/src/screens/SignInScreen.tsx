@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
   ExternalLink,
+  Eye,
   Globe2,
   LogIn,
   RefreshCw,
@@ -454,58 +455,78 @@ export const SignInScreen: React.FC = () => {
 
           {/* Auth Column */}
           <div className="signin-auth-col">
-            {pendingInviteCode && (
-              <div className="card-secondary" role="status">
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <div style={{ fontWeight: 700, fontSize: 15 }}>
-                      {invitePreview?.valid
-                        ? `Invited to "${invitePreview.group_name}"`
-                        : `Invite code ready: ${pendingInviteCode}`}
-                    </div>
-                    <div style={{ fontSize: 13.5, opacity: 0.9 }}>
-                      Sign in below and you will automatically join the group.
-                    </div>
-                    <span
-                      className="font-mono"
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 700,
-                        marginTop: 2,
-                        opacity: 0.85,
-                      }}
-                    >
-                      Code: {pendingInviteCode}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => setPendingInviteCode(null)}
-                    aria-label="Clear pending invite"
-                    style={{ color: 'inherit' }}
+            {pendingInviteCode && (() => {
+              const isSpectatorInvite = Boolean(
+                invitePreview?.valid && invitePreview.role === 'spectator'
+              );
+              return (
+                <div className="card-secondary" role="status">
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
                   >
-                    <X size={18} />
-                  </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {isSpectatorInvite && (
+                        <span
+                          className="badge badge-spectator"
+                          style={{ alignSelf: 'flex-start', fontSize: 11.5, marginBottom: 2 }}
+                        >
+                          <Eye size={12} aria-hidden="true" />
+                          Spectator Invite
+                        </span>
+                      )}
+                      <div style={{ fontWeight: 700, fontSize: 15 }}>
+                        {invitePreview?.valid
+                          ? isSpectatorInvite
+                            ? `Invited to watch "${invitePreview.group_name}" as a Spectator`
+                            : `Invited to "${invitePreview.group_name}"`
+                          : `Invite code ready: ${pendingInviteCode}`}
+                      </div>
+                      <div style={{ fontSize: 13.5, opacity: 0.9 }}>
+                        {isSpectatorInvite
+                          ? "Sign in below to watch daily prayers and monthly progress — read-only, no prayer logging needed."
+                          : 'Sign in below and you will automatically join the group.'}
+                      </div>
+                      <span
+                        className="font-mono"
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          marginTop: 2,
+                          opacity: 0.85,
+                        }}
+                      >
+                        Code: {pendingInviteCode}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setPendingInviteCode(null)}
+                      aria-label="Clear pending invite"
+                      style={{ color: 'inherit' }}
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Primary Sign In Card */}
             <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700 }}>Sign In</h2>
                 <p className="field-hint" style={{ margin: '4px 0 0' }}>
-                  {isOidcMode
-                    ? 'Sign in to sync your prayers across iPhone, iPad, and Android.'
-                    : 'Use your Google account to sync your prayers across iPhone, iPad, and Android.'}
+                  {invitePreview?.valid && invitePreview.role === 'spectator'
+                    ? `Sign in to watch "${invitePreview.group_name}" in a simple, read-only view.`
+                    : isOidcMode
+                      ? 'Sign in to sync your prayers across iPhone, iPad, and Android.'
+                      : 'Use your Google account to sync your prayers across iPhone, iPad, and Android.'}
                 </p>
               </div>
 

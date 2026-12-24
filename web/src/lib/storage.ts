@@ -17,6 +17,7 @@ const KEYS = {
   DEVICE_REMINDERS_ENABLED: 'salawat_device_reminders_enabled',
   REMINDER_MINUTES: 'salawat_reminder_minutes_before_end',
   FOREGROUND_NOTIFIED_KEYS: 'salawat_foreground_notified_keys',
+  TRACKING_OPT_IN: 'salawat_tracking_opt_in',
   CACHE_PREFIX: 'salawat_cache_v2:',
   LEGACY_CACHE_PREFIX: 'salawat_cache_v1:',
 } as const;
@@ -203,6 +204,14 @@ export function setInstallBannerDismissed(dismissed: boolean): void {
   safeSet(KEYS.INSTALL_DISMISSED, dismissed ? '1' : null);
 }
 
+export function getPersonalTrackingOptIn(): boolean {
+  return safeGet(KEYS.TRACKING_OPT_IN) === '1';
+}
+
+export function setPersonalTrackingOptIn(enabled: boolean): void {
+  safeSet(KEYS.TRACKING_OPT_IN, enabled ? '1' : null);
+}
+
 export function getDeviceRemindersEnabled(): boolean {
   return safeGet(KEYS.DEVICE_REMINDERS_ENABLED) === '1';
 }
@@ -298,6 +307,7 @@ export function clearAuthStorage(): void {
   clearAuthTokens();
   setActiveGroupId(null);
   setDeviceRemindersEnabled(false);
+  setPersonalTrackingOptIn(false);
   safeSet(KEYS.FOREGROUND_NOTIFIED_KEYS, null);
   clearOfflineCache();
 }

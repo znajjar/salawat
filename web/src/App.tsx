@@ -16,6 +16,7 @@ const SalawatRouter: React.FC = () => {
     routeJoinCode,
     isBootstrapping,
     currentUser,
+    isPureSpectator,
     showAvatarStudio,
     activeTab,
     toast,
@@ -67,7 +68,7 @@ const SalawatRouter: React.FC = () => {
   } else {
     content = (
       <AppShell>
-        {activeTab === 'today' && <TodayPrayersScreen />}
+        {activeTab === 'today' && !isPureSpectator && <TodayPrayersScreen />}
         {activeTab === 'leaderboard' && <LeaderboardScreen />}
         {activeTab === 'settings' && <AppSettingsScreen />}
       </AppShell>

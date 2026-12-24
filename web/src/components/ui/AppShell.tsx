@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   CheckCircle2,
   Moon,
@@ -8,21 +8,21 @@ import {
   Trophy,
   WifiOff,
 } from 'lucide-react';
+import { resolveVisibleNavTabs } from '../../lib/spectatorMode';
 import { useApp, type MainTab } from '../../state/AppContext';
 import { UserAvatar } from './UserAvatar';
 
 interface NavItemDef {
   tab: MainTab;
   label: string;
-  shortcut: string;
   Icon: React.ComponentType<{ size?: number }>;
 }
 
-const NAV_ITEMS: readonly NavItemDef[] = [
-  { tab: 'today', label: 'Today', shortcut: '1', Icon: CheckCircle2 },
-  { tab: 'leaderboard', label: 'Leaderboard', shortcut: '2', Icon: Trophy },
-  { tab: 'settings', label: 'Settings', shortcut: '3', Icon: Settings },
-];
+const ALL_NAV_ITEMS: Record<MainTab, NavItemDef> = {
+  today: { tab: 'today', label: 'Today', Icon: CheckCircle2 },
+  leaderboard: { tab: 'leaderboard', label: 'Leaderboard', Icon: Trophy },
+  settings: { tab: 'settings', label: 'Settings', Icon: Settings },
+};
 
 export interface AppShellProps {
   children: React.ReactNode;
@@ -31,6 +31,7 @@ export interface AppShellProps {
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const {
     currentUser,
+    isPureSpectator,
     activeTab,
     selectTab,
     openAvatarStudio,
@@ -43,7 +44,16 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     dismissSwUpdate,
   } = useApp();
 
-  // Keyboard shortcuts (1/2/3) for iPad Magic Keyboard & Desktop
+  const navItems = useMemo(
+    () =>
+      resolveVisibleNavTabs(isPureSpectator).map((tab, idx) => ({
+        ...ALL_NAV_ITEMS[tab],
+        shortcut: String(idx + 1),
+      })),
+    [isPureSpectator]
+  );
+
+  // Keyboard shortcuts (1/2/3 or 1/2 for pure spectators) for iPad Magic Keyboard & Desktop
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -57,14 +67,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       ) {
         return;
       }
-      if (e.key === '1') selectTab('today');
-      else if (e.key === '2') selectTab('leaderboard');
-      else if (e.key === '3') selectTab('settings');
+      const match = navItems.find((item) => item.shortcut === e.key);
+      if (match) {
+        selectTab(match.tab);
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectTab]);
+  }, [navItems, selectTab]);
 
   const toggleQuickTheme = () => {
     setThemeMode(resolvedTheme === 'dark' ? 'light' : 'dark');
@@ -94,13 +105,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               Salawat
             </span>
             <span style={{ fontSize: 11.5, color: 'var(--color-on-surface-variant)' }}>
-              Prayer Tracker
+              {isPureSpectator ? 'Spectator View' : 'Prayer Tracker'}
             </span>
           </div>
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map(({ tab, label, shortcut, Icon }) => {
+          {navItems.map(({ tab, label, shortcut, Icon }) => {
             const active = activeTab === tab;
             return (
               <button
@@ -216,7 +227,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
       {/* iPhone Compact Frosted Bottom Tab Bar */}
       <nav className="app-tabbar" aria-label="Bottom navigation">
-        {NAV_ITEMS.map(({ tab, label, Icon }) => {
+        {navItems.map(({ tab, label, Icon }) => {
           const active = activeTab === tab;
           return (
             <button

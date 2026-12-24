@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import {
   ArrowLeftRight,
   Crown,
+  Eye,
   Flame,
   Globe,
   Plus,
@@ -22,12 +23,13 @@ import {
   buildTodayMatrixCells,
   computeLeaderEyebrow,
   formatMatrixTimezoneChip,
+  hasTodayPrayerSlots,
   isGoldLeaderEntry,
   resolveEntryStripMode,
   resolveLegendLiveDate,
   type MatrixCellState,
 } from '../lib/leaderboardMatrix';
-import { getTimingStatusMeta, resolveValidTimezone } from '../lib/prayerLogFormat';
+import { getTimingStatusMeta } from '../lib/prayerLogFormat';
 import {
   formatMonthHeading,
   formatShortMonthHeading,
@@ -35,6 +37,7 @@ import {
   getTodayInTimezone,
 } from '../lib/prayerTime';
 import { formatMultiplierPct, getRuleForPrayer, normalizeScoringConfig } from '../lib/scoring';
+import { isSpectatorRole, resolveViewerTimezone } from '../lib/spectatorMode';
 import { getDeviceTimezone } from '../lib/worldCities';
 import { useApp } from '../state/AppContext';
 import {
@@ -53,6 +56,9 @@ const MATRIX_STATE_CLASS: Record<MatrixCellState, string> = {
   ontime_decay: 'st-ontime-decay',
   late: 'st-late',
   later_day: 'st-laterday',
+  open: 'st-open',
+  missed: 'st-missed',
+  upcoming: 'st-upcoming',
   empty: 'st-empty',
 };
 
@@ -60,6 +66,7 @@ export const LeaderboardScreen: React.FC = () => {
   const {
     groups,
     activeGroup,
+    isPureSpectator,
     currentUser,
     myLocation,
     selectedMonth,
@@ -108,12 +115,27 @@ export const LeaderboardScreen: React.FC = () => {
   }, []);
 
   const groupTimezone = leaderboard?.timezone || activeGroup?.timezone || deviceTz;
-  const viewerTimezone = resolveValidTimezone(
+  const viewerTimezone = resolveViewerTimezone(
     myLocation?.timezone,
     currentUser?.location?.timezone,
-    groupTimezone,
-    deviceTz
+    deviceTz,
+    groupTimezone
   );
+  const activeGroupSummary = useMemo(
+    () => (activeGroup ? groups.find((g) => g.id === activeGroup.id) : groups[0]) ?? null,
+    [activeGroup, groups]
+  );
+  const isSpectatingActiveGroup = isSpectatorRole(
+    activeGroup?.my_role ?? activeGroupSummary?.role
+  );
+  const spectatorCount = useMemo(
+    () =>
+      activeGroup
+        ? activeGroup.members.filter((m) => m.role === 'spectator').length
+        : (activeGroupSummary?.spectator_count ?? 0),
+    [activeGroup, activeGroupSummary?.spectator_count]
+  );
+  const showSlotLegend = useMemo(() => hasTodayPrayerSlots(leaderboard), [leaderboard]);
 
   const currentMonth = useMemo(
     () => getCurrentMonthInTimezone(groupTimezone, new Date(nowMs)),
@@ -332,7 +354,7 @@ export const LeaderboardScreen: React.FC = () => {
     : '';
 
   return (
-    <div className="ss-screen">
+    <div className={`ss-screen ${isSpectatingActiveGroup ? 'spectator-readable' : ''}`.trim()}>
       {/* Compact Single-Row Screen Header */}
       <header className="lb-header">
         <div className="lb-header-title-wrap">
@@ -357,27 +379,49 @@ export const LeaderboardScreen: React.FC = () => {
               <ArrowLeftRight size={16} aria-hidden="true" />
             </button>
           </div>
-          <p className="ss-subtitle">Monthly Leaderboard</p>
+          <div className="lb-subtitle-row">
+            <p className="ss-subtitle">Monthly Leaderboard</p>
+            {isSpectatingActiveGroup && (
+              <span className="lb-spectator-pill" role="status">
+                <Eye size={13} aria-hidden="true" />
+                Viewing as Spectator
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="lb-header-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={openGroupPrayerLog}
-            disabled={!activeGroup}
-            aria-label="Prayer log"
-            title="Prayer log"
-          >
-            <ScrollText size={20} />
-          </button>
+          {isSpectatingActiveGroup ? (
+            <button
+              type="button"
+              className="btn btn-tonal btn-sm btn-pill lb-header-log-pill"
+              onClick={openGroupPrayerLog}
+              disabled={!activeGroup}
+              aria-label="Open prayer log"
+              title="Prayer log"
+            >
+              <ScrollText size={16} aria-hidden="true" />
+              <span>Prayer Log</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={openGroupPrayerLog}
+              disabled={!activeGroup}
+              aria-label="Prayer log"
+              title="Prayer log"
+            >
+              <ScrollText size={20} />
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"
             onClick={openGroupSettings}
             disabled={!activeGroup}
-            aria-label="Group settings"
-            title="Group settings"
+            aria-label={isSpectatingActiveGroup ? 'Group info' : 'Group settings'}
+            title={isSpectatingActiveGroup ? 'Group info' : 'Group settings'}
           >
             <Users size={20} />
           </button>
@@ -432,6 +476,9 @@ export const LeaderboardScreen: React.FC = () => {
                     <Users size={13} aria-hidden="true" />
                     {monthStats.totalMembers}{' '}
                     {monthStats.totalMembers === 1 ? 'member' : 'members'}
+                    {spectatorCount > 0
+                      ? ` · ${spectatorCount} ${spectatorCount === 1 ? 'spectator' : 'spectators'}`
+                      : ''}
                   </span>
                 </div>
 
@@ -527,10 +574,27 @@ export const LeaderboardScreen: React.FC = () => {
                     <span className="lb-legend-swatch sw-later" aria-hidden="true" />
                     <span>Later Day</span>
                   </div>
-                  <div className="lb-legend-pill">
-                    <span className="lb-legend-swatch sw-empty" aria-hidden="true" />
-                    <span>Not Logged</span>
-                  </div>
+                  {showSlotLegend ? (
+                    <>
+                      <div className="lb-legend-pill">
+                        <span className="lb-legend-swatch sw-open" aria-hidden="true" />
+                        <span>Open Now</span>
+                      </div>
+                      <div className="lb-legend-pill">
+                        <span className="lb-legend-swatch sw-missed" aria-hidden="true" />
+                        <span>Missed</span>
+                      </div>
+                      <div className="lb-legend-pill">
+                        <span className="lb-legend-swatch sw-upcoming" aria-hidden="true" />
+                        <span>Upcoming</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="lb-legend-pill">
+                      <span className="lb-legend-swatch sw-empty" aria-hidden="true" />
+                      <span>Not Logged</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="lb-legend-note">
@@ -570,6 +634,45 @@ export const LeaderboardScreen: React.FC = () => {
               </div>
             )}
 
+            {/* Compact Color Legend (<1024px) during active month so parents on iPhone know each tile */}
+            {isViewingActiveMonth && (
+              <div className="lb-mobile-legend" aria-label="Prayer status legend">
+                <span className="lb-mobile-legend-item">
+                  <span className="lb-legend-swatch sw-ontime" aria-hidden="true" />
+                  On Time
+                </span>
+                <span className="lb-mobile-legend-item">
+                  <span className="lb-legend-swatch sw-late" aria-hidden="true" />
+                  Late
+                </span>
+                <span className="lb-mobile-legend-item">
+                  <span className="lb-legend-swatch sw-later" aria-hidden="true" />
+                  Later
+                </span>
+                {showSlotLegend ? (
+                  <>
+                    <span className="lb-mobile-legend-item">
+                      <span className="lb-legend-swatch sw-open" aria-hidden="true" />
+                      Open Now
+                    </span>
+                    <span className="lb-mobile-legend-item">
+                      <span className="lb-legend-swatch sw-missed" aria-hidden="true" />
+                      Missed
+                    </span>
+                    <span className="lb-mobile-legend-item">
+                      <span className="lb-legend-swatch sw-upcoming" aria-hidden="true" />
+                      Upcoming
+                    </span>
+                  </>
+                ) : (
+                  <span className="lb-mobile-legend-item">
+                    <span className="lb-legend-swatch sw-empty" aria-hidden="true" />
+                    Not Yet
+                  </span>
+                )}
+              </div>
+            )}
+
             {leaderboard.entries.length === 0 ? (
               <div
                 className="card"
@@ -579,7 +682,9 @@ export const LeaderboardScreen: React.FC = () => {
                   color: 'var(--color-on-surface-variant)',
                 }}
               >
-                No members in this group yet.
+                {spectatorCount > 0 || isSpectatingActiveGroup
+                  ? 'No competing members in this group yet.'
+                  : 'No members in this group yet.'}
               </div>
             ) : (
               leaderboard.entries.map((entry) => (
@@ -614,6 +719,7 @@ export const LeaderboardScreen: React.FC = () => {
         groups={groups}
         activeGroupId={activeGroup?.id ?? null}
         pendingInviteCode={pendingInviteCode}
+        isPureSpectator={isPureSpectator}
         isLoading={isLoading}
         onClose={() => setSwitcherOpen(false)}
         onSelectGroup={openGroup}
@@ -922,11 +1028,23 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
           >
             {todayMatrix.cells.map((cell) => {
               if (!cell.log) {
+                const stateClass = MATRIX_STATE_CLASS[cell.state];
+                const slotDescriptor =
+                  cell.state === 'open'
+                    ? cell.windowEndLabel
+                      ? `open now until ${cell.windowEndLabel}`
+                      : 'open now'
+                    : cell.state === 'missed'
+                      ? 'missed'
+                      : cell.state === 'upcoming'
+                        ? 'upcoming'
+                        : 'not logged';
                 return (
                   <div
                     key={cell.prayer}
-                    className="mcell st-empty"
-                    aria-label={`${entry.display_name} ${cell.label} not logged`}
+                    className={`mcell ${stateClass}`}
+                    aria-label={`${entry.display_name} ${cell.label} ${slotDescriptor}`}
+                    title={`${entry.display_name} · ${cell.label} (${slotDescriptor})`}
                   >
                     <span className="mcell-prayer">
                       <span className="mcell-prayer-full">{cell.label}</span>
@@ -934,9 +1052,9 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
                         {cell.shortLabel}
                       </span>
                     </span>
-                    <span className="mcell-sub">{cell.subText}</span>
-                    <span className="mcell-time" aria-hidden="true">
-                      &nbsp;
+                    <span className="mcell-sub ss-tabular">{cell.subText}</span>
+                    <span className="mcell-time ss-tabular" aria-hidden={!cell.timeText}>
+                      {cell.timeText ?? '\u00A0'}
                     </span>
                   </div>
                 );

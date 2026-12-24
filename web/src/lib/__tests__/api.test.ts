@@ -290,4 +290,103 @@ describe('ApiClient transport & response validation', () => {
     expect(res.has_more).toBe(true);
     expect(res.next_cursor).toBe('cur-2');
   });
+
+  it('sends role on createInvite, previews spectator invites, and updates member roles via PATCH', async () => {
+    const calls: Array<{ url: string; method?: string; auth?: string | null; body?: string | null }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const url = String(input);
+      calls.push({
+        url,
+        method: init?.method,
+        auth: headers.get('Authorization'),
+        body: typeof init?.body === 'string' ? init.body : null,
+      });
+
+      if (url.endsWith('/invites')) {
+        return new Response(
+          JSON.stringify({
+            code: 'SPEC1234',
+            web_link: 'https://salawat.example.com/join/SPEC1234',
+            app_link: 'salawat://join?code=SPEC1234',
+            expires_at: null,
+            max_uses: null,
+            role: 'spectator',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('/invites/SPEC1234')) {
+        return new Response(
+          JSON.stringify({
+            code: 'SPEC1234',
+            group_name: 'Family',
+            valid: true,
+            reason: null,
+            role: 'spectator',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          id: 'grp-1',
+          name: 'Family',
+          timezone: 'Asia/Amman',
+          scoring_config: {},
+          my_role: 'admin',
+          members: [
+            {
+              user_id: 'u-baba',
+              display_name: 'Baba',
+              email: null,
+              avatar_url: null,
+              role: 'spectator',
+              joined_at: '2026-12-01T10:00:00Z',
+              timezone: null,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const api = new ApiClient({
+      baseUrl: 'https://api.example.com',
+      getToken: () => 'tok-admin',
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const invite = await api.createInvite('grp-1', { role: 'spectator' });
+    expect(invite.role).toBe('spectator');
+
+    const preview = await api.previewInvite('SPEC1234');
+    expect(preview.role).toBe('spectator');
+
+    const updated = await api.updateMemberRole('grp-1', 'u/baba', 'spectator');
+    expect(updated.members[0].role).toBe('spectator');
+
+    expect(calls).toEqual([
+      {
+        url: 'https://api.example.com/api/groups/grp-1/invites',
+        method: 'POST',
+        auth: 'Bearer tok-admin',
+        body: JSON.stringify({ role: 'spectator' }),
+      },
+      {
+        url: 'https://api.example.com/api/invites/SPEC1234',
+        method: 'GET',
+        auth: null,
+        body: null,
+      },
+      {
+        url: 'https://api.example.com/api/groups/grp-1/members/u%2Fbaba/role',
+        method: 'PATCH',
+        auth: 'Bearer tok-admin',
+        body: JSON.stringify({ role: 'spectator' }),
+      },
+    ]);
+  });
 });

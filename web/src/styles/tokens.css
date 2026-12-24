@@ -81,6 +81,29 @@
   --gold-tile-late-border: #6A7880;
   --gold-tile-late-fg: #1B2429;
 
+  /* Spectator Role & Live Prayer Slot Tokens — Light Mode */
+  --spectator-bg: #E5F0F7;
+  --spectator-border: rgba(24, 90, 128, 0.28);
+  --spectator-fg: #154A69;
+  --tile-open-bg: rgba(15, 107, 86, 0.08);
+  --tile-open-border: var(--color-primary);
+  --tile-open-fg: var(--color-primary);
+  --tile-missed-bg: rgba(179, 38, 30, 0.08);
+  --tile-missed-border: rgba(179, 38, 30, 0.34);
+  --tile-missed-fg: #8C1D18;
+  --tile-upcoming-bg: var(--color-surface-container-low);
+  --tile-upcoming-border: rgba(111, 126, 120, 0.28);
+  --tile-upcoming-fg: var(--color-outline);
+  --gold-tile-open-bg: rgba(255, 255, 255, 0.82);
+  --gold-tile-open-border: rgba(154, 108, 14, 0.72);
+  --gold-tile-open-fg: #5E3F04;
+  --gold-tile-missed-bg: rgba(249, 212, 209, 0.65);
+  --gold-tile-missed-border: rgba(179, 38, 30, 0.42);
+  --gold-tile-missed-fg: #7A1812;
+  --gold-tile-upcoming-bg: rgba(255, 255, 255, 0.48);
+  --gold-tile-upcoming-border: rgba(162, 118, 28, 0.28);
+  --gold-tile-upcoming-fg: #8C6D32;
+
   /* Base Leaderboard Matrix Tile & Monthly Bonus Tokens — Light Mode */
   --tile-ontime-bg: var(--color-primary-container);
   --tile-ontime-border: rgba(15, 107, 86, 0.22);
@@ -201,6 +224,29 @@
   --gold-tile-late-bg: #374046;
   --gold-tile-late-border: #8B9BA4;
   --gold-tile-late-fg: #EEF4F7;
+
+  /* Spectator Role & Live Prayer Slot Tokens — Dark Mode */
+  --spectator-bg: rgba(66, 140, 184, 0.22);
+  --spectator-border: rgba(135, 198, 232, 0.36);
+  --spectator-fg: #C1E5F9;
+  --tile-open-bg: rgba(108, 217, 188, 0.12);
+  --tile-open-border: var(--color-primary);
+  --tile-open-fg: var(--color-primary);
+  --tile-missed-bg: rgba(140, 29, 24, 0.34);
+  --tile-missed-border: rgba(242, 184, 181, 0.42);
+  --tile-missed-fg: #F7CBC8;
+  --tile-upcoming-bg: rgba(255, 255, 255, 0.03);
+  --tile-upcoming-border: rgba(134, 148, 142, 0.26);
+  --tile-upcoming-fg: var(--color-outline);
+  --gold-tile-open-bg: rgba(255, 229, 180, 0.14);
+  --gold-tile-open-border: rgba(244, 200, 104, 0.78);
+  --gold-tile-open-fg: #FFE8B8;
+  --gold-tile-missed-bg: rgba(140, 29, 24, 0.50);
+  --gold-tile-missed-border: rgba(242, 184, 181, 0.50);
+  --gold-tile-missed-fg: #F9DEDC;
+  --gold-tile-upcoming-bg: rgba(255, 229, 180, 0.04);
+  --gold-tile-upcoming-border: rgba(233, 186, 88, 0.24);
+  --gold-tile-upcoming-fg: #A89368;
 
   /* Base Leaderboard Matrix Tile & Monthly Bonus Tokens — Dark Mode */
   --tile-ontime-bg: var(--color-primary-container);

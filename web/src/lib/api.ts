@@ -1,5 +1,6 @@
 import { AuthRefreshError } from './auth/types';
 import type {
+  AssignableGroupRole,
   AuthResponse,
   CreateGroupRequest,
   CreateInviteRequest,
@@ -27,6 +28,7 @@ import type {
   UpcomingScheduleResponse,
   UpdateGroupRequest,
   UpdateMeRequest,
+  UpdateMemberRoleRequest,
   UpdateMyLocationRequest,
   UpdateReminderSettingsRequest,
   UserDto,
@@ -262,6 +264,19 @@ export class ApiClient {
       'DELETE',
       `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`,
       { auth: true }
+    );
+  }
+
+  updateMemberRole(
+    groupId: string,
+    userId: string,
+    role: AssignableGroupRole
+  ): Promise<GroupDetailDto> {
+    const payload: UpdateMemberRoleRequest = { role };
+    return this.request(
+      'PATCH',
+      `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}/role`,
+      { auth: true, body: payload }
     );
   }
 

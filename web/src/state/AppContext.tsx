@@ -19,6 +19,11 @@ import {
   type HandoffStartResult,
 } from '../lib/auth';
 import { resolveNextActiveGroupId } from '../lib/groupActions';
+import {
+  coerceTabForRole,
+  isPureSpectatorUser,
+  type MainTab,
+} from '../lib/spectatorMode';
 import { parseInviteInput } from '../lib/inviteParser';
 import { getPlatformInfo, initInstallPromptListener, type PlatformInfo } from '../lib/platform';
 import {
@@ -63,6 +68,7 @@ import {
   getDeviceRemindersEnabled,
   getForegroundNotifiedKeys,
   getPendingInviteCode,
+  getPersonalTrackingOptIn,
   getThemeMode,
   getTimeFormatMode,
   isAutoSsoSuppressed,
@@ -75,6 +81,7 @@ import {
   setCachedReminderMinutes,
   setDeviceRemindersEnabled,
   setPendingInviteCode as storePendingInviteCode,
+  setPersonalTrackingOptIn,
   setThemeMode as storeThemeMode,
   setTimeFormatMode as storeTimeFormatMode,
 } from '../lib/storage';
@@ -87,6 +94,7 @@ import {
 import { getDeviceTimezone } from '../lib/worldCities';
 import {
   PRAYER_LABELS,
+  type AssignableGroupRole,
   type CreateGroupRequest,
   type CreateInviteRequest,
   type DailyScheduleResponse,
@@ -106,7 +114,7 @@ import {
   type UserLocationDto,
 } from '../types/api';
 
-export type MainTab = 'today' | 'leaderboard' | 'settings';
+export type { MainTab };
 
 export interface ToastMessage {
   id: number;
@@ -133,6 +141,7 @@ export interface AppContextValue {
   myLocation: UserLocationDto | null;
   groups: GroupSummaryDto[];
   activeGroup: GroupDetailDto | null;
+  isPureSpectator: boolean;
   selectedDate: string;
   schedule: DailyScheduleResponse | null;
   selectedMonth: string;
@@ -167,6 +176,7 @@ export interface AppContextValue {
   setThemeMode: (mode: ThemeMode) => void;
   setTimeFormatMode: (mode: TimeFormatMode) => void;
   selectTab: (tab: MainTab) => void;
+  enablePersonalTracking: () => void;
   openGroupSettings: () => void;
   closeGroupSettings: () => void;
   openGroupPrayerLog: () => void;
@@ -200,6 +210,12 @@ export interface AppContextValue {
   openGroup: (groupId: string) => Promise<void>;
   leaveGroup: () => Promise<boolean>;
   kickMember: (userId: string, displayName?: string) => Promise<boolean>;
+  updateMemberRole: (
+    groupId: string,
+    userId: string,
+    role: AssignableGroupRole,
+    displayName?: string
+  ) => Promise<boolean>;
   refreshActiveGroup: () => Promise<void>;
   createGroup: (payload: CreateGroupRequest) => Promise<boolean>;
   joinInviteInput: (rawInput: string) => Promise<boolean>;
@@ -318,6 +334,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pendingInviteCode, setPendingInviteCodeState] = useState<string | null>(() =>
     getPendingInviteCode()
   );
+  const [hasOptedIntoTracking, setHasOptedIntoTracking] = useState<boolean>(() =>
+    getPersonalTrackingOptIn()
+  );
   const [activeTab, setActiveTab] = useState<MainTab>(initialRoute.tab);
   const [showGroupSettings, setShowGroupSettings] = useState(false);
   const [showGroupPrayerLog, setShowGroupPrayerLog] = useState(false);
@@ -360,6 +379,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   groupsRef.current = groups;
   const currentUserRef = useRef<UserDto | null>(currentUser);
   currentUserRef.current = currentUser;
+  const hasOptedIntoTrackingRef = useRef<boolean>(hasOptedIntoTracking);
+  hasOptedIntoTrackingRef.current = hasOptedIntoTracking;
   const serverConfigRef = useRef<PublicConfigResponse | null>(serverConfig);
   serverConfigRef.current = serverConfig;
   const openGroupRef = useRef<(groupId: string, silent?: boolean) => Promise<void>>(async () => {});
@@ -377,6 +398,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () => currentUser?.location ?? schedule?.location ?? null,
     [currentUser?.location, schedule?.location]
   );
+
+  const isPureSpectator = useMemo(
+    () => isPureSpectatorUser(groups, currentUser, hasOptedIntoTracking),
+    [currentUser, groups, hasOptedIntoTracking]
+  );
+  const isPureSpectatorRef = useRef<boolean>(isPureSpectator);
+  isPureSpectatorRef.current = isPureSpectator;
+
+  const effectiveActiveTab = coerceTabForRole(activeTab, isPureSpectator);
+
+  // Keep activeTab synchronized when live role transitions turn the user into a pure spectator
+  useEffect(() => {
+    if (isPureSpectator && activeTab === 'today') {
+      setActiveTab('leaderboard');
+    }
+  }, [activeTab, isPureSpectator]);
 
   const showToast = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
     if (!message.trim()) return;
@@ -415,6 +452,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setShowGroupPrayerLog(false);
     setShowAvatarStudio(false);
     setPendingTimePickerRequest(null);
+    setHasOptedIntoTracking(false);
     setRemindersEnabled(false);
     setDevicePushSubscribed(false);
   }, []);
@@ -678,6 +716,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const month = getCurrentMonthInTimezone(group.timezone || deviceTz);
 
         setActiveGroup(group);
+        setGroups((prev) => {
+          const next = prev.map((g) =>
+            g.id === group.id
+              ? {
+                  ...g,
+                  name: group.name,
+                  timezone: group.timezone,
+                  role: group.my_role,
+                  member_count: group.members.filter((m) => m.role !== 'spectator').length,
+                  spectator_count: group.members.filter((m) => m.role === 'spectator').length,
+                }
+              : g
+          );
+          cacheSet('groups', next);
+          return next;
+        });
         setSelectedMonth(month);
         setLatestInvite(null);
         setShowGroupSettings(false);
@@ -688,10 +742,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void loadLeaderboard(group.id, month, true);
       } catch (err) {
         if (!silent) setIsLoading(false);
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+          await recoverFromRemovedGroup(groupId, err.message);
+          return;
+        }
         showToast(err instanceof Error ? err.message : 'Failed to open group', 'error');
       }
     },
-    [api, deviceTz, loadLeaderboard, showToast]
+    [api, deviceTz, loadLeaderboard, recoverFromRemovedGroup, showToast]
   );
   openGroupRef.current = openGroup;
 
@@ -730,9 +788,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveTab('leaderboard');
         setLatestInvite(null);
         setIsLoading(false);
-        showToast(`Joined "${group.name}"`);
+        showToast(
+          group.my_role === 'spectator'
+            ? `Now watching "${group.name}"`
+            : `Joined "${group.name}"`
+        );
 
         void loadLeaderboard(group.id, month, true);
+        if (
+          !isPureSpectatorUser(
+            updatedGroups,
+            currentUserRef.current,
+            hasOptedIntoTrackingRef.current
+          )
+        ) {
+          void loadSchedule(selectedDate, true);
+        }
         return true;
       } catch (err) {
         setPendingInviteCode(null);
@@ -741,7 +812,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [api, deviceTz, dismissJoinRoute, loadLeaderboard, setPendingInviteCode, showToast]
+    [api, deviceTz, dismissJoinRoute, loadLeaderboard, loadSchedule, selectedDate, setPendingInviteCode, showToast]
   );
 
   const completeSessionFromTokens = useCallback(
@@ -779,10 +850,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const effectiveTz = user.location?.timezone || deviceTz;
       const today = getTodayInTimezone(effectiveTz);
+      const pending = getPendingInviteCode();
+      const pureSpectatorBeforeJoin = isPureSpectatorUser(
+        userGroups,
+        user,
+        hasOptedIntoTrackingRef.current
+      );
 
       pendingDeferredHandoffIdRef.current = null;
       savePendingHandoff(null);
       setHandoffSession(null);
+      // Pre-set leaderboard tab when a pending invite or pure spectator role applies
+      // so parents never see a flash of Today / InlineLocationSetupCard.
+      if (pending || pureSpectatorBeforeJoin) {
+        setActiveTab('leaderboard');
+      } else {
+        setActiveTab('today');
+      }
+      currentUserRef.current = user;
       setCurrentUser(user);
       setGroups(userGroups);
       setSelectedDate(today);
@@ -790,13 +875,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clearAuthCallbackRoute();
       showToast(`Welcome, ${user.display_name}`);
 
-      void loadSchedule(today, true);
-
-      const pending = getPendingInviteCode();
       if (pending) {
-        await joinInviteInput(pending);
+        const joined = await joinInviteInput(pending);
+        if (!joined) {
+          if (!pureSpectatorBeforeJoin) {
+            setActiveTab('today');
+            void loadSchedule(today, true);
+          }
+          const fallbackGroupId = resolveNextActiveGroupId(userGroups, getActiveGroupId());
+          if (fallbackGroupId) {
+            void openGroup(fallbackGroupId, true);
+          }
+        }
       } else {
-        setActiveTab('today');
+        if (!pureSpectatorBeforeJoin) {
+          void loadSchedule(today, true);
+        }
         const targetGroupId = resolveNextActiveGroupId(userGroups, getActiveGroupId());
         if (targetGroupId) {
           void openGroup(targetGroupId, true);
@@ -917,6 +1011,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         if (cancelled) return;
+        currentUserRef.current = user;
         setCurrentUser(user);
         setGroups(userGroups);
 
@@ -925,26 +1020,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const targetDate = initialRoute.prayerDate || today;
         setSelectedDate(targetDate);
 
+        const pureSpectator = isPureSpectatorUser(
+          userGroups,
+          user,
+          hasOptedIntoTrackingRef.current
+        );
+
         // If user landed directly on /join/:code, let JoinInviteScreen handle the preview/join cleanly
         if (initialRoute.joinCode) {
           setIsBootstrapping(false);
-          void loadSchedule(targetDate, true);
+          if (!pureSpectator) {
+            void loadSchedule(targetDate, true);
+          }
           return;
         }
 
         const pending = getPendingInviteCode();
         if (pending) {
+          // Resolve pending invite before finishing bootstrap so spectator invites land
+          // directly on Leaderboard without flashing Today / location setup.
+          setActiveTab('leaderboard');
+          const joined = await joinInviteInput(pending);
+          if (cancelled) return;
           setIsBootstrapping(false);
-          void loadSchedule(targetDate, true);
-          await joinInviteInput(pending);
+          if (!joined) {
+            const fallbackTab = coerceTabForRole(initialRoute.tab, pureSpectator);
+            setActiveTab(fallbackTab);
+            if (!pureSpectator) {
+              void loadSchedule(targetDate, true);
+            }
+            const fallbackGroupId = resolveNextActiveGroupId(userGroups, getActiveGroupId());
+            if (fallbackGroupId) {
+              void openGroup(fallbackGroupId, true);
+            }
+          }
           return;
         }
+
+        const resolvedTab = coerceTabForRole(initialRoute.tab, pureSpectator);
+        setActiveTab(resolvedTab);
 
         const targetGroupId = resolveNextActiveGroupId(userGroups, getActiveGroupId());
         setIsBootstrapping(false);
 
-        // Always load per-user schedule immediately (works with 0 groups)
-        void loadSchedule(targetDate, true);
+        // Load per-user schedule only for participating / solo users (skip for pure spectators)
+        if (!pureSpectator) {
+          void loadSchedule(targetDate, true);
+        }
 
         // Silently load active group for Leaderboard if user belongs to any group
         if (targetGroupId) {
@@ -955,36 +1077,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setLeaderboard(null);
         }
 
-        // Handle reminder notification deep-link actions (group-agnostic)
-        if (
-          initialRoute.prayer &&
-          initialRoute.notificationAction === NOTIFICATION_ACTION_EARLIER_TIME
-        ) {
-          setActiveTab('today');
-          setPendingTimePickerRequest({
-            prayerDate: initialRoute.prayerDate,
-            prayer: initialRoute.prayer,
-          });
-        } else if (
-          initialRoute.prayer &&
-          initialRoute.prayerDate &&
-          initialRoute.notificationAction === NOTIFICATION_ACTION_PRAYED_NOW
-        ) {
-          setActiveTab('today');
-          try {
-            const log = await api.logPrayer({
-              prayer_date: initialRoute.prayerDate,
+        // Handle reminder notification deep-link actions (group-agnostic, participants only)
+        if (!pureSpectator) {
+          if (
+            initialRoute.prayer &&
+            initialRoute.notificationAction === NOTIFICATION_ACTION_EARLIER_TIME
+          ) {
+            setActiveTab('today');
+            setPendingTimePickerRequest({
+              prayerDate: initialRoute.prayerDate,
               prayer: initialRoute.prayer,
-              prayed_at: null,
             });
-            void loadSchedule(initialRoute.prayerDate, true);
-            const label = PRAYER_LABELS[initialRoute.prayer];
-            showToast(log.is_late ? `${label} logged (late)` : `${label} logged`);
-          } catch (logErr) {
-            showToast(
-              logErr instanceof Error ? logErr.message : 'Failed to log prayer',
-              'error'
-            );
+          } else if (
+            initialRoute.prayer &&
+            initialRoute.prayerDate &&
+            initialRoute.notificationAction === NOTIFICATION_ACTION_PRAYED_NOW
+          ) {
+            setActiveTab('today');
+            try {
+              const log = await api.logPrayer({
+                prayer_date: initialRoute.prayerDate,
+                prayer: initialRoute.prayer,
+                prayed_at: null,
+              });
+              void loadSchedule(initialRoute.prayerDate, true);
+              const label = PRAYER_LABELS[initialRoute.prayer];
+              showToast(log.is_late ? `${label} logged (late)` : `${label} logged`);
+            } catch (logErr) {
+              showToast(
+                logErr instanceof Error ? logErr.message : 'Failed to log prayer',
+                'error'
+              );
+            }
           }
         }
 
@@ -1282,11 +1406,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshActiveGroup = useCallback(async () => {
     if (!activeGroup) return;
     const removedGroupId = activeGroup.id;
+    const prevRole = activeGroup.my_role;
     try {
       const updated = await api.getGroup(removedGroupId);
       cacheSet(`group:${updated.id}`, updated);
       setActiveGroup(updated);
       setIsOfflineData(false);
+      // Sync live role promotions/demotions into the groups summary immediately
+      setGroups((prev) => {
+        const next = prev.map((g) =>
+          g.id === updated.id
+            ? {
+                ...g,
+                name: updated.name,
+                timezone: updated.timezone,
+                role: updated.my_role,
+                member_count: updated.members.filter((m) => m.role !== 'spectator').length,
+                spectator_count: updated.members.filter((m) => m.role === 'spectator').length,
+              }
+            : g
+        );
+        cacheSet('groups', next);
+        return next;
+      });
+      if (updated.my_role !== prevRole) {
+        void refreshGroups();
+      }
     } catch (err) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
         await recoverFromRemovedGroup(removedGroupId, err.message);
@@ -1294,16 +1439,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast(err instanceof Error ? err.message : 'Failed to refresh group', 'error');
       }
     }
-  }, [activeGroup, api, recoverFromRemovedGroup, showToast]);
+  }, [activeGroup, api, recoverFromRemovedGroup, refreshGroups, showToast]);
 
   const selectTab = useCallback(
     (tab: MainTab) => {
-      setActiveTab(tab);
+      const nextTab = coerceTabForRole(tab, isPureSpectatorRef.current);
+      setActiveTab(nextTab);
       setShowGroupSettings(false);
       setShowGroupPrayerLog(false);
-      if (tab === 'today') {
+      if (nextTab === 'today') {
         void loadSchedule(selectedDate, true);
-      } else if (tab === 'leaderboard') {
+      } else if (nextTab === 'leaderboard') {
         if (activeGroup) {
           void loadLeaderboard(activeGroup.id, selectedMonth, true);
           void refreshActiveGroup();
@@ -1327,6 +1473,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedMonth,
     ]
   );
+
+  const enablePersonalTracking = useCallback(() => {
+    setPersonalTrackingOptIn(true);
+    hasOptedIntoTrackingRef.current = true;
+    setHasOptedIntoTracking(true);
+    setShowGroupSettings(false);
+    setShowGroupPrayerLog(false);
+    setActiveTab('today');
+    if (currentUserRef.current) {
+      void loadSchedule(selectedDate, true);
+    }
+  }, [loadSchedule, selectedDate]);
 
   const openGroupSettings = useCallback(() => {
     if (!activeGroup) return;
@@ -1415,6 +1573,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         setIsLoading(false);
         showToast(err instanceof Error ? err.message : 'Failed to remove member', 'error');
+        return false;
+      }
+    },
+    [activeGroup, api, loadLeaderboard, refreshGroups, selectedMonth, showToast]
+  );
+
+  const updateMemberRole = useCallback(
+    async (
+      groupId: string,
+      userId: string,
+      role: AssignableGroupRole,
+      displayName?: string
+    ): Promise<boolean> => {
+      const targetName =
+        displayName ||
+        (activeGroup?.id === groupId
+          ? activeGroup.members.find((m) => m.user_id === userId)?.display_name
+          : undefined) ||
+        'Member';
+      setIsLoading(true);
+      try {
+        const updated = await api.updateMemberRole(groupId, userId, role);
+        cacheSet(`group:${updated.id}`, updated);
+        if (activeGroup?.id === groupId) {
+          setActiveGroup(updated);
+        }
+        setGroups((prev) => {
+          const next = prev.map((g) =>
+            g.id === updated.id
+              ? {
+                  ...g,
+                  role: updated.my_role,
+                  member_count: updated.members.filter((m) => m.role !== 'spectator').length,
+                  spectator_count: updated.members.filter((m) => m.role === 'spectator').length,
+                }
+              : g
+          );
+          cacheSet('groups', next);
+          return next;
+        });
+        setIsLoading(false);
+        showToast(
+          role === 'spectator'
+            ? `${targetName} is now a Spectator`
+            : `${targetName} is now a Participant`
+        );
+        void refreshGroups();
+        void loadLeaderboard(groupId, selectedMonth, true);
+        return true;
+      } catch (err) {
+        setIsLoading(false);
+        showToast(err instanceof Error ? err.message : 'Failed to update member role', 'error');
         return false;
       }
     },
@@ -1656,7 +1866,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const invite = await api.createInvite(activeGroup.id, opts ?? {});
         setLatestInvite(invite);
         setIsLoading(false);
-        showToast(`Invite created: ${invite.code}`);
+        const effectiveRole = invite.role ?? opts?.role ?? 'member';
+        showToast(
+          effectiveRole === 'spectator'
+            ? `Spectator invite created: ${invite.code}`
+            : `Invite created: ${invite.code}`
+        );
         return invite;
       } catch (err) {
         setIsLoading(false);
@@ -1822,8 +2037,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   // Sync reminder preferences & browser Web Push subscription status whenever signed in
+  // (skipped for pure spectators who do not track personal prayers).
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || isPureSpectator) return;
     let cancelled = false;
 
     async function syncReminders() {
@@ -1864,7 +2080,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       cancelled = true;
     };
-  }, [api, currentUser]);
+  }, [api, currentUser, isPureSpectator]);
 
   // Listen for Service Worker token refresh, notification click & background log messages
   useEffect(() => {
@@ -1896,7 +2112,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (data.type === 'SALAWAT_PRAYER_LOGGED') {
         if (currentUser) {
-          void loadSchedule(selectedDate, true);
+          if (!isPureSpectatorRef.current) {
+            void loadSchedule(selectedDate, true);
+          }
           if (activeGroup) {
             void loadLeaderboard(activeGroup.id, selectedMonth, true);
           }
@@ -1905,6 +2123,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       if (data.type !== 'SALAWAT_NOTIFICATION_CLICK') return;
+      if (isPureSpectatorRef.current) {
+        setActiveTab('leaderboard');
+        setShowGroupSettings(false);
+        setShowGroupPrayerLog(false);
+        setShowAvatarStudio(false);
+        return;
+      }
       setActiveTab('today');
       setShowGroupSettings(false);
       setShowGroupPrayerLog(false);
@@ -1978,6 +2203,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (
       !currentUser ||
+      isPureSpectator ||
       !schedule ||
       !schedule.location_configured ||
       !remindersEnabled ||
@@ -2011,6 +2237,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [
     currentUser,
     devicePushSubscribed,
+    isPureSpectator,
     notificationPermission,
     reminderMinutesBeforeEnd,
     remindersEnabled,
@@ -2184,18 +2411,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Auto-refresh active screen when coming back online
   useEffect(() => {
     if (!isOnline || !currentUser || !isOfflineData) return;
-    if (activeTab === 'today') {
+    if (effectiveActiveTab === 'today' && !isPureSpectator) {
       void loadSchedule(selectedDate, true);
-    } else if (activeTab === 'leaderboard' && activeGroup) {
+    } else if (effectiveActiveTab === 'leaderboard' && activeGroup) {
       void loadLeaderboard(activeGroup.id, selectedMonth, true);
       void refreshActiveGroup();
     }
   }, [
     activeGroup,
-    activeTab,
     currentUser,
+    effectiveActiveTab,
     isOfflineData,
     isOnline,
+    isPureSpectator,
     loadLeaderboard,
     loadSchedule,
     refreshActiveGroup,
@@ -2218,13 +2446,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       myLocation,
       groups,
       activeGroup,
+      isPureSpectator,
       selectedDate,
       schedule,
       selectedMonth,
       leaderboard,
       latestInvite,
       pendingInviteCode,
-      activeTab,
+      activeTab: effectiveActiveTab,
       showGroupSettings,
       showGroupPrayerLog,
       showAvatarStudio,
@@ -2251,6 +2480,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setThemeMode,
       setTimeFormatMode,
       selectTab,
+      enablePersonalTracking,
       openGroupSettings,
       closeGroupSettings,
       openGroupPrayerLog,
@@ -2285,6 +2515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       openGroup,
       leaveGroup,
       kickMember,
+      updateMemberRole,
       refreshActiveGroup,
       createGroup,
       joinInviteInput,
@@ -2309,7 +2540,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }),
     [
       activeGroup,
-      activeTab,
       activateStandaloneHandoff,
       api,
       apiBaseUrl,
@@ -2329,6 +2559,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       devicePushSubscribed,
       dismissJoinRoute,
       dismissToast,
+      effectiveActiveTab,
+      enablePersonalTracking,
       generateInvite,
       groups,
       handoffSession,
@@ -2338,6 +2570,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isLoading,
       isOfflineData,
       isOnline,
+      isPureSpectator,
       joinInviteInput,
       kickMember,
       latestInvite,
@@ -2396,6 +2629,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       timeFormatMode,
       toast,
       toggleReminders,
+      updateMemberRole,
       updateReminderMinutes,
     ]
   );

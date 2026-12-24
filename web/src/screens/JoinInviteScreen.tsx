@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Smartphone, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Eye, Smartphone, Users } from 'lucide-react';
 import { ApiError } from '../lib/api';
 import { useApp } from '../state/AppContext';
 import type { InvitePreviewResponse } from '../types/api';
@@ -147,59 +147,77 @@ export const JoinInviteScreen: React.FC<JoinInviteScreenProps> = ({ code }) => {
             </>
           )}
 
-          {state.kind === 'loaded' && state.preview.valid && (
-            <>
-              <div className="status-icon-circle status-icon-success">
-                <Users size={28} />
-              </div>
-              <div>
+          {state.kind === 'loaded' && state.preview.valid && (() => {
+            const isSpectatorInvite = state.preview.role === 'spectator';
+            return (
+              <>
                 <div
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: 'var(--color-primary)',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.04em',
-                  }}
+                  className={`status-icon-circle ${
+                    isSpectatorInvite ? 'status-icon-spectator' : 'status-icon-success'
+                  }`}
                 >
-                  You&apos;re Invited
+                  {isSpectatorInvite ? <Eye size={28} /> : <Users size={28} />}
                 </div>
-                <h1 style={{ margin: '4px 0 0', fontSize: 24, fontWeight: 800 }}>
-                  {state.preview.group_name}
-                </h1>
-                <p
-                  style={{
-                    margin: '8px 0 0',
-                    fontSize: 14.5,
-                    color: 'var(--color-on-surface-variant)',
-                  }}
-                >
-                  Join this Salawat group to track daily prayers together and compete on the
-                  monthly leaderboard.
-                </p>
-              </div>
+                <div>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: isSpectatorInvite ? 'var(--spectator-fg)' : 'var(--color-primary)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    {isSpectatorInvite ? 'Spectator Invite' : "You're Invited"}
+                  </div>
+                  <h1 style={{ margin: '4px 0 0', fontSize: 24, fontWeight: 800 }}>
+                    {state.preview.group_name}
+                  </h1>
+                  <p
+                    style={{
+                      margin: '8px 0 0',
+                      fontSize: 14.5,
+                      color: 'var(--color-on-surface-variant)',
+                    }}
+                  >
+                    {isSpectatorInvite
+                      ? `Watch ${state.preview.group_name}'s daily prayers and monthly progress — read-only, no prayer logging needed.`
+                      : 'Join this Salawat group to track daily prayers together and compete on the monthly leaderboard.'}
+                  </p>
+                </div>
 
-              {currentUser ? (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-full btn-pill"
-                  disabled={isLoading}
-                  onClick={() => void joinInviteInput(state.preview.code)}
-                >
-                  {isLoading ? <span className="spinner spinner-sm" /> : <CheckCircle2 size={18} />}
-                  Join {state.preview.group_name}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-full btn-pill"
-                  onClick={handleSignInToJoin}
-                >
-                  Sign in to Join {state.preview.group_name}
-                </button>
-              )}
-            </>
-          )}
+                {currentUser ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-full btn-pill"
+                    disabled={isLoading}
+                    onClick={() => void joinInviteInput(state.preview.code)}
+                  >
+                    {isLoading ? (
+                      <span className="spinner spinner-sm" />
+                    ) : isSpectatorInvite ? (
+                      <Eye size={18} />
+                    ) : (
+                      <CheckCircle2 size={18} />
+                    )}
+                    {isSpectatorInvite
+                      ? `Watch ${state.preview.group_name}`
+                      : `Join ${state.preview.group_name}`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-full btn-pill"
+                    onClick={handleSignInToJoin}
+                  >
+                    {isSpectatorInvite
+                      ? `Sign in to Watch ${state.preview.group_name}`
+                      : `Sign in to Join ${state.preview.group_name}`}
+                  </button>
+                )}
+              </>
+            );
+          })()}
 
           {platform.isAndroid && (
             <a href={androidAppLink} className="btn btn-secondary btn-full btn-pill">

@@ -116,6 +116,40 @@
   flex-shrink: 0;
 }
 
+.lb-subtitle-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 3px;
+}
+
+.lb-subtitle-row .ss-subtitle {
+  margin: 0;
+}
+
+.lb-spectator-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--spectator-bg);
+  border: 1px solid var(--spectator-border);
+  color: var(--spectator-fg);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.lb-header-log-pill {
+  min-height: 40px;
+  padding: 0 13px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
 .lb-empty-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -203,6 +237,14 @@
   min-width: 0;
 }
 
+.app-settings-single {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 660px;
+}
+
 @media (min-width: 900px) {
   .app-settings-grid {
     display: grid;
@@ -258,8 +300,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: var(--color-surface-container-low);
@@ -396,12 +438,34 @@
   font-weight: 800;
 }
 
+.lb-mobile-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 7px 11px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-container-low);
+  border: 1px solid var(--color-outline-variant);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-on-surface-variant);
+}
+
+.lb-mobile-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
 @media (min-width: 1024px) {
   .lb-desktop-rail {
     display: flex;
   }
 
-  .lb-mobile-overview {
+  .lb-mobile-overview,
+  .lb-mobile-legend {
     display: none;
   }
 }
@@ -517,6 +581,21 @@
 .lb-legend-swatch.sw-empty {
   background: var(--color-surface);
   border: 1.25px dashed var(--color-outline);
+}
+
+.lb-legend-swatch.sw-open {
+  background: var(--tile-open-bg);
+  border: 1.5px solid var(--tile-open-border);
+}
+
+.lb-legend-swatch.sw-missed {
+  background: var(--tile-missed-bg);
+  border: 1.25px solid var(--tile-missed-border);
+}
+
+.lb-legend-swatch.sw-upcoming {
+  background: var(--tile-upcoming-bg);
+  border: 1px solid var(--tile-upcoming-border);
 }
 
 .lb-legend-note {
@@ -1165,6 +1244,27 @@
   cursor: default;
 }
 
+.mcell.st-open {
+  background: var(--tile-open-bg);
+  color: var(--tile-open-fg);
+  border: 1.5px solid var(--tile-open-border);
+  cursor: default;
+}
+
+.mcell.st-missed {
+  background: var(--tile-missed-bg);
+  color: var(--tile-missed-fg);
+  border: 1px solid var(--tile-missed-border);
+  cursor: default;
+}
+
+.mcell.st-upcoming {
+  background: var(--tile-upcoming-bg);
+  color: var(--tile-upcoming-fg);
+  border: 1px solid var(--tile-upcoming-border);
+  cursor: default;
+}
+
 .lb-entry-first .mcell.st-ontime {
   background: var(--gold-tile-ontime-bg);
   border-color: var(--gold-tile-ontime-border);
@@ -1192,6 +1292,24 @@
   background: var(--gold-tile-empty-bg);
   border-color: var(--gold-tile-empty-border);
   color: var(--gold-tile-empty-fg);
+}
+
+.lb-entry-first .mcell.st-open {
+  background: var(--gold-tile-open-bg);
+  border: 1.5px solid var(--gold-tile-open-border);
+  color: var(--gold-tile-open-fg);
+}
+
+.lb-entry-first .mcell.st-missed {
+  background: var(--gold-tile-missed-bg);
+  border-color: var(--gold-tile-missed-border);
+  color: var(--gold-tile-missed-fg);
+}
+
+.lb-entry-first .mcell.st-upcoming {
+  background: var(--gold-tile-upcoming-bg);
+  border-color: var(--gold-tile-upcoming-border);
+  color: var(--gold-tile-upcoming-fg);
 }
 
 .mcell.st-month-pts {
@@ -1273,6 +1391,90 @@
   .mcell-time {
     font-size: 10.5px;
   }
+}
+
+/* Parent-friendly Spectator Readability & Touch Target Polish */
+.spectator-readable .lb-entry-name {
+  font-size: 15.5px;
+}
+
+.spectator-readable .lb-entry-sub {
+  font-size: 12.5px;
+}
+
+.spectator-readable .lb-entry-points {
+  font-size: 16.5px;
+}
+
+.spectator-readable .mcell {
+  padding: 8px 3px;
+  gap: 2px;
+}
+
+.spectator-readable .mcell-prayer {
+  font-size: 11.5px;
+}
+
+.spectator-readable .mcell-sub {
+  font-size: 11.5px;
+}
+
+.spectator-readable .mcell-time {
+  font-size: 10.5px;
+}
+
+.spectator-readable .lb-mobile-overview {
+  font-size: 13px;
+  padding: 10px 13px;
+}
+
+.spectator-readable .lb-mobile-legend {
+  font-size: 12.5px;
+  padding: 8px 12px;
+}
+
+/* Collapsible Scoring Rules summary for Spectators */
+.gs-scoring-details {
+  padding: 0;
+  overflow: hidden;
+}
+
+.gs-scoring-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 15px 16px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 700;
+  font-size: 15.5px;
+  color: var(--color-on-surface);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.gs-scoring-summary::-webkit-details-marker {
+  display: none;
+}
+
+.gs-scoring-chevron {
+  flex-shrink: 0;
+  color: var(--color-on-surface-variant);
+  transition: transform 0.2s var(--ease-ios);
+}
+
+.gs-scoring-details[open] .gs-scoring-chevron {
+  transform: rotate(180deg);
+}
+
+.gs-scoring-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 16px;
+  border-top: 1px solid var(--color-outline-variant);
+  padding-top: 14px;
 }
 
 /* --- Group Settings (iOS Tabs < 900px, iPadOS Split-Pane >= 900px) --- */
@@ -1390,6 +1592,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 6px 0;
   min-width: 0;
@@ -1404,15 +1607,18 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
-  flex: 1;
+  min-width: 180px;
+  flex: 1 1 220px;
 }
 
 .member-row-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 8px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .member-meta {

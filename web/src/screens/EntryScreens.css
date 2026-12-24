@@ -305,3 +305,9 @@
   background: var(--color-secondary-container);
   color: var(--color-on-secondary-container);
 }
+
+.status-icon-spectator {
+  background: var(--spectator-bg);
+  color: var(--spectator-fg);
+  border: 1px solid var(--spectator-border);
+}
