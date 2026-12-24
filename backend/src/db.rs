@@ -13,6 +13,7 @@ use crate::streaks::is_same_prayer_day_log;
 
 const META_MIGRATION_USER_LOCATION_V1: &str = "migration_user_location_v1";
 const META_MIGRATION_USER_PRAYER_DAYS_V1: &str = "migration_user_prayer_days_v1";
+const META_MIGRATION_GROUP_MEMBERS_SPECTATOR_V1: &str = "migration_group_members_spectator_v1";
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
@@ -100,7 +101,7 @@ impl Db {
                 CREATE TABLE IF NOT EXISTS group_members (
                     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
                     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    role TEXT NOT NULL CHECK(role IN ('admin', 'member')),
+                    role TEXT NOT NULL CHECK(role IN ('admin', 'member', 'spectator')),
                     joined_at TEXT NOT NULL,
                     latitude REAL,
                     longitude REAL,
@@ -114,6 +115,7 @@ impl Db {
                     code TEXT PRIMARY KEY,
                     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
                     created_by TEXT NOT NULL REFERENCES users(id),
+                    role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('member', 'spectator')),
                     expires_at TEXT,
                     max_uses INTEGER,
                     uses INTEGER NOT NULL DEFAULT 0,
@@ -241,6 +243,15 @@ impl Db {
 
             // One-time backfill of user_prayer_days from existing prayer_logs (idempotent).
             Self::migrate_user_prayer_days_v1(conn)?;
+
+            // Backwards-compatible migration for spectator role in group_invites and group_members.
+            Self::ensure_column(
+                conn,
+                "group_invites",
+                "role",
+                "TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('member', 'spectator'))",
+            )?;
+            Self::migrate_group_members_spectator_v1(conn)?;
 
             Ok(())
         })
@@ -633,6 +644,74 @@ impl Db {
             "INSERT INTO app_meta (key, value) VALUES (?1, '1')
              ON CONFLICT(key) DO UPDATE SET value = '1'",
             rusqlite::params![META_MIGRATION_USER_PRAYER_DAYS_V1],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn migrate_group_members_spectator_v1(conn: &Connection) -> Result<(), AppError> {
+        let already_done: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key = ?1",
+                rusqlite::params![META_MIGRATION_GROUP_MEMBERS_SPECTATOR_V1],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let table_sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'group_members'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let has_spectator_check = table_sql
+            .as_deref()
+            .is_some_and(|sql| sql.contains("'spectator'"));
+
+        if has_spectator_check {
+            if already_done.as_deref() != Some("1") {
+                conn.execute(
+                    "INSERT INTO app_meta (key, value) VALUES (?1, '1')
+                     ON CONFLICT(key) DO UPDATE SET value = '1'",
+                    rusqlite::params![META_MIGRATION_GROUP_MEMBERS_SPECTATOR_V1],
+                )?;
+            }
+            return Ok(());
+        }
+
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "
+            DROP TABLE IF EXISTS group_members_v2;
+
+            CREATE TABLE group_members_v2 (
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('admin', 'member', 'spectator')),
+                joined_at TEXT NOT NULL,
+                latitude REAL,
+                longitude REAL,
+                timezone TEXT,
+                calculation_method TEXT,
+                madhab TEXT,
+                PRIMARY KEY (group_id, user_id)
+            );
+
+            INSERT INTO group_members_v2 (
+                group_id, user_id, role, joined_at, latitude, longitude, timezone, calculation_method, madhab
+            )
+            SELECT group_id, user_id, role, joined_at, latitude, longitude, timezone, calculation_method, madhab
+            FROM group_members;
+
+            DROP TABLE group_members;
+            ALTER TABLE group_members_v2 RENAME TO group_members;
+            ",
+        )?;
+        tx.execute(
+            "INSERT INTO app_meta (key, value) VALUES (?1, '1')
+             ON CONFLICT(key) DO UPDATE SET value = '1'",
+            rusqlite::params![META_MIGRATION_GROUP_MEMBERS_SPECTATOR_V1],
         )?;
         tx.commit()?;
         Ok(())

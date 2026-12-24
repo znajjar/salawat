@@ -122,6 +122,10 @@ pub fn build_router(state: AppState) -> Router {
             "/groups/{group_id}/members/{user_id}",
             delete(groups::kick_member),
         )
+        .route(
+            "/groups/{group_id}/members/{user_id}/role",
+            patch(groups::update_member_role),
+        )
         .route("/groups/{group_id}/scoring", patch(groups::update_scoring))
         .route("/groups/{group_id}/invites", post(groups::create_invite))
         .route("/invites/{code}", get(groups::preview_invite))

@@ -33,14 +33,23 @@ pub async fn invite_landing(
     let now = Utc::now();
 
     let info = state.db.with_conn(|conn| {
-        let row: Option<(String, Option<String>, Option<i64>, i64, i64)> = conn
+        let row: Option<(String, String, Option<String>, Option<i64>, i64, i64)> = conn
             .query_row(
-                "SELECT g.name, gi.expires_at, gi.max_uses, gi.uses, gi.revoked
+                "SELECT g.name, gi.role, gi.expires_at, gi.max_uses, gi.uses, gi.revoked
                  FROM group_invites gi
                  JOIN groups g ON g.id = gi.group_id
                  WHERE UPPER(gi.code) = ?1",
                 rusqlite::params![normalized],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
             )
             .optional()?;
         Ok(row)
@@ -61,7 +70,8 @@ pub async fn invite_landing(
             String::new(),
             false,
         ),
-        Some((group_name, expires_at, max_uses, uses, revoked)) => {
+        Some((group_name, invite_role, expires_at, max_uses, uses, revoked)) => {
+            let is_spectator = invite_role.eq_ignore_ascii_case("spectator");
             let expired = expires_at
                 .as_deref()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
@@ -70,24 +80,44 @@ pub async fn invite_landing(
             let maxed = max_uses.map(|m| uses >= m).unwrap_or(false);
 
             if revoked != 0 || expired || maxed {
+                let expired_title = if is_spectator {
+                    format!("Spectator Invite to {}", html_escape(&group_name))
+                } else {
+                    format!("Invite to {}", html_escape(&group_name))
+                };
+                let expired_msg = if is_spectator {
+                    "This spectator invite link has expired or reached its usage limit. Ask the group admin for a fresh link."
+                } else {
+                    "This invite link has expired or reached its usage limit. Ask the group admin for a fresh link."
+                };
                 (
                     StatusCode::GONE,
-                    format!("Invite to {}", html_escape(&group_name)),
-                    "This invite link has expired or reached its usage limit. Ask the group admin for a fresh link.".to_string(),
+                    expired_title,
+                    expired_msg.to_string(),
                     String::new(),
                     false,
                 )
             } else {
                 let encoded_server = url_encode(state.config.effective_pwa_base_url());
                 let link = format!("salawat://join?code={normalized}&server={encoded_server}");
-                let prompt = if pwa_base.is_some() {
-                    "Tap below to open this invitation in the Salawat web app on iPhone, iPad, or desktop, or launch the Salawat Android app."
+                let (valid_title, prompt) = if is_spectator {
+                    let msg = if pwa_base.is_some() {
+                        "You're invited to watch this group's prayer progress in read-only Spectator Mode without competing. Tap below to open in the Salawat web app on iPhone, iPad, or desktop, or launch the Salawat Android app."
+                    } else {
+                        "You're invited to watch this group's prayer progress in read-only Spectator Mode without competing. Tap below to open in the Salawat Android app, or paste the invite code directly inside the app."
+                    };
+                    (format!("Watch {} as a Spectator", html_escape(&group_name)), msg)
                 } else {
-                    "Tap below to open this invitation in the Salawat Android app, or paste the invite code directly inside the app."
+                    let msg = if pwa_base.is_some() {
+                        "Tap below to open this invitation in the Salawat web app on iPhone, iPad, or desktop, or launch the Salawat Android app."
+                    } else {
+                        "Tap below to open this invitation in the Salawat Android app, or paste the invite code directly inside the app."
+                    };
+                    (format!("Join {}", html_escape(&group_name)), msg)
                 };
                 (
                     StatusCode::OK,
-                    format!("Join {}", html_escape(&group_name)),
+                    valid_title,
                     prompt.to_string(),
                     link,
                     true,

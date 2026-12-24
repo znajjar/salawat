@@ -12,9 +12,10 @@ use uuid::Uuid;
 use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::models::{
-    CalculationMethodDto, GroupDetailDto, GroupScoringConfig, GroupSummaryDto, InviteDto,
-    InvitePreviewDto, LeaveGroupResponse, MadhabDto, MemberDto,
+    CalculationMethodDto, GroupDetailDto, GroupRole, GroupScoringConfig, GroupSummaryDto,
+    InviteDto, InvitePreviewDto, LeaveGroupResponse, MadhabDto, MemberDto,
 };
+pub use crate::models::{CreateInviteRequest, UpdateMemberRoleRequest};
 use crate::routes::AppState;
 
 const INVITE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -30,12 +31,6 @@ pub struct CreateGroupRequest {
 pub struct UpdateGroupRequest {
     pub name: Option<String>,
     pub timezone: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct CreateInviteRequest {
-    pub expires_in_hours: Option<i64>,
-    pub max_uses: Option<i64>,
 }
 
 fn validate_timezone(timezone: &str) -> Result<chrono_tz::Tz, AppError> {
@@ -105,13 +100,21 @@ pub fn load_group_detail(
          FROM group_members gm
          JOIN users u ON u.id = gm.user_id
          WHERE gm.group_id = ?1
-         ORDER BY CASE gm.role WHEN 'admin' THEN 0 ELSE 1 END, gm.joined_at ASC",
+         ORDER BY CASE gm.role WHEN 'admin' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, gm.joined_at ASC",
     )?;
+    let is_spectator_caller = my_role == GroupRole::Spectator.as_str();
     let member_rows = stmt.query_map(rusqlite::params![group_id], |row| {
+        let member_user_id: String = row.get(0)?;
+        let raw_email: Option<String> = row.get(2)?;
+        let email = if is_spectator_caller && member_user_id != user_id {
+            None
+        } else {
+            raw_email
+        };
         Ok(MemberDto {
-            user_id: row.get(0)?,
+            user_id: member_user_id,
             display_name: row.get(1)?,
-            email: row.get(2)?,
+            email,
             avatar_url: row.get(3)?,
             role: row.get(4)?,
             joined_at: row.get(5)?,
@@ -200,7 +203,10 @@ pub async fn list_groups(
     let groups = state.db.with_conn(|conn| {
         let mut stmt = conn.prepare(
             "SELECT g.id, g.name, gm.role,
-                    (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = g.id) AS member_count,
+                    (SELECT COUNT(*) FROM group_members gm2
+                     WHERE gm2.group_id = g.id AND gm2.role IN ('admin', 'member')) AS member_count,
+                    (SELECT COUNT(*) FROM group_members gm3
+                     WHERE gm3.group_id = g.id AND gm3.role = 'spectator') AS spectator_count,
                     g.timezone
              FROM group_members gm
              JOIN groups g ON g.id = gm.group_id
@@ -214,7 +220,8 @@ pub async fn list_groups(
                 name: row.get(1)?,
                 role: row.get(2)?,
                 member_count: row.get(3)?,
-                timezone: row.get(4)?,
+                spectator_count: row.get(4)?,
+                timezone: row.get(5)?,
             })
         })?;
 
@@ -317,6 +324,7 @@ pub async fn create_invite(
     let body = body.map(|Json(b)| b).unwrap_or(CreateInviteRequest {
         expires_in_hours: Some(168),
         max_uses: None,
+        role: None,
     });
 
     if let Some(hours) = body.expires_in_hours {
@@ -332,6 +340,20 @@ pub async fn create_invite(
         }
     }
 
+    let invite_role = match body.role.as_deref() {
+        None => GroupRole::Member,
+        Some(raw) => match GroupRole::parse(raw) {
+            Some(GroupRole::Member) => GroupRole::Member,
+            Some(GroupRole::Spectator) => GroupRole::Spectator,
+            Some(GroupRole::Admin) | None => {
+                return Err(AppError::BadRequest(
+                    "Invite role must be 'member' or 'spectator'".to_string(),
+                ));
+            }
+        },
+    };
+    let invite_role_str = invite_role.as_str().to_string();
+
     let now = Utc::now();
     let expires_at = body
         .expires_in_hours
@@ -342,12 +364,13 @@ pub async fn create_invite(
     state.db.with_conn(|conn| {
         require_admin_role(conn, &group_id, &auth.user.id)?;
         conn.execute(
-            "INSERT INTO group_invites (code, group_id, created_by, expires_at, max_uses, uses, revoked, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, ?6)",
+            "INSERT INTO group_invites (code, group_id, created_by, role, expires_at, max_uses, uses, revoked, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7)",
             rusqlite::params![
                 code,
                 group_id,
                 auth.user.id,
+                invite_role_str,
                 expires_at,
                 body.max_uses,
                 now.to_rfc3339()
@@ -365,6 +388,7 @@ pub async fn create_invite(
         StatusCode::CREATED,
         Json(InviteDto {
             code,
+            role: invite_role_str,
             web_link,
             app_link,
             expires_at,
@@ -384,9 +408,9 @@ pub async fn preview_invite(
 
     let now = Utc::now();
     let preview = state.db.with_conn(|conn| {
-        let row: Option<(String, String, Option<String>, Option<i64>, i64, i64)> = conn
+        let row: Option<(String, String, String, Option<String>, Option<i64>, i64, i64)> = conn
             .query_row(
-                "SELECT gi.code, g.name, gi.expires_at, gi.max_uses, gi.uses, gi.revoked
+                "SELECT gi.code, g.name, gi.role, gi.expires_at, gi.max_uses, gi.uses, gi.revoked
                  FROM group_invites gi
                  JOIN groups g ON g.id = gi.group_id
                  WHERE UPPER(gi.code) = ?1",
@@ -399,12 +423,13 @@ pub async fn preview_invite(
                         r.get(3)?,
                         r.get(4)?,
                         r.get(5)?,
+                        r.get(6)?,
                     ))
                 },
             )
             .optional()?;
 
-        let (stored_code, group_name, expires_at, max_uses, uses, revoked) =
+        let (stored_code, group_name, invite_role, expires_at, max_uses, uses, revoked) =
             row.ok_or_else(|| AppError::NotFound("Invite not found".to_string()))?;
 
         let expired = expires_at
@@ -427,6 +452,7 @@ pub async fn preview_invite(
         Ok(InvitePreviewDto {
             code: stored_code,
             group_name,
+            role: invite_role,
             valid: reason.is_none(),
             reason,
         })
@@ -448,17 +474,32 @@ pub async fn join_invite(
     let now = Utc::now();
 
     let detail = state.db.with_conn(|conn| {
-        let invite: Option<(String, Option<String>, Option<i64>, i64, i64)> = conn
+        let tx = conn.unchecked_transaction()?;
+        let invite: Option<(String, String, Option<String>, Option<i64>, i64, i64)> = tx
             .query_row(
-                "SELECT group_id, expires_at, max_uses, uses, revoked
+                "SELECT group_id, role, expires_at, max_uses, uses, revoked
                  FROM group_invites WHERE UPPER(code) = ?1",
                 rusqlite::params![normalized],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
             )
             .optional()?;
 
-        let (group_id, expires_at, max_uses, uses, revoked) =
+        let (group_id, raw_invite_role, expires_at, max_uses, uses, revoked) =
             invite.ok_or_else(|| AppError::NotFound("Invite link not found".to_string()))?;
+
+        let invite_role = match GroupRole::parse(&raw_invite_role) {
+            Some(GroupRole::Spectator) => GroupRole::Spectator,
+            _ => GroupRole::Member,
+        };
 
         if revoked != 0 {
             return Err(AppError::BadRequest("Invite link has been revoked".to_string()));
@@ -472,7 +513,7 @@ pub async fn join_invite(
             }
         }
 
-        let already_member: Option<String> = conn
+        let already_member: Option<String> = tx
             .query_row(
                 "SELECT role FROM group_members WHERE group_id = ?1 AND user_id = ?2",
                 rusqlite::params![group_id, auth.user.id],
@@ -480,26 +521,51 @@ pub async fn join_invite(
             )
             .optional()?;
 
-        if already_member.is_none() {
-            if let Some(max) = max_uses {
-                if uses >= max {
-                    return Err(AppError::Conflict(
-                        "Invite link has reached its maximum uses".to_string(),
-                    ));
+        match (already_member.as_deref(), invite_role) {
+            (None, target_role) => {
+                if let Some(max) = max_uses {
+                    if uses >= max {
+                        return Err(AppError::Conflict(
+                            "Invite link has reached its maximum uses".to_string(),
+                        ));
+                    }
                 }
-            }
 
-            conn.execute(
-                "INSERT INTO group_members (group_id, user_id, role, joined_at) VALUES (?1, ?2, 'member', ?3)",
-                rusqlite::params![group_id, auth.user.id, now.to_rfc3339()],
-            )?;
-            conn.execute(
-                "UPDATE group_invites SET uses = uses + 1 WHERE UPPER(code) = ?1",
-                rusqlite::params![normalized],
-            )?;
+                tx.execute(
+                    "INSERT INTO group_members (group_id, user_id, role, joined_at) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![group_id, auth.user.id, target_role.as_str(), now.to_rfc3339()],
+                )?;
+                tx.execute(
+                    "UPDATE group_invites SET uses = uses + 1 WHERE UPPER(code) = ?1",
+                    rusqlite::params![normalized],
+                )?;
+            }
+            (Some("spectator"), GroupRole::Member) => {
+                if let Some(max) = max_uses {
+                    if uses >= max {
+                        return Err(AppError::Conflict(
+                            "Invite link has reached its maximum uses".to_string(),
+                        ));
+                    }
+                }
+
+                tx.execute(
+                    "UPDATE group_members SET role = 'member' WHERE group_id = ?1 AND user_id = ?2",
+                    rusqlite::params![group_id, auth.user.id],
+                )?;
+                tx.execute(
+                    "UPDATE group_invites SET uses = uses + 1 WHERE UPPER(code) = ?1",
+                    rusqlite::params![normalized],
+                )?;
+            }
+            // Existing admin/member opening any invite (including spectator) or existing spectator
+            // opening a spectator invite: preserve existing role without consuming a use.
+            (Some(_), _) => {}
         }
 
-        load_group_detail(conn, &group_id, &auth.user.id)
+        let detail = load_group_detail(&tx, &group_id, &auth.user.id)?;
+        tx.commit()?;
+        Ok(detail)
     })?;
 
     Ok(Json(detail))
@@ -519,13 +585,23 @@ pub async fn leave_group(
             rusqlite::params![group_id, auth.user.id],
         )?;
 
-        let remaining_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM group_members WHERE group_id = ?1",
+        if my_role == GroupRole::Spectator.as_str() {
+            tx.commit()?;
+            return Ok(LeaveGroupResponse {
+                ok: true,
+                group_deleted: false,
+                new_admin_user_id: None,
+            });
+        }
+
+        let remaining_participants: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM group_members
+             WHERE group_id = ?1 AND role IN ('admin', 'member')",
             rusqlite::params![group_id],
             |row| row.get(0),
         )?;
 
-        if remaining_count == 0 {
+        if remaining_participants == 0 {
             tx.execute(
                 "DELETE FROM groups WHERE id = ?1",
                 rusqlite::params![group_id],
@@ -539,7 +615,7 @@ pub async fn leave_group(
         }
 
         let mut new_admin_user_id: Option<String> = None;
-        if my_role == "admin" {
+        if my_role == GroupRole::Admin.as_str() {
             let remaining_admins: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM group_members WHERE group_id = ?1 AND role = 'admin'",
                 rusqlite::params![group_id],
@@ -549,7 +625,7 @@ pub async fn leave_group(
                 let next_admin: Option<String> = tx
                     .query_row(
                         "SELECT user_id FROM group_members
-                         WHERE group_id = ?1
+                         WHERE group_id = ?1 AND role = 'member'
                          ORDER BY joined_at ASC, user_id ASC
                          LIMIT 1",
                         rusqlite::params![group_id],
@@ -575,6 +651,82 @@ pub async fn leave_group(
     })?;
 
     Ok(Json(response))
+}
+
+pub async fn update_member_role(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((group_id, target_user_id)): Path<(String, String)>,
+    Json(body): Json<UpdateMemberRoleRequest>,
+) -> Result<Json<GroupDetailDto>, AppError> {
+    let target_id = target_user_id.trim().to_string();
+    if target_id.is_empty() {
+        return Err(AppError::BadRequest("Member user_id is required".to_string()));
+    }
+
+    let next_role = match GroupRole::parse(&body.role) {
+        Some(GroupRole::Member) => GroupRole::Member,
+        Some(GroupRole::Spectator) => GroupRole::Spectator,
+        Some(GroupRole::Admin) | None => {
+            return Err(AppError::BadRequest(
+                "Role must be 'member' or 'spectator'".to_string(),
+            ));
+        }
+    };
+
+    let detail = state.db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let caller_role = require_member_role(&tx, &group_id, &auth.user.id)?;
+
+        if target_id != auth.user.id {
+            if caller_role != GroupRole::Admin.as_str() {
+                return Err(AppError::Forbidden(
+                    "Only group admins can change another member's role".to_string(),
+                ));
+            }
+
+            let target_role: Option<String> = tx
+                .query_row(
+                    "SELECT role FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+                    rusqlite::params![group_id, target_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+
+            let existing_role = target_role
+                .ok_or_else(|| AppError::NotFound("Member not found in this group".to_string()))?;
+
+            if existing_role == GroupRole::Admin.as_str() {
+                return Err(AppError::Forbidden(
+                    "Cannot change the role of another group admin".to_string(),
+                ));
+            }
+        } else if caller_role == GroupRole::Admin.as_str() {
+            let other_admins: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM group_members
+                 WHERE group_id = ?1 AND role = 'admin' AND user_id != ?2",
+                rusqlite::params![group_id, auth.user.id],
+                |row| row.get(0),
+            )?;
+            if other_admins == 0 {
+                return Err(AppError::Conflict(
+                    "Cannot change role as the sole group admin; another admin must exist first"
+                        .to_string(),
+                ));
+            }
+        }
+
+        tx.execute(
+            "UPDATE group_members SET role = ?1 WHERE group_id = ?2 AND user_id = ?3",
+            rusqlite::params![next_role.as_str(), group_id, target_id],
+        )?;
+
+        let detail = load_group_detail(&tx, &group_id, &auth.user.id)?;
+        tx.commit()?;
+        Ok(detail)
+    })?;
+
+    Ok(Json(detail))
 }
 
 pub async fn kick_member(

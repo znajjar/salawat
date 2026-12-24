@@ -416,12 +416,53 @@ pub struct AuthResponse {
     pub user: UserDto,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupRole {
+    Admin,
+    Member,
+    Spectator,
+}
+
+impl GroupRole {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Member => "member",
+            Self::Spectator => "spectator",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "admin" => Some(Self::Admin),
+            "member" => Some(Self::Member),
+            "spectator" => Some(Self::Spectator),
+            _ => None,
+        }
+    }
+
+    pub fn is_participant(&self) -> bool {
+        matches!(self, Self::Admin | Self::Member)
+    }
+
+    pub fn is_admin(&self) -> bool {
+        matches!(self, Self::Admin)
+    }
+
+    pub fn is_spectator(&self) -> bool {
+        matches!(self, Self::Spectator)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroupSummaryDto {
     pub id: String,
     pub name: String,
     pub role: String,
     pub member_count: i64,
+    #[serde(default)]
+    pub spectator_count: i64,
     pub timezone: String,
 }
 
@@ -453,9 +494,23 @@ pub struct LeaveGroupResponse {
     pub new_admin_user_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateInviteRequest {
+    pub expires_in_hours: Option<i64>,
+    pub max_uses: Option<i64>,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateMemberRoleRequest {
+    pub role: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InviteDto {
     pub code: String,
+    pub role: String,
     pub web_link: String,
     pub app_link: String,
     pub expires_at: Option<String>,
@@ -466,6 +521,7 @@ pub struct InviteDto {
 pub struct InvitePreviewDto {
     pub code: String,
     pub group_name: String,
+    pub role: String,
     pub valid: bool,
     pub reason: Option<String>,
 }
@@ -606,6 +662,14 @@ pub struct TestReminderResponse {
     pub removed: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TodayPrayerSlotDto {
+    pub prayer: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_end: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LeaderboardEntryDto {
     pub rank: usize,
@@ -628,6 +692,8 @@ pub struct LeaderboardEntryDto {
     pub today_prayer_date: Option<String>,
     #[serde(default)]
     pub today_prayers: Vec<GroupPrayerLogItemDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today_prayer_slots: Option<Vec<TodayPrayerSlotDto>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -744,4 +810,34 @@ pub struct GroupPrayerLogsResponse {
     pub items: Vec<GroupPrayerLogItemDto>,
     pub next_cursor: Option<String>,
     pub has_more: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_role_parse_as_str_and_predicates() {
+        assert_eq!(GroupRole::parse("admin"), Some(GroupRole::Admin));
+        assert_eq!(GroupRole::parse("  MEMBER "), Some(GroupRole::Member));
+        assert_eq!(GroupRole::parse("Spectator"), Some(GroupRole::Spectator));
+        assert_eq!(GroupRole::parse("owner"), None);
+        assert_eq!(GroupRole::parse(""), None);
+
+        assert_eq!(GroupRole::Admin.as_str(), "admin");
+        assert_eq!(GroupRole::Member.as_str(), "member");
+        assert_eq!(GroupRole::Spectator.as_str(), "spectator");
+
+        assert!(GroupRole::Admin.is_admin());
+        assert!(GroupRole::Admin.is_participant());
+        assert!(!GroupRole::Admin.is_spectator());
+
+        assert!(!GroupRole::Member.is_admin());
+        assert!(GroupRole::Member.is_participant());
+        assert!(!GroupRole::Member.is_spectator());
+
+        assert!(!GroupRole::Spectator.is_admin());
+        assert!(!GroupRole::Spectator.is_participant());
+        assert!(GroupRole::Spectator.is_spectator());
+    }
 }

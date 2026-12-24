@@ -14,8 +14,9 @@ use crate::error::AppError;
 use crate::models::{
     DecayCurve, GroupPrayerLogItemDto, GroupPrayerLogsResponse, GroupPrayerLogsSort,
     GroupPrayerLogsSummaryDto, GroupScoringConfig, LeaderboardEntryDto, LeaderboardResponse,
-    PrayerName, PrayerTimingStatus, StreakStatus, UserLocationDto,
+    PrayerName, PrayerTimingStatus, StreakStatus, TodayPrayerSlotDto, UserLocationDto,
 };
+use crate::prayer_times::ComputedPrayerWindow;
 use crate::routes::groups::require_member_role;
 use crate::routes::prayers::parse_month_bounds;
 use crate::routes::AppState;
@@ -116,6 +117,7 @@ struct MemberAccum {
     member_timezone: Option<String>,
     today_prayer_date_naive: Option<NaiveDate>,
     today_isha_end: Option<DateTime<Utc>>,
+    today_windows: Option<Vec<ComputedPrayerWindow>>,
     today_prayers: Vec<GroupPrayerLogItemDto>,
 }
 
@@ -637,13 +639,13 @@ pub fn compute_leaderboard_at(
         let end_str = month_end.format("%Y-%m-%d").to_string();
         let month_label = month_start.format("%Y-%m").to_string();
 
-        // Include ALL group members (admin + regular members) along with personal locations.
+        // Include competing group participants (admin + regular members; exclude spectators).
         let mut member_stmt = conn.prepare(
             "SELECT u.id, u.display_name, u.avatar_url, gm.role,
                     u.latitude, u.longitude, u.timezone, u.calculation_method, u.madhab
              FROM group_members gm
              JOIN users u ON u.id = gm.user_id
-             WHERE gm.group_id = ?1",
+             WHERE gm.group_id = ?1 AND gm.role IN ('admin', 'member')",
         )?;
         let member_rows = member_stmt.query_map(rusqlite::params![group_id], |row| {
             Ok((
@@ -680,7 +682,9 @@ pub fn compute_leaderboard_at(
                     pl.prayed_at, pl.logged_at, pl.window_start, pl.window_end
              FROM group_members gm
              JOIN prayer_logs pl ON pl.user_id = gm.user_id
-             WHERE gm.group_id = ?1 AND pl.prayer_date >= ?2 AND pl.prayer_date < ?3",
+             WHERE gm.group_id = ?1
+               AND gm.role IN ('admin', 'member')
+               AND pl.prayer_date >= ?2 AND pl.prayer_date < ?3",
         )?;
         let log_rows = logs_stmt.query_map(
             rusqlite::params![group_id, start_str, end_str],
@@ -714,6 +718,7 @@ pub fn compute_leaderboard_at(
              FROM group_members gm
              JOIN user_prayer_days upd ON upd.user_id = gm.user_id
              WHERE gm.group_id = ?1
+               AND gm.role IN ('admin', 'member')
                AND (upd.same_day_count = 5 OR upd.prayer_date >= ?2)
              ORDER BY upd.user_id, upd.prayer_date DESC",
         )?;
@@ -786,6 +791,7 @@ pub fn compute_leaderboard_at(
             weekly_multiplier_pct_val,
             today_prayer_date_naive,
             today_isha_end,
+            today_windows,
         ) = match &member.location {
             Some(loc) => match resolve_active_prayer_day(loc, now) {
                 Ok(active_day) => {
@@ -804,19 +810,25 @@ pub fn compute_leaderboard_at(
                             loaded.scoring.streak_multiplier_step_pct,
                         )
                     };
-                    let (today_date, today_isha) = if active_day.prayer_date >= loaded.month_start
-                        && active_day.prayer_date < loaded.month_end
-                    {
-                        (Some(active_day.prayer_date), Some(active_day.isha_end))
-                    } else {
-                        (None, None)
-                    };
+                    let (today_date, today_isha, today_wins) =
+                        if active_day.prayer_date >= loaded.month_start
+                            && active_day.prayer_date < loaded.month_end
+                        {
+                            (
+                                Some(active_day.prayer_date),
+                                Some(active_day.isha_end),
+                                Some(active_day.windows),
+                            )
+                        } else {
+                            (None, None, None)
+                        };
                     (
                         eval.active_streak,
                         eval.streak_status,
                         live_mult_pct,
                         today_date,
                         today_isha,
+                        today_wins,
                     )
                 }
                 Err(err) => {
@@ -825,10 +837,10 @@ pub fn compute_leaderboard_at(
                         ?err,
                         "Failed to resolve active prayer day for leaderboard member"
                     );
-                    (0, StreakStatus::Inactive, 100, None, None)
+                    (0, StreakStatus::Inactive, 100, None, None, None)
                 }
             },
-            None => (0, StreakStatus::Inactive, 100, None, None),
+            None => (0, StreakStatus::Inactive, 100, None, None, None),
         };
 
         map.insert(
@@ -852,6 +864,7 @@ pub fn compute_leaderboard_at(
                 member_timezone: member.timezone,
                 today_prayer_date_naive,
                 today_isha_end,
+                today_windows,
                 today_prayers: Vec::new(),
             },
         );
@@ -967,6 +980,29 @@ pub fn compute_leaderboard_at(
         .enumerate()
         .map(|(idx, mut m)| {
             m.today_prayers.sort_by_key(|item| item.prayer);
+            let today_prayer_slots = m.today_windows.map(|windows| {
+                let logged_by_prayer: HashMap<PrayerName, PrayerTimingStatus> = m
+                    .today_prayers
+                    .iter()
+                    .map(|item| (item.prayer, item.timing_status))
+                    .collect();
+                windows
+                    .into_iter()
+                    .map(|w| {
+                        let state = match logged_by_prayer.get(&w.prayer) {
+                            Some(timing_status) => timing_status.as_str(),
+                            None if now < w.window_start => "upcoming",
+                            None if now < w.window_end => "open",
+                            None => "missed",
+                        };
+                        TodayPrayerSlotDto {
+                            prayer: w.prayer.as_str().to_string(),
+                            state: state.to_string(),
+                            window_end: Some(w.window_end.to_rfc3339()),
+                        }
+                    })
+                    .collect()
+            });
             LeaderboardEntryDto {
                 rank: idx + 1,
                 user_id: m.user_id,
@@ -989,6 +1025,7 @@ pub fn compute_leaderboard_at(
                     .today_prayer_date_naive
                     .map(|d| d.format("%Y-%m-%d").to_string()),
                 today_prayers: m.today_prayers,
+                today_prayer_slots,
             }
         })
         .collect();
@@ -1062,12 +1099,12 @@ pub fn compute_leaderboard_logs_at(
             ));
         }
 
-        // Load only non-private member fields (never email/lat/lon/method/madhab/auth IDs).
+        // Load only non-private competing member fields (never email/lat/lon/method/madhab/auth IDs; exclude spectators).
         let mut member_stmt = conn.prepare(
             "SELECT u.id, u.display_name, u.avatar_url, gm.role, u.timezone
              FROM group_members gm
              JOIN users u ON u.id = gm.user_id
-             WHERE gm.group_id = ?1",
+             WHERE gm.group_id = ?1 AND gm.role IN ('admin', 'member')",
         )?;
         let member_rows = member_stmt.query_map(rusqlite::params![group_id], |row| {
             Ok((
@@ -1119,6 +1156,7 @@ pub fn compute_leaderboard_logs_at(
              FROM group_members gm
              JOIN prayer_logs pl ON pl.user_id = gm.user_id
              WHERE gm.group_id = ?1
+               AND gm.role IN ('admin', 'member')
                AND pl.prayer_date >= ?2
                AND pl.prayer_date < ?3
                AND (?4 IS NULL OR gm.user_id = ?4)
@@ -1166,6 +1204,7 @@ pub fn compute_leaderboard_logs_at(
              FROM group_members gm
              JOIN user_prayer_days upd ON upd.user_id = gm.user_id
              WHERE gm.group_id = ?1
+               AND gm.role IN ('admin', 'member')
                AND upd.prayer_date >= ?2
                AND upd.prayer_date < ?3
                AND (?4 IS NULL OR gm.user_id = ?4)",

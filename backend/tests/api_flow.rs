@@ -5742,3 +5742,1582 @@ async fn leaderboard_today_matrix_parity_timezones_unconfigured_months_privacy_a
     assert_eq!(st, StatusCode::OK);
     assert_eq!(http_amman["today_prayers"], http_logs["items"]);
 }
+
+#[test]
+fn db_migration_spectator_role_widens_check_constraint_defaults_invites_and_is_idempotent() {
+    struct TempFileGuard(PathBuf);
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(format!("{}-wal", self.0.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", self.0.display()));
+        }
+    }
+
+    let db_file = TempFileGuard(
+        std::env::temp_dir().join(format!("salawat-migrate-spectator-{}.db", Uuid::new_v4())),
+    );
+    let db_path = db_file.0.to_string_lossy().to_string();
+
+    // 1. Create a pre-spectator SQLite DB with old CHECK(role IN ('admin', 'member'))
+    //    and group_invites lacking the `role` column.
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let scoring_json =
+            serde_json::to_string(&salawat_backend::models::GroupScoringConfig::default()).unwrap();
+        conn.execute_batch(
+            "
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY,
+                auth_user_id TEXT,
+                google_sub TEXT UNIQUE NOT NULL,
+                email TEXT,
+                display_name TEXT NOT NULL,
+                avatar_url TEXT,
+                reminder_enabled INTEGER NOT NULL DEFAULT 0,
+                reminder_minutes_before_end INTEGER NOT NULL DEFAULT 15,
+                latitude REAL,
+                longitude REAL,
+                timezone TEXT,
+                calculation_method TEXT,
+                madhab TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+            CREATE TABLE groups (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_by TEXT NOT NULL REFERENCES users(id),
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                timezone TEXT NOT NULL,
+                calculation_method TEXT NOT NULL,
+                madhab TEXT NOT NULL,
+                scoring_config_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE group_members (
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('admin', 'member')),
+                joined_at TEXT NOT NULL,
+                latitude REAL,
+                longitude REAL,
+                timezone TEXT,
+                calculation_method TEXT,
+                madhab TEXT,
+                PRIMARY KEY (group_id, user_id)
+            );
+            CREATE TABLE group_invites (
+                code TEXT PRIMARY KEY,
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                created_by TEXT NOT NULL REFERENCES users(id),
+                expires_at TEXT,
+                max_uses INTEGER,
+                uses INTEGER NOT NULL DEFAULT 0,
+                revoked INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE app_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            ",
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO users (id, google_sub, email, display_name, created_at) VALUES
+             ('u_admin', 'dev:admin', 'admin@example.com', 'Admin', '2026-01-01T00:00:00Z'),
+             ('u_member', 'dev:member', 'member@example.com', 'Member', '2026-01-01T00:00:00Z'),
+             ('u_parent', 'dev:parent', 'parent@example.com', 'Parent', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO groups (id, name, created_by, latitude, longitude, timezone, calculation_method, madhab, scoring_config_json, created_at)
+             VALUES ('g1', 'Legacy Family', 'u_admin', 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', ?1, '2026-01-01T00:00:00Z')",
+            rusqlite::params![scoring_json],
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO group_members (group_id, user_id, role, joined_at, latitude, longitude, timezone, calculation_method, madhab) VALUES
+             ('g1', 'u_admin', 'admin', '2026-01-01T00:00:00Z', 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi'),
+             ('g1', 'u_member', 'member', '2026-01-02T00:00:00Z', NULL, NULL, NULL, NULL, NULL)",
+            [],
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO group_invites (code, group_id, created_by, expires_at, max_uses, uses, revoked, created_at)
+             VALUES ('LEGACY1234', 'g1', 'u_admin', NULL, NULL, 1, 0, '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        // Confirm pre-migration DB rejects 'spectator'
+        assert!(conn
+            .execute(
+                "INSERT INTO group_members (group_id, user_id, role, joined_at)
+                 VALUES ('g1', 'u_parent', 'spectator', '2026-01-03T00:00:00Z')",
+                [],
+            )
+            .is_err());
+    }
+
+    // 2. Open with Db::open -> runs spectator migration cleanly
+    let db = Db::open(&db_path).unwrap();
+    db.with_conn(|conn| {
+        // Existing rows preserved intact (including legacy columns)
+        let admin_row: (String, Option<String>) = conn.query_row(
+            "SELECT role, timezone FROM group_members WHERE group_id = 'g1' AND user_id = 'u_admin'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(admin_row.0, "admin");
+        assert_eq!(admin_row.1.as_deref(), Some("Asia/Amman"));
+
+        let member_role: String = conn.query_row(
+            "SELECT role FROM group_members WHERE group_id = 'g1' AND user_id = 'u_member'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(member_role, "member");
+
+        // Legacy invite defaults to 'member'
+        let invite_role: String = conn.query_row(
+            "SELECT role FROM group_invites WHERE code = 'LEGACY1234'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(invite_role, "member");
+
+        // Spectator role is now allowed in group_members, invalid roles still rejected
+        conn.execute(
+            "INSERT INTO group_members (group_id, user_id, role, joined_at)
+             VALUES ('g1', 'u_parent', 'spectator', '2026-01-03T00:00:00Z')",
+            [],
+        )?;
+        assert!(conn
+            .execute(
+                "INSERT INTO group_members (group_id, user_id, role, joined_at)
+                 VALUES ('g1', 'u_parent', 'owner', '2026-01-04T00:00:00Z')",
+                [],
+            )
+            .is_err());
+
+        // Spectator invite is allowed in group_invites, 'admin' invite rejected by CHECK
+        conn.execute(
+            "INSERT INTO group_invites (code, group_id, created_by, role, created_at)
+             VALUES ('SPEC123456', 'g1', 'u_admin', 'spectator', '2026-01-03T00:00:00Z')",
+            [],
+        )?;
+        assert!(conn
+            .execute(
+                "INSERT INTO group_invites (code, group_id, created_by, role, created_at)
+                 VALUES ('BAD1234567', 'g1', 'u_admin', 'admin', '2026-01-03T00:00:00Z')",
+                [],
+            )
+            .is_err());
+
+        // app_meta flag persisted
+        let meta: String = conn.query_row(
+            "SELECT value FROM app_meta WHERE key = 'migration_group_members_spectator_v1'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(meta, "1");
+        Ok(())
+    })
+    .unwrap();
+    drop(db);
+
+    // 3. Re-opening is 100% idempotent and preserves all rows including spectator
+    let db2 = Db::open(&db_path).unwrap();
+    db2.with_conn(|conn| {
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM group_members WHERE group_id = 'g1'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(count, 3);
+        let spec_role: String = conn.query_row(
+            "SELECT role FROM group_members WHERE group_id = 'g1' AND user_id = 'u_parent'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(spec_role, "spectator");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn spectator_invites_preview_landing_join_counts_permissions_and_email_masking() {
+    let mut cfg = base_config();
+    cfg.public_base_url = "https://api.salawat.test".to_string();
+    cfg.pwa_base_url = Some("https://app.salawat.test".to_string());
+    let (_, app) = test_app_with_config(cfg);
+
+    let (_, admin_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Ahmad", "email": "ahmad@example.com" })),
+    )
+    .await;
+    let admin_token = admin_auth["token"].as_str().unwrap().to_string();
+
+    let (_, member_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Bilal", "email": "bilal@example.com" })),
+    )
+    .await;
+    let member_token = member_auth["token"].as_str().unwrap().to_string();
+    let member_id = member_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, mom_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Mom", "email": "mom@example.com" })),
+    )
+    .await;
+    let mom_token = mom_auth["token"].as_str().unwrap().to_string();
+    let mom_id = mom_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, dad_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Dad", "email": "dad@example.com" })),
+    )
+    .await;
+    let dad_token = dad_auth["token"].as_str().unwrap().to_string();
+
+    // Admin creates group
+    let (st, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&admin_token),
+        Some(json!({ "name": "Family Salawat", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    // Default invite has role "member"
+    let (st, member_invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({ "max_uses": 2 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(member_invite["role"], "member");
+    let member_code = member_invite["code"].as_str().unwrap().to_string();
+
+    let (st, member_preview) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/invites/{member_code}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(member_preview["role"], "member");
+    assert_eq!(member_preview["valid"], true);
+
+    // Bilal joins as member (uses -> 1/2)
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{member_code}/join"),
+        Some(&member_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Invalid invite roles rejected with 400
+    for bad_role in ["admin", "owner", ""] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/groups/{group_id}/invites"),
+            Some(&admin_token),
+            Some(json!({ "role": bad_role })),
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::BAD_REQUEST,
+            "expected 400 for invite role '{bad_role}'"
+        );
+    }
+
+    // Admin creates spectator invite (max_uses = 2)
+    let (st, spec_invite) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({ "role": "spectator", "max_uses": 2 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(spec_invite["role"], "spectator");
+    let spec_code = spec_invite["code"].as_str().unwrap().to_string();
+
+    // Preview returns spectator role
+    let (st, spec_preview) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/invites/{spec_code}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(spec_preview["role"], "spectator");
+    assert_eq!(spec_preview["valid"], true);
+
+    // Landing page HTML tailored for spectator
+    let (st, _, html_bytes) =
+        send_request(&app, Method::GET, &format!("/join/{spec_code}"), &[], None).await;
+    assert_eq!(st, StatusCode::OK);
+    let html = String::from_utf8_lossy(&html_bytes);
+    assert!(html.contains("Watch Family Salawat as a Spectator"));
+    assert!(html.contains("Spectator Mode"));
+
+    // Mom joins as spectator (uses -> 1/2)
+    let (st, mom_group) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{spec_code}/join"),
+        Some(&mom_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(mom_group["my_role"], "spectator");
+
+    // Verify ordering: admin -> member -> spectator
+    let members = mom_group["members"].as_array().unwrap();
+    assert_eq!(members.len(), 3);
+    assert_eq!(members[0]["role"], "admin");
+    assert_eq!(members[1]["role"], "member");
+    assert_eq!(members[2]["role"], "spectator");
+    assert_eq!(members[2]["user_id"], mom_id);
+
+    // Email masking for spectator caller: sees own email, other members masked to null
+    assert!(members[0]["email"].is_null());
+    assert!(members[1]["email"].is_null());
+    assert_eq!(members[2]["email"], "mom@example.com");
+
+    // Admin & member still see all emails normally
+    for tok in [&admin_token, &member_token] {
+        let (st, detail) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/groups/{group_id}"),
+            Some(tok),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let ms = detail["members"].as_array().unwrap();
+        assert_eq!(ms[0]["email"], "ahmad@example.com");
+        assert_eq!(ms[1]["email"], "bilal@example.com");
+        assert_eq!(ms[2]["email"], "mom@example.com");
+    }
+
+    // Group list counts: member_count excludes spectators, spectator_count tracks spectators
+    for (tok, expected_role) in [
+        (&admin_token, "admin"),
+        (&member_token, "member"),
+        (&mom_token, "spectator"),
+    ] {
+        let (st, list) = send_json(&app, Method::GET, "/api/groups", Some(tok), None).await;
+        assert_eq!(st, StatusCode::OK);
+        let arr = list.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["role"], expected_role);
+        assert_eq!(arr[0]["member_count"], 2);
+        assert_eq!(arr[0]["spectator_count"], 1);
+    }
+
+    // Spectator permission boundaries: 403 on all admin/mutating actions, 200 on read views
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}"),
+        Some(&mom_token),
+        Some(json!({ "name": "Hacked" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/scoring"),
+        Some(&mom_token),
+        Some(group["scoring_config"].clone()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&mom_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/groups/{group_id}/members/{member_id}"),
+        Some(&mom_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/members/{member_id}/role"),
+        Some(&mom_token),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard"),
+        Some(&mom_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs"),
+        Some(&mom_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Existing admin, member, and spectator opening spectator invite:
+    // - Admin & member NOT demoted, uses NOT consumed
+    // - Spectator unchanged, uses NOT consumed
+    let (st, admin_rejoin) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{spec_code}/join"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(admin_rejoin["my_role"], "admin");
+
+    let (st, member_rejoin) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{spec_code}/join"),
+        Some(&member_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(member_rejoin["my_role"], "member");
+
+    let (st, mom_rejoin) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{spec_code}/join"),
+        Some(&mom_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(mom_rejoin["my_role"], "spectator");
+
+    // Dad can still join because uses is still 1/2 -> now hits 2/2
+    let (st, dad_group) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{spec_code}/join"),
+        Some(&dad_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(dad_group["my_role"], "spectator");
+
+    // Spectator invite now maxed -> preview reports max_uses and landing returns 410 Gone
+    let (st, maxed_preview) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/invites/{spec_code}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(maxed_preview["valid"], false);
+    assert_eq!(maxed_preview["reason"], "max_uses");
+
+    let (st, _, gone_bytes) =
+        send_request(&app, Method::GET, &format!("/join/{spec_code}"), &[], None).await;
+    assert_eq!(st, StatusCode::GONE);
+    assert!(String::from_utf8_lossy(&gone_bytes).contains("Spectator Invite to Family Salawat"));
+
+    // Existing spectator (Mom) opens valid member invite (uses 1/2) -> upgrades to 'member' and consumes use 2/2
+    let (st, upgraded) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{member_code}/join"),
+        Some(&mom_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(upgraded["my_role"], "member");
+
+    let (st, list_after) = send_json(&app, Method::GET, "/api/groups", Some(&admin_token), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_after[0]["member_count"], 3);
+    assert_eq!(list_after[0]["spectator_count"], 1);
+
+    // Dad (spectator) tries to use now-exhausted member invite -> 409 Conflict
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{member_code}/join"),
+        Some(&dad_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn spectator_excluded_from_leaderboard_winner_logs_and_reminders() {
+    use chrono::TimeZone;
+
+    let (state, app) = test_app_with_config(base_config());
+
+    let (_, admin_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Zeyad", "email": "zeyad@example.com" })),
+    )
+    .await;
+    let admin_token = admin_auth["token"].as_str().unwrap().to_string();
+    let admin_id = admin_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, member_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Omar", "email": "omar@example.com" })),
+    )
+    .await;
+    let member_token = member_auth["token"].as_str().unwrap().to_string();
+
+    let (_, pure_spec_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Mom Pure", "email": "mom-pure@example.com" })),
+    )
+    .await;
+    let pure_spec_token = pure_spec_auth["token"].as_str().unwrap().to_string();
+    let pure_spec_id = pure_spec_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, active_spec_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Dad Solo", "email": "dad-solo@example.com" })),
+    )
+    .await;
+    let active_spec_token = active_spec_auth["token"].as_str().unwrap().to_string();
+    let active_spec_id = active_spec_auth["user"]["id"].as_str().unwrap().to_string();
+
+    // Configure Amman location for Admin, Member, and Active Spectator (Pure Spectator stays unconfigured)
+    for tok in [&admin_token, &member_token, &active_spec_token] {
+        let (st, _) = send_json(
+            &app,
+            Method::PATCH,
+            "/api/me/location",
+            Some(tok),
+            Some(json!({
+                "latitude": 31.9500,
+                "longitude": 35.9450,
+                "timezone": "Asia/Amman",
+                "calculation_method": "jordan_awqaf",
+                "madhab": "shafi"
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    let (st, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&admin_token),
+        Some(json!({ "name": "Kids Circle", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let (_, mem_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({ "role": "member" })),
+    )
+    .await;
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{}/join", mem_inv["code"].as_str().unwrap()),
+        Some(&member_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (_, spec_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&admin_token),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    let spec_code = spec_inv["code"].as_str().unwrap();
+    for tok in [&pure_spec_token, &active_spec_token] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/invites/{spec_code}/join"),
+            Some(tok),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    // Active Spectator logs all 5 personal prayers on 2026-11-20 while participants have 0 logs
+    log_day_prayers(&app, &active_spec_token, "2026-11-20", &[]).await;
+
+    // Leaderboard MUST exclude both spectators, and winner_user_id MUST be null
+    let (st, lb_zero) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2026-11"),
+        Some(&pure_spec_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let entries = lb_zero["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .all(|e| e["user_id"] != pure_spec_id && e["user_id"] != active_spec_id));
+    assert!(lb_zero["winner_user_id"].is_null());
+
+    // Logs MUST also be empty despite Active Spectator having 5 personal logs
+    let (st, logs_zero) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2026-11"),
+        Some(&pure_spec_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(logs_zero["summary"]["total_logs"], 0);
+    assert_eq!(logs_zero["items"].as_array().unwrap().len(), 0);
+
+    // Filtering explicitly by ?user_id=<active_spectator_id> returns empty cleanly
+    let (st, spec_filtered) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2026-11&user_id={active_spec_id}"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(spec_filtered["summary"]["total_logs"], 0);
+    assert_eq!(spec_filtered["items"].as_array().unwrap().len(), 0);
+
+    // Admin logs Fajr -> Admin becomes winner, spectators still excluded from standings & logs
+    let (_, sched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/schedule?date=2026-11-20",
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    let fajr_start = sched["prayers"][0]["window_start"].as_str().unwrap();
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(&admin_token),
+        Some(json!({ "prayer_date": "2026-11-20", "prayer": "fajr", "prayed_at": fajr_start })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, lb_after) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2026-11"),
+        Some(&active_spec_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(lb_after["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(lb_after["winner_user_id"], admin_id);
+
+    let (st, logs_after) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard/logs?month=2026-11"),
+        Some(&pure_spec_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(logs_after["summary"]["total_logs"], 1);
+    assert_eq!(logs_after["items"][0]["user_id"], admin_id);
+
+    // Pure spectator without location never receives prayer reminders even if enabled + subscribed
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE users SET reminder_enabled = 1 WHERE id = ?1",
+                rusqlite::params![pure_spec_id],
+            )?;
+            conn.execute(
+                "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at, updated_at)
+                 VALUES ('ps-pure-spec', ?1, 'https://web.push.apple.com/Qpure', 'p256dh', 'auth', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+                rusqlite::params![pure_spec_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let check_time = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+    let due = state
+        .db
+        .with_conn(|conn| collect_due_reminders(conn, check_time))
+        .unwrap();
+    assert!(
+        !due.iter().any(|r| r.user_id == pure_spec_id),
+        "pure spectator without location must never receive prayer reminders"
+    );
+}
+
+#[tokio::test]
+async fn spectator_leave_admin_succession_kick_and_role_switching() {
+    let (state, app) = test_app_with_config(base_config());
+
+    let mut tokens = Vec::new();
+    let mut ids = Vec::new();
+    for (name, email) in [
+        ("Admin1", "admin1@example.com"),
+        ("SpecEarly", "specearly@example.com"),
+        ("MemberLater", "memberlater@example.com"),
+        ("Spec2", "spec2@example.com"),
+        ("Outsider", "outsider@example.com"),
+    ] {
+        let (st, auth) = send_json(
+            &app,
+            Method::POST,
+            "/api/auth/dev",
+            None,
+            Some(json!({ "display_name": name, "email": email })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        tokens.push(auth["token"].as_str().unwrap().to_string());
+        ids.push(auth["user"]["id"].as_str().unwrap().to_string());
+    }
+    let (admin1_tok, spec_early_tok, member_later_tok, spec2_tok, outsider_tok) =
+        (&tokens[0], &tokens[1], &tokens[2], &tokens[3], &tokens[4]);
+    let (admin1_id, spec_early_id, member_later_id, _spec2_id, outsider_id) =
+        (&ids[0], &ids[1], &ids[2], &ids[3], &ids[4]);
+
+    // 1. Admin succession skips earlier-joined spectator for later-joined member
+    let (st, g1) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(admin1_tok),
+        Some(json!({ "name": "Succession Family", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let g1_id = g1["id"].as_str().unwrap().to_string();
+
+    let (_, spec_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{g1_id}/invites"),
+        Some(admin1_tok),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    let (_, mem_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{g1_id}/invites"),
+        Some(admin1_tok),
+        Some(json!({ "role": "member" })),
+    )
+    .await;
+
+    // SpecEarly joins BEFORE MemberLater (force strictly earlier joined_at deterministically)
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{}/join", spec_inv["code"].as_str().unwrap()),
+        Some(spec_early_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{}/join", mem_inv["code"].as_str().unwrap()),
+        Some(member_later_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE group_members SET joined_at = '2026-01-01T00:00:01Z' WHERE group_id = ?1 AND user_id = ?2",
+                rusqlite::params![g1_id, spec_early_id],
+            )?;
+            conn.execute(
+                "UPDATE group_members SET joined_at = '2026-01-05T00:00:01Z' WHERE group_id = ?1 AND user_id = ?2",
+                rusqlite::params![g1_id, member_later_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Admin1 leaves -> MemberLater MUST be promoted to admin (NOT SpecEarly!)
+    let (st, leave1) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{g1_id}/leave"),
+        Some(admin1_tok),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(leave1["group_deleted"], false);
+    assert_eq!(leave1["new_admin_user_id"], member_later_id.as_str());
+
+    let (st, g1_check) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{g1_id}"),
+        Some(spec_early_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(g1_check["my_role"], "spectator");
+
+    // 2. Spectator leaving preserves group
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{}/join", spec_inv["code"].as_str().unwrap()),
+        Some(spec2_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, spec2_leave) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{g1_id}/leave"),
+        Some(spec2_tok),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(spec2_leave["ok"], true);
+    assert_eq!(spec2_leave["group_deleted"], false);
+    assert!(spec2_leave["new_admin_user_id"].is_null());
+
+    let (st, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{g1_id}"),
+        Some(spec2_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // 3. New admin (MemberLater) kicks SpecEarly -> SpecEarly loses access immediately
+    let (st, after_kick) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/groups/{g1_id}/members/{spec_early_id}"),
+        Some(member_later_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(after_kick["members"].as_array().unwrap().len(), 1);
+
+    for path in [
+        format!("/api/groups/{g1_id}"),
+        format!("/api/groups/{g1_id}/leaderboard"),
+        format!("/api/groups/{g1_id}/leaderboard/logs"),
+    ] {
+        let (st, _) = send_json(&app, Method::GET, &path, Some(spec_early_tok), None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+
+    // 4. Sole competing admin leaving while ONLY spectators remain deletes the group
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{}/join", spec_inv["code"].as_str().unwrap()),
+        Some(spec_early_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{}/join", spec_inv["code"].as_str().unwrap()),
+        Some(spec2_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, sole_admin_leave) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{g1_id}/leave"),
+        Some(member_later_tok),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(sole_admin_leave["ok"], true);
+    assert_eq!(sole_admin_leave["group_deleted"], true);
+    assert!(sole_admin_leave["new_admin_user_id"].is_null());
+
+    // Cascaded deletion: group returns 404 for both former admin and former spectators
+    for tok in [member_later_tok, spec_early_tok, spec2_tok] {
+        let (st, _) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/groups/{g1_id}"),
+            Some(tok),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    // 5. PATCH /api/groups/{group_id}/members/{user_id}/role permissions, sole-admin 409, & log preservation
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(member_later_tok),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (_, m_sched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/schedule?date=2026-11-21",
+        Some(member_later_tok),
+        None,
+    )
+    .await;
+    let m_fajr_start = m_sched["prayers"][0]["window_start"].as_str().unwrap();
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(member_later_tok),
+        Some(json!({ "prayer_date": "2026-11-21", "prayer": "fajr", "prayed_at": m_fajr_start })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, g2) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(admin1_tok),
+        Some(json!({ "name": "Role Switch Family", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let g2_id = g2["id"].as_str().unwrap().to_string();
+
+    let (_, g2_mem_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{g2_id}/invites"),
+        Some(admin1_tok),
+        Some(json!({ "role": "member" })),
+    )
+    .await;
+    let (_, g2_spec_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{g2_id}/invites"),
+        Some(admin1_tok),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{}/join", g2_mem_inv["code"].as_str().unwrap()),
+        Some(member_later_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{}/join", g2_spec_inv["code"].as_str().unwrap()),
+        Some(spec_early_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Invalid roles -> 400
+    for bad in ["admin", "superadmin", ""] {
+        let (st, _) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/groups/{g2_id}/members/{member_later_id}/role"),
+            Some(admin1_tok),
+            Some(json!({ "role": bad })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    // Outsider -> 403
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{g2_id}/members/{member_later_id}/role"),
+        Some(outsider_tok),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Regular member cannot change another user's role -> 403
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{g2_id}/members/{spec_early_id}/role"),
+        Some(member_later_tok),
+        Some(json!({ "role": "member" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Admin targeting non-existent member -> 404
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{g2_id}/members/{outsider_id}/role"),
+        Some(admin1_tok),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // Sole admin cannot self-demote to spectator or member -> 409 Conflict
+    for role in ["spectator", "member"] {
+        let (st, _) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/groups/{g2_id}/members/{admin1_id}/role"),
+            Some(admin1_tok),
+            Some(json!({ "role": role })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+
+    // Admin switches MemberLater -> spectator: removed from leaderboard, personal logs preserved!
+    let (st, switched_to_spec) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{g2_id}/members/{member_later_id}/role"),
+        Some(admin1_tok),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let m_entry = switched_to_spec["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user_id"] == member_later_id.as_str())
+        .unwrap();
+    assert_eq!(m_entry["role"], "spectator");
+
+    let (st, lb_hidden) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{g2_id}/leaderboard?month=2026-11"),
+        Some(admin1_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(lb_hidden["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(lb_hidden["entries"][0]["user_id"], admin1_id.as_str());
+
+    // Personal prayer_logs and user_prayer_days are preserved
+    let (st, my_logs) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/logs?month=2026-11",
+        Some(member_later_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(my_logs.as_array().unwrap().len(), 1);
+    let upd_count: i64 = state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM user_prayer_days WHERE user_id = ?1 AND prayer_date = '2026-11-21'",
+                rusqlite::params![member_later_id],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(upd_count, 1);
+
+    // MemberLater self-switches spectator -> member: immediately reappears on leaderboard with score!
+    let (st, self_back) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{g2_id}/members/{member_later_id}/role"),
+        Some(member_later_tok),
+        Some(json!({ "role": "member" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(self_back["my_role"], "member");
+
+    let (st, lb_restored) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{g2_id}/leaderboard?month=2026-11"),
+        Some(member_later_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(lb_restored["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(lb_restored["entries"][0]["user_id"], member_later_id.as_str());
+    assert_eq!(lb_restored["entries"][0]["total_points"], 150);
+
+    // Multi-admin check: add a second admin -> cannot demote other admin (403), CAN self-demote to spectator (200)
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE group_members SET role = 'admin' WHERE group_id = ?1 AND user_id = ?2",
+                rusqlite::params![g2_id, member_later_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{g2_id}/members/{member_later_id}/role"),
+        Some(admin1_tok),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, admin1_stepped_down) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{g2_id}/members/{admin1_id}/role"),
+        Some(admin1_tok),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(admin1_stepped_down["my_role"], "spectator");
+}
+
+#[tokio::test]
+async fn leaderboard_today_prayer_slots_states_boundaries_timezones_unconfigured_and_privacy() {
+    use chrono::TimeZone;
+    use salawat_backend::routes::leaderboard::{
+        compute_leaderboard_at, compute_leaderboard_logs_at, LeaderboardLogsQuery,
+    };
+
+    let (state, app) = test_app_with_config(base_config());
+
+    let (_, amman_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Zeyad", "email": "zeyad-slots@example.com" })),
+    )
+    .await;
+    let amman_token = amman_auth["token"].as_str().unwrap().to_string();
+    let amman_uid = amman_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, ny_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Layla", "email": "layla-slots@example.com" })),
+    )
+    .await;
+    let ny_token = ny_auth["token"].as_str().unwrap().to_string();
+    let ny_uid = ny_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, uncfg_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Kareem", "email": "kareem-slots@example.com" })),
+    )
+    .await;
+    let uncfg_token = uncfg_auth["token"].as_str().unwrap().to_string();
+    let uncfg_uid = uncfg_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&amman_token),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&ny_token),
+        Some(json!({
+            "latitude": 40.7128,
+            "longitude": -74.0060,
+            "timezone": "America/New_York",
+            "calculation_method": "north_america",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&amman_token),
+        Some(json!({ "name": "Slots Family", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let (_, inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&amman_token),
+        Some(json!({})),
+    )
+    .await;
+    let code = inv["code"].as_str().unwrap();
+    for tok in [&ny_token, &uncfg_token] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/invites/{code}/join"),
+            Some(tok),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    // Load Amman's 2025-12-02 windows
+    let (st, amman_sched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/schedule?date=2025-12-02",
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let prayers = amman_sched["prayers"].as_array().unwrap();
+    let parse_ts = |idx: usize, field: &str| {
+        DateTime::parse_from_rfc3339(prayers[idx][field].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc)
+    };
+    let fajr_start = parse_ts(0, "window_start");
+    let fajr_end = parse_ts(0, "window_end");
+    let dhuhr_end = parse_ts(1, "window_end");
+    let asr_start = parse_ts(2, "window_start");
+    let asr_end = parse_ts(2, "window_end");
+    let maghrib_end = parse_ts(3, "window_end");
+    let isha_end = parse_ts(4, "window_end");
+
+    // 1. Exact boundary check (now == dhuhr_end == asr_start, no logs yet):
+    //    Fajr -> missed, Dhuhr -> missed, Asr -> open, Maghrib -> upcoming, Isha -> upcoming
+    assert_eq!(dhuhr_end, asr_start);
+    let lb_boundary =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-12"), asr_start).unwrap();
+    let amman_b = lb_boundary
+        .entries
+        .iter()
+        .find(|e| e.user_id == amman_uid)
+        .unwrap();
+    let slots_b = amman_b.today_prayer_slots.as_ref().unwrap();
+    assert_eq!(slots_b.len(), 5);
+    assert_eq!(
+        slots_b
+            .iter()
+            .map(|s| (s.prayer.as_str(), s.state.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("fajr", "missed"),
+            ("dhuhr", "missed"),
+            ("asr", "open"),
+            ("maghrib", "upcoming"),
+            ("isha", "upcoming"),
+        ]
+    );
+    assert_eq!(slots_b[0].window_end.as_deref(), Some(fajr_end.to_rfc3339().as_str()));
+    assert_eq!(slots_b[1].window_end.as_deref(), Some(dhuhr_end.to_rfc3339().as_str()));
+    assert_eq!(slots_b[2].window_end.as_deref(), Some(asr_end.to_rfc3339().as_str()));
+    assert_eq!(slots_b[3].window_end.as_deref(), Some(maghrib_end.to_rfc3339().as_str()));
+    assert_eq!(slots_b[4].window_end.as_deref(), Some(isha_end.to_rfc3339().as_str()));
+
+    // Unconfigured member has today_prayer_slots == None (omitted from JSON)
+    let uncfg_b = lb_boundary
+        .entries
+        .iter()
+        .find(|e| e.user_id == uncfg_uid)
+        .unwrap();
+    assert!(uncfg_b.today_prayer_slots.is_none());
+    let uncfg_json = serde_json::to_value(uncfg_b).unwrap();
+    assert!(uncfg_json.get("today_prayer_slots").is_none());
+
+    // 2. Log mixed states on 2025-12-02 for Amman:
+    //    - Fajr: on-time
+    //    - Dhuhr: late same-day (+10m after dhuhr_end, before isha_end)
+    //    - Asr: NOT logged (will be "open" during Asr window!)
+    //    - Maghrib: NOT logged (will be "upcoming" during Asr window!)
+    //    - Isha: logged later-day (+10m after isha_end -> timing_status = later_day)
+    for (prayer, dt) in [
+        ("fajr", fajr_start + Duration::minutes(5)),
+        ("dhuhr", dhuhr_end + Duration::minutes(10)),
+        ("isha", isha_end + Duration::minutes(10)),
+    ] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            "/api/me/logs",
+            Some(&amman_token),
+            Some(json!({
+                "prayer_date": "2025-12-02",
+                "prayer": prayer,
+                "prayed_at": dt.to_rfc3339()
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    let during_asr = asr_start + Duration::minutes(15);
+    let lb_mixed =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-12"), during_asr).unwrap();
+    let amman_m = lb_mixed
+        .entries
+        .iter()
+        .find(|e| e.user_id == amman_uid)
+        .unwrap();
+    let slots_m = amman_m.today_prayer_slots.as_ref().unwrap();
+    assert_eq!(
+        slots_m
+            .iter()
+            .map(|s| (s.prayer.as_str(), s.state.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("fajr", "on_time"),
+            ("dhuhr", "late"),
+            ("asr", "open"),
+            ("maghrib", "upcoming"),
+            ("isha", "later_day"),
+        ]
+    );
+
+    // Ensure today_prayers still matches /leaderboard/logs byte-for-byte
+    let logs_resp = compute_leaderboard_logs_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        &LeaderboardLogsQuery {
+            month: Some("2025-12".to_string()),
+            date: Some("2025-12-02".to_string()),
+            user_id: Some(amman_uid.clone()),
+            ..Default::default()
+        },
+        during_asr,
+    )
+    .unwrap();
+    let mut expected_items = logs_resp.items;
+    expected_items.sort_by_key(|i| i.prayer);
+    assert_eq!(amman_m.today_prayers, expected_items);
+
+    // 3. Past month & month-boundary split -> today_prayer_slots is None (omitted)
+    let lb_past =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-11"), during_asr).unwrap();
+    for e in &lb_past.entries {
+        assert!(e.today_prayer_slots.is_none());
+        assert!(serde_json::to_value(e).unwrap().get("today_prayer_slots").is_none());
+    }
+
+    // At 2025-12-01 04:00 UTC: Amman is on 2025-12-01 (slots Some), NY is still on 2025-11-30 (slots None for Dec)
+    let split_now = Utc.with_ymd_and_hms(2025, 12, 1, 4, 0, 0).unwrap();
+    let lb_split =
+        compute_leaderboard_at(&state, &amman_uid, &group_id, Some("2025-12"), split_now).unwrap();
+    let amman_sp = lb_split.entries.iter().find(|e| e.user_id == amman_uid).unwrap();
+    let ny_sp = lb_split.entries.iter().find(|e| e.user_id == ny_uid).unwrap();
+    assert!(amman_sp.today_prayer_slots.is_some());
+    assert!(ny_sp.today_prayer_slots.is_none());
+
+    // 4. Privacy audit on deterministic & HTTP leaderboard payloads with today_prayer_slots
+    let (st, http_lb) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard"),
+        Some(&ny_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let forbidden = [
+        "email",
+        "latitude",
+        "longitude",
+        "calculation_method",
+        "madhab",
+        "auth_user_id",
+        "google_sub",
+    ];
+    let det_val = serde_json::to_value(&lb_mixed).unwrap();
+    for payload in [&det_val, &http_lb] {
+        assert_no_forbidden_keys(payload, &forbidden);
+        let raw = payload.to_string();
+        assert!(!raw.contains("zeyad-slots@example.com"));
+        assert!(!raw.contains("layla-slots@example.com"));
+        assert!(!raw.contains("kareem-slots@example.com"));
+    }
+}
