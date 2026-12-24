@@ -264,8 +264,11 @@ object PrayerRowWidgetUpdater {
 
         appWidgetManager.updateAppWidget(appWidgetId, views)
 
-        model.nextRefreshAtMillis?.let { nextAt ->
+        val nextAt = model.nextRefreshAtMillis
+        if (nextAt != null) {
             scheduleRefreshAlarm(appContext, nextAt)
+        } else {
+            cancelRefreshAlarm(appContext)
         }
         return model.needsNetworkRefresh
     }

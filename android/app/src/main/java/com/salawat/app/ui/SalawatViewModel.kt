@@ -1079,7 +1079,19 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 store.clearAuth()
                 PrayerRowWidgetUpdater.updateAll(getApplication())
                 DayLandscapeWidgetUpdater.updateAll(getApplication())
-                _uiState.update { it.copy(isLoading = false, currentUser = null) }
+                val pendingCode = store.pendingInviteCode?.takeIf { it.isNotBlank() }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        currentUser = null,
+                        isPureSpectator = false,
+                        activeTab = MainTab.TODAY,
+                        pendingInviteCode = pendingCode
+                    )
+                }
+                if (pendingCode != null) {
+                    fetchInvitePreview(pendingCode)
+                }
             } else {
                 // Transient server/refresh outage: never clear stored credentials.
                 val msg = e.message ?: "Failed to load session"

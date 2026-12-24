@@ -53,6 +53,7 @@ import com.salawat.app.data.TimeFormatMode
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.AppSettingsDialog
 import com.salawat.app.ui.theme.LocalSalawatExtendedColors
+import com.salawat.app.util.formatInviteInvalidReason
 
 @Composable
 fun SignInScreen(
@@ -149,7 +150,7 @@ fun SignInScreen(
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Text(
-                                text = preview.reason ?: "This invite link has expired or reached its limit.",
+                                text = formatInviteInvalidReason(preview.reason),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )

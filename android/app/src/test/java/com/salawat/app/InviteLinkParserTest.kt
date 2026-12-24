@@ -2,6 +2,7 @@ package com.salawat.app
 
 import com.salawat.app.data.GroupRole
 import com.salawat.app.util.InviteLinkParser
+import com.salawat.app.util.formatInviteInvalidReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -53,5 +54,29 @@ class InviteLinkParserTest {
         // Admin or invalid role hints are safely ignored
         val adminHint = InviteLinkParser.parse("salawat://join?code=abcd1234&role=admin")
         assertNull(adminHint?.roleHint)
+    }
+
+    @Test
+    fun formatsBackendInviteInvalidReasonsIntoFriendlyCopy() {
+        assertEquals(
+            "This invite link has expired. Ask the group admin to generate a new one.",
+            formatInviteInvalidReason("expired")
+        )
+        assertEquals(
+            "This invite link was revoked by the group admin.",
+            formatInviteInvalidReason("REVOKED")
+        )
+        assertEquals(
+            "This invite link has reached its maximum number of uses.",
+            formatInviteInvalidReason("max_uses")
+        )
+        assertEquals(
+            "This invite link is no longer active.",
+            formatInviteInvalidReason(null)
+        )
+        assertEquals(
+            "This invite link is no longer active.",
+            formatInviteInvalidReason("unknown_reason")
+        )
     }
 }

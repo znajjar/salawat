@@ -100,3 +100,10 @@ object InviteLinkParser {
     private fun decode(s: String): String =
         URLDecoder.decode(s, StandardCharsets.UTF_8.name())
 }
+
+fun formatInviteInvalidReason(reason: String?): String = when (reason?.trim()?.lowercase()) {
+    "expired" -> "This invite link has expired. Ask the group admin to generate a new one."
+    "revoked" -> "This invite link was revoked by the group admin."
+    "max_uses" -> "This invite link has reached its maximum number of uses."
+    else -> "This invite link is no longer active."
+}
