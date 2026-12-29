@@ -1,15 +1,8 @@
 package com.salawat.app.ui.screens
 
-import android.provider.Settings
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,21 +63,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -99,7 +84,6 @@ import com.salawat.app.data.GroupPrayerLogItem
 import com.salawat.app.data.GroupSummary
 import com.salawat.app.data.LeaderboardEntry
 import com.salawat.app.data.PrayerName
-import com.salawat.app.data.TimingStatus
 import com.salawat.app.data.TodayPrayerSlot
 import com.salawat.app.data.formatMultiplierPct
 import com.salawat.app.data.formatZoneSummary
@@ -115,8 +99,6 @@ import com.salawat.app.util.canStepLeaderboardNextDay
 import com.salawat.app.util.canStepLeaderboardNextMonth
 import com.salawat.app.util.computeLeaderMargin
 import com.salawat.app.util.computeOnTimePercentage
-import com.salawat.app.util.computeTodayMatrixProgress
-import com.salawat.app.util.formatCompletedMonthPointsHeader
 import com.salawat.app.util.formatGroupRoleLabel
 import com.salawat.app.util.formatLeaderboardBarDate
 import com.salawat.app.util.formatLeaderboardEyebrowDate
@@ -127,10 +109,7 @@ import com.salawat.app.util.formatLeaderMarginLabel
 import com.salawat.app.util.formatMatrixPrayerLabel
 import com.salawat.app.util.formatMatrixTileStatusLine
 import com.salawat.app.util.formatMatrixTileTimeLine
-import com.salawat.app.util.formatShortTimezoneLabel
-import com.salawat.app.util.formatTodayContextChip
 import com.salawat.app.util.hasTodayPrayerSlots
-import com.salawat.app.util.isDifferentTimezone
 import com.salawat.app.util.isGoldLeaderEntry
 import com.salawat.app.util.parseIsoLocalDateOrNull
 import com.salawat.app.util.resolveLeaderboardStripMode
@@ -142,7 +121,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.abs
 
 @Composable
 fun LeaderboardScreen(
@@ -376,9 +354,6 @@ private fun ActiveGroupLeaderboardContent(
     val groupTodayDate = remember(now, groupZoneId) {
         now.atZone(groupZoneId).toLocalDate()
     }
-    val viewerTodayDate = remember(now, viewerZoneId) {
-        now.atZone(viewerZoneId).toLocalDate()
-    }
     val effectiveSelectedDate = remember(state.selectedLeaderboardDate, groupTodayDate) {
         if (state.selectedLeaderboardDate.isAfter(groupTodayDate)) {
             groupTodayDate
@@ -572,9 +547,6 @@ private fun ActiveGroupLeaderboardContent(
                         isHistoricalSnapshot = isHistoricalSnapshot
                     )
                 }
-                val completedMonthHeader = remember(lb.month, state.selectedMonth) {
-                    formatCompletedMonthPointsHeader(lb.month, state.selectedMonth)
-                }
                 lb.entries.forEach { entry ->
                     val isGoldLeader = isGoldLeaderEntry(lb.winnerUserId, entry.userId)
                     val leadMargin = if (isGoldLeader) {
@@ -594,12 +566,8 @@ private fun ActiveGroupLeaderboardContent(
                         isMonthComplete = isMonthComplete,
                         isHistoricalSnapshot = isHistoricalSnapshot,
                         snapshotDate = effectiveAsOfDate,
-                        groupTodayDate = groupTodayDate,
                         leadMargin = leadMargin,
                         stripMode = stripMode,
-                        completedMonthHeader = completedMonthHeader,
-                        viewerTimezone = effectiveViewerTimezone,
-                        viewerTodayDate = viewerTodayDate,
                         fallbackZoneId = groupZoneId,
                         use24Hour = use24Hour,
                         onSelectLog = { logItem -> selectedLog = logItem }
@@ -814,7 +782,7 @@ private fun FloatingLeaderboardDateBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -842,10 +810,23 @@ private fun FloatingLeaderboardDateBar(
                 onClick = onPreviousDay
             )
 
-            // Center: Date + live/latest/final status row
+            // Center: Date + live/latest/final status row (fixed subline height keeps bar identical across all states)
+            val sublineTextStyle = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp)
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .then(
+                        if (!isViewingToday) {
+                            Modifier.clickable(
+                                role = Role.Button,
+                                onClickLabel = "Jump to latest",
+                                onClick = onJumpToLatest
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(horizontal = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -861,6 +842,7 @@ private fun FloatingLeaderboardDateBar(
                 )
                 if (isViewingToday) {
                     Row(
+                        modifier = Modifier.height(22.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -872,7 +854,7 @@ private fun FloatingLeaderboardDateBar(
                         )
                         Text(
                             text = "Today \u00B7 Live",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = sublineTextStyle,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -881,6 +863,7 @@ private fun FloatingLeaderboardDateBar(
                     }
                 } else {
                     Row(
+                        modifier = Modifier.height(22.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -891,8 +874,8 @@ private fun FloatingLeaderboardDateBar(
                             ) {
                                 Text(
                                     text = "Final",
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    style = sublineTextStyle,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     maxLines = 1,
@@ -901,7 +884,6 @@ private fun FloatingLeaderboardDateBar(
                             }
                         }
                         Surface(
-                            onClick = onJumpToLatest,
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(999.dp)
                         ) {
@@ -918,7 +900,7 @@ private fun FloatingLeaderboardDateBar(
                                 )
                                 Text(
                                     text = "Latest",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = sublineTextStyle,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
@@ -968,27 +950,28 @@ private fun DateBarChevronButton(
     iconTint: Color,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
+    val buttonShape = RoundedCornerShape(16.dp)
+    Box(
         modifier = Modifier
             .width(width)
-            .height(42.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor)
+            .height(42.dp)
+            .clip(buttonShape)
+            .background(bgColor, buttonShape)
+            .border(1.dp, borderColor, buttonShape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = contentDescription,
-                tint = iconTint,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
@@ -1418,12 +1401,8 @@ private fun LeaderboardMemberCard(
     isMonthComplete: Boolean,
     isHistoricalSnapshot: Boolean,
     snapshotDate: LocalDate,
-    groupTodayDate: LocalDate,
     leadMargin: Int?,
     stripMode: LeaderboardStripMode,
-    completedMonthHeader: String,
-    viewerTimezone: String,
-    viewerTodayDate: LocalDate,
     fallbackZoneId: ZoneId,
     use24Hour: Boolean,
     onSelectLog: (GroupPrayerLogItem) -> Unit
@@ -1432,32 +1411,6 @@ private fun LeaderboardMemberCard(
     val cardShape = RoundedCornerShape(12.dp)
     val isMultiplierBoosted = entry.weeklyMultiplierPct > 100
     val abbreviatePrayers = LocalDensity.current.fontScale > 1.15f
-
-    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var avatarCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var avatarCenterInCard by remember { mutableStateOf<Offset?>(null) }
-
-    fun updateAvatarCenter(root: LayoutCoordinates?, avatar: LayoutCoordinates?) {
-        if (root == null || !root.isAttached || avatar == null || !avatar.isAttached) return
-        val topLeft = root.localPositionOf(avatar, Offset.Zero)
-        val next = Offset(
-            x = topLeft.x + avatar.size.width / 2f,
-            y = topLeft.y + avatar.size.height / 2f
-        )
-        val prev = avatarCenterInCard
-        if (prev == null || abs(prev.x - next.x) > 0.5f || abs(prev.y - next.y) > 0.5f) {
-            avatarCenterInCard = next
-        }
-    }
-
-    val shineModifier = if (isGoldLeader) {
-        rememberLeaderSatinShineModifier(
-            avatarCenterInCard = avatarCenterInCard,
-            isDark = extended.isDark
-        )
-    } else {
-        Modifier
-    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1480,230 +1433,184 @@ private fun LeaderboardMemberCard(
             }
         )
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(cardShape)
-                .then(
-                    if (isGoldLeader) {
-                        Modifier.onGloballyPositioned { coords ->
-                            cardCoords = coords
-                            updateAvatarCenter(coords, avatarCoords)
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
-                .then(shineModifier)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (isGoldLeader) {
-                    LeaderCardEyebrow(
-                        isMonthComplete = isMonthComplete,
-                        isHistoricalSnapshot = isHistoricalSnapshot,
-                        snapshotDate = snapshotDate,
-                        leadMargin = leadMargin
-                    )
-                }
+            if (isGoldLeader) {
+                LeaderCardEyebrow(
+                    isMonthComplete = isMonthComplete,
+                    isHistoricalSnapshot = isHistoricalSnapshot,
+                    snapshotDate = snapshotDate,
+                    leadMargin = leadMargin
+                )
+            }
 
-                // Top monthly standing row (no You pill, no You highlight, single-line name row)
+            // Top monthly standing row (flat, single-line name + streak pill)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
+                    RankBadge(
+                        rank = entry.rank,
+                        isGoldLeader = isGoldLeader,
+                        isMonthComplete = isMonthComplete
+                    )
+                    UserAvatar(
+                        displayName = entry.displayName,
+                        avatarUrl = entry.avatarUrl,
+                        size = 40.dp,
+                        borderColor = if (isGoldLeader) MaterialTheme.colorScheme.secondary else null,
+                        borderWidth = if (isGoldLeader) 2.25.dp else 1.5.dp
+                    )
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        RankBadge(
-                            rank = entry.rank,
-                            isGoldLeader = isGoldLeader,
-                            isMonthComplete = isMonthComplete
-                        )
-                        UserAvatar(
-                            displayName = entry.displayName,
-                            avatarUrl = entry.avatarUrl,
-                            size = 40.dp,
-                            borderColor = if (isGoldLeader) MaterialTheme.colorScheme.secondary else null,
-                            borderWidth = if (isGoldLeader) 2.25.dp else 1.5.dp,
-                            modifier = if (isGoldLeader) {
-                                Modifier.onGloballyPositioned { coords ->
-                                    avatarCoords = coords
-                                    updateAvatarCenter(cardCoords, coords)
-                                }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = entry.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                StreakInlineBadge(
-                                    activeStreak = entry.activeStreak,
-                                    streakStatus = entry.streakStatus,
-                                    isGoldLeader = isGoldLeader
-                                )
-                            }
-                            Text(
-                                text = "${entry.prayersLogged} logged \u00B7 ${entry.onTimeCount} on-time \u00B7 ${entry.lateCount} late",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isGoldLeader) {
-                                    extended.goldMutedInk
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "${formatLeaderboardPoints(entry.totalPoints)} pts",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFeatureSettings = "tnum"
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = if (isGoldLeader) {
-                                extended.goldPointsInk
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
+                            text = entry.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            softWrap = false
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        MultiplierBadge(
-                            multiplierPct = entry.weeklyMultiplierPct,
-                            isBoosted = isMultiplierBoosted,
+                        StreakInlineBadge(
+                            activeStreak = entry.activeStreak,
+                            streakStatus = entry.streakStatus,
                             isGoldLeader = isGoldLeader
                         )
                     }
                 }
 
-                // Monthly 5/5 completion bonus stays in the monthly section ABOVE the hairline divider
-                if (entry.dayCompletionBonusPoints > 0) {
-                    val bonusLabel = formatLeaderboardPoints(entry.dayCompletionBonusPoints)
-                    val bonusA11y = "${entry.completedDaysCount} completed 5/5 days (+$bonusLabel pts)"
-                    Surface(
-                        modifier = Modifier.semantics { contentDescription = bonusA11y },
-                        color = if (isGoldLeader) {
-                            extended.goldStreakActiveBg
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isGoldLeader) {
-                                extended.goldStreakActiveBorder
-                            } else {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                            }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "${formatLeaderboardPoints(entry.totalPoints)} pts",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFeatureSettings = "tnum"
                         ),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text(
-                            text = "\u2605 +$bonusLabel bonus",
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFeatureSettings = "tnum"
-                            ),
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isGoldLeader) {
-                                extended.goldStreakActiveInk
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            },
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                        fontWeight = FontWeight.Bold,
+                        color = if (isGoldLeader) {
+                            extended.goldPointsInk
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    MultiplierBadge(
+                        multiplierPct = entry.weeklyMultiplierPct,
+                        isBoosted = isMultiplierBoosted,
+                        isGoldLeader = isGoldLeader
+                    )
+                }
+            }
+
+            // Monthly 5/5 completion bonus stays in the monthly section ABOVE the hairline divider
+            if (entry.dayCompletionBonusPoints > 0) {
+                val bonusLabel = formatLeaderboardPoints(entry.dayCompletionBonusPoints)
+                val bonusA11y = "${entry.completedDaysCount} completed 5/5 days (+$bonusLabel pts)"
+                Surface(
+                    modifier = Modifier.semantics { contentDescription = bonusA11y },
+                    color = if (isGoldLeader) {
+                        extended.goldStreakActiveBg
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isGoldLeader) {
+                            extended.goldStreakActiveBorder
+                        } else {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                        }
+                    ),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "\u2605 +$bonusLabel bonus",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isGoldLeader) {
+                            extended.goldStreakActiveInk
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            when (stripMode) {
+                LeaderboardStripMode.TODAY_MATRIX -> {
+                    HorizontalDivider(
+                        color = if (isGoldLeader) {
+                            extended.goldDivider
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        }
+                    )
+                    TodayPrayerMatrixStrip(
+                        entry = entry,
+                        isGoldLeader = isGoldLeader,
+                        fallbackZoneId = fallbackZoneId,
+                        use24Hour = use24Hour,
+                        abbreviatePrayers = abbreviatePrayers,
+                        onSelectLog = onSelectLog
+                    )
                 }
 
-                when (stripMode) {
-                    LeaderboardStripMode.TODAY_MATRIX -> {
-                        HorizontalDivider(
-                            color = if (isGoldLeader) {
-                                extended.goldDivider
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            }
-                        )
-                        TodayPrayerMatrixStrip(
-                            entry = entry,
-                            isGoldLeader = isGoldLeader,
-                            isHistoricalSnapshot = isHistoricalSnapshot,
-                            snapshotDate = snapshotDate,
-                            groupTodayDate = groupTodayDate,
-                            viewerTimezone = viewerTimezone,
-                            viewerTodayDate = viewerTodayDate,
-                            fallbackZoneId = fallbackZoneId,
-                            use24Hour = use24Hour,
-                            abbreviatePrayers = abbreviatePrayers,
-                            onSelectLog = onSelectLog
-                        )
-                    }
-
-                    LeaderboardStripMode.UNCONFIGURED_LOCATION -> {
-                        HorizontalDivider(
-                            color = if (isGoldLeader) {
-                                extended.goldDivider
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            }
-                        )
-                        Text(
-                            text = "Prayer location not configured",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isGoldLeader) {
-                                extended.goldMutedInk
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-
-                    LeaderboardStripMode.COMPLETED_MONTH_POINTS -> {
-                        HorizontalDivider(
-                            color = if (isGoldLeader) {
-                                extended.goldDivider
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            }
-                        )
-                        CompletedMonthPointsStrip(
-                            entry = entry,
-                            monthPointsHeader = completedMonthHeader,
-                            isGoldLeader = isGoldLeader,
-                            abbreviatePrayers = abbreviatePrayers
-                        )
-                    }
-
-                    LeaderboardStripMode.NONE -> Unit
+                LeaderboardStripMode.UNCONFIGURED_LOCATION -> {
+                    HorizontalDivider(
+                        color = if (isGoldLeader) {
+                            extended.goldDivider
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        }
+                    )
+                    Text(
+                        text = "Prayer location not configured",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isGoldLeader) {
+                            extended.goldMutedInk
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
                 }
+
+                LeaderboardStripMode.COMPLETED_MONTH_POINTS -> {
+                    HorizontalDivider(
+                        color = if (isGoldLeader) {
+                            extended.goldDivider
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        }
+                    )
+                    CompletedMonthPointsStrip(
+                        entry = entry,
+                        isGoldLeader = isGoldLeader,
+                        abbreviatePrayers = abbreviatePrayers
+                    )
+                }
+
+                LeaderboardStripMode.NONE -> Unit
             }
         }
     }
@@ -1974,17 +1881,11 @@ private fun LegendSwatchItem(
 private fun TodayPrayerMatrixStrip(
     entry: LeaderboardEntry,
     isGoldLeader: Boolean,
-    isHistoricalSnapshot: Boolean,
-    snapshotDate: LocalDate,
-    groupTodayDate: LocalDate,
-    viewerTimezone: String,
-    viewerTodayDate: LocalDate,
     fallbackZoneId: ZoneId,
     use24Hour: Boolean,
     abbreviatePrayers: Boolean,
     onSelectLog: (GroupPrayerLogItem) -> Unit
 ) {
-    val extended = LocalSalawatExtendedColors.current
     val memberZoneId = remember(entry.memberTimezone, fallbackZoneId) {
         safeZoneIdOrDefault(entry.memberTimezone, fallbackZoneId)
     }
@@ -1994,166 +1895,31 @@ private fun TodayPrayerMatrixStrip(
     val slotsByName = remember(entry.todayPrayerSlots) {
         entry.todayPrayerSlots.associateBy { it.prayer }
     }
-    val progress = remember(entry.todayPrayers) {
-        computeTodayMatrixProgress(entry.todayPrayers)
-    }
-    val stripHeaderLabel = remember(isHistoricalSnapshot, entry.todayPrayerDate, snapshotDate, groupTodayDate) {
-        if (isHistoricalSnapshot) {
-            val targetDate = parseIsoLocalDateOrNull(entry.todayPrayerDate) ?: snapshotDate
-            formatLeaderboardBarDate(targetDate, groupTodayDate)
-        } else {
-            "Today"
-        }
-    }
-    val contextChip = remember(
-        isHistoricalSnapshot,
-        entry.memberTimezone,
-        viewerTimezone,
-        entry.todayPrayerDate,
-        viewerTodayDate
+
+    // 5-column equal-width Daily Prayer Matrix
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        if (isHistoricalSnapshot) {
-            if (isDifferentTimezone(entry.memberTimezone, viewerTimezone) && !entry.memberTimezone.isNullOrBlank()) {
-                formatShortTimezoneLabel(entry.memberTimezone).takeIf { it.isNotEmpty() }
-            } else {
-                null
-            }
-        } else {
-            formatTodayContextChip(
-                memberTimezone = entry.memberTimezone,
-                viewerTimezone = viewerTimezone,
-                todayPrayerDate = entry.todayPrayerDate,
-                viewerLocalDate = viewerTodayDate
+        PrayerName.entries.forEach { prayer ->
+            val log = prayersByName[prayer]
+            val slot = slotsByName[prayer]
+            DailyMatrixTile(
+                memberName = entry.displayName,
+                prayer = prayer,
+                log = log,
+                slot = slot,
+                isGoldLeader = isGoldLeader,
+                memberZoneId = memberZoneId,
+                use24Hour = use24Hour,
+                abbreviate = abbreviatePrayers,
+                onClick = if (log != null) {
+                    { onSelectLog(log) }
+                } else {
+                    null
+                },
+                modifier = Modifier.weight(1f)
             )
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Micro-header: Today or Historical Date [+ conditional tz/cross-date chip] | X/5 or ★ 5/5
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stripHeaderLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isGoldLeader) {
-                        extended.goldMutedInk
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    softWrap = false
-                )
-                if (contextChip != null) {
-                    Surface(
-                        color = if (isGoldLeader) {
-                            extended.goldChipMutedBg
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = contextChip,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp
-                            ),
-                            color = if (isGoldLeader) {
-                                extended.goldChipMutedInk
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            if (progress.allFiveOnTime) {
-                Surface(
-                    color = if (isGoldLeader) {
-                        extended.goldStreakActiveBg
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isGoldLeader) {
-                            extended.goldStreakActiveBorder
-                        } else {
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                        }
-                    ),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "\u2605 5/5",
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
-                        color = if (isGoldLeader) {
-                            extended.goldStreakActiveInk
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else {
-                Text(
-                    text = "${progress.loggedCount}/5",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isGoldLeader) {
-                        extended.goldMutedInk
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-
-        // 5-column equal-width Daily Prayer Matrix
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            PrayerName.entries.forEach { prayer ->
-                val log = prayersByName[prayer]
-                val slot = slotsByName[prayer]
-                DailyMatrixTile(
-                    memberName = entry.displayName,
-                    prayer = prayer,
-                    log = log,
-                    slot = slot,
-                    isGoldLeader = isGoldLeader,
-                    memberZoneId = memberZoneId,
-                    use24Hour = use24Hour,
-                    abbreviate = abbreviatePrayers,
-                    onClick = if (log != null) {
-                        { onSelectLog(log) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
         }
     }
 }
@@ -2250,7 +2016,7 @@ private fun DailyMatrixTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
+                .heightIn(min = 44.dp)
                 .padding(horizontal = 3.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
@@ -2280,40 +2046,31 @@ private fun DailyMatrixTile(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )
-            Text(
-                text = if (timeLine.isNotEmpty()) timeLine else " ",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 9.5.sp,
-                    lineHeight = 12.sp,
-                    fontFeatureSettings = "tnum"
-                ),
-                fontWeight = FontWeight.Medium,
-                color = textColor.copy(alpha = if (isDashed) 0.55f else 0.85f),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                textAlign = TextAlign.Center
-            )
         }
     }
 
     if (onClick != null) {
-        Surface(
-            onClick = onClick,
-            modifier = modifier.semantics { contentDescription = tileDescription },
-            shape = tileShape,
-            color = bgColor,
-            border = BorderStroke(borderWidth, borderColor)
+        Box(
+            modifier = modifier
+                .clip(tileShape)
+                .background(bgColor, tileShape)
+                .border(borderWidth, borderColor, tileShape)
+                .clickable(
+                    role = Role.Button,
+                    onClick = onClick
+                )
+                .semantics { contentDescription = tileDescription }
         ) {
             tileContent()
         }
     } else if (!isDashed) {
         // Non-interactive solid state (Open Now / Missed)
-        Surface(
-            modifier = modifier.semantics { contentDescription = tileDescription },
-            shape = tileShape,
-            color = bgColor,
-            border = BorderStroke(borderWidth, borderColor)
+        Box(
+            modifier = modifier
+                .clip(tileShape)
+                .background(bgColor, tileShape)
+                .border(borderWidth, borderColor, tileShape)
+                .semantics { contentDescription = tileDescription }
         ) {
             tileContent()
         }
@@ -2354,318 +2111,80 @@ private fun DailyMatrixTile(
 @Composable
 private fun CompletedMonthPointsStrip(
     entry: LeaderboardEntry,
-    monthPointsHeader: String,
     isGoldLeader: Boolean,
     abbreviatePrayers: Boolean
 ) {
     val extended = LocalSalawatExtendedColors.current
-    val onTimePct = remember(entry.onTimeCount, entry.prayersLogged) {
-        computeOnTimePercentage(entry.onTimeCount, entry.prayersLogged)
-    }
-    val headerInk = if (isGoldLeader) {
-        extended.goldMutedInk
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = monthPointsHeader,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = headerInk,
-                maxLines = 1,
-                softWrap = false
-            )
-            Text(
-                text = "$onTimePct% on-time",
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.SemiBold,
-                color = headerInk,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            PrayerName.entries.forEach { prayer ->
-                val pts = entry.perPrayerPoints[prayer] ?: 0
-                val formattedPts = formatLeaderboardPoints(pts)
-                val tileBg = if (isGoldLeader) {
-                    extended.goldPastTileBg
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                }
-                val tileBorder = if (isGoldLeader) {
-                    extended.goldPastTileBorder
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                }
-                val tileInk = if (isGoldLeader) {
-                    extended.goldPastTileInk
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                }
-                val tileMuted = if (isGoldLeader) {
-                    extended.goldMutedInk
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics {
-                            contentDescription = "${prayer.label}: $formattedPts points"
-                        },
-                    shape = RoundedCornerShape(8.dp),
-                    color = tileBg,
-                    border = BorderStroke(1.dp, tileBorder)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .padding(horizontal = 3.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
-                    ) {
-                        Text(
-                            text = formatMatrixPrayerLabel(prayer, abbreviatePrayers),
-                            fontSize = 10.5.sp,
-                            lineHeight = 13.sp,
-                            letterSpacing = (-0.2).sp,
-                            fontWeight = FontWeight.Bold,
-                            color = tileInk,
-                            maxLines = 1,
-                            softWrap = false,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = formattedPts,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = tileInk,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "pts",
-                            fontSize = 9.5.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = tileMuted,
-                            maxLines = 1,
-                            softWrap = false,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun rememberIsReducedMotion(): Boolean {
-    if (LocalInspectionMode.current) return true
-    val context = LocalContext.current
-    return remember(context) {
-        try {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            ) == 0f
-        } catch (_: Exception) {
-            false
-        }
-    }
-}
-
-/**
- * Refined 2-layer metallic-satin ambient radiance painted behind the `#1` leader card content,
- * anchored dynamically to the leader's avatar center:
- * - Layer 1: Wide serene breathing radial golden glow (~6.5s).
- * - Layer 2: Slowly rotating (~20s) broad asymmetric champagne-gold sweep masked radially via
- *   `BlendMode.DstIn` inside an offscreen layer so it feathers cleanly to 0 with zero hard edge.
- * When animator duration scale is 0 (or in preview), paints only the calm static radial glow.
- */
-@Composable
-private fun rememberLeaderSatinShineModifier(
-    avatarCenterInCard: Offset?,
-    isDark: Boolean
-): Modifier {
-    val reducedMotion = rememberIsReducedMotion()
-    if (reducedMotion) {
-        return Modifier.drawBehind {
-            if (size.width <= 0f || size.height <= 0f) return@drawBehind
-            val center = avatarCenterInCard ?: Offset(72.dp.toPx(), 58.dp.toPx())
-            val radius = (maxOf(size.width, size.height) * 0.86f).coerceAtLeast(1f)
-            val stops = if (isDark) {
-                arrayOf(
-                    0.00f to Color(0xFFF4C868).copy(alpha = 0.22f),
-                    0.40f to Color(0xFFE9BA58).copy(alpha = 0.10f),
-                    0.76f to Color(0xFFD49C2F).copy(alpha = 0.03f),
-                    1.00f to Color.Transparent
-                )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        PrayerName.entries.forEach { prayer ->
+            val pts = entry.perPrayerPoints[prayer] ?: 0
+            val formattedPts = formatLeaderboardPoints(pts)
+            val tileShape = RoundedCornerShape(8.dp)
+            val tileBg = if (isGoldLeader) {
+                extended.goldPastTileBg
             } else {
-                arrayOf(
-                    0.00f to Color(0xFFFFFDF0).copy(alpha = 0.68f),
-                    0.38f to Color(0xFFE8B234).copy(alpha = 0.16f),
-                    0.76f to Color(0xFFDCA435).copy(alpha = 0.06f),
-                    1.00f to Color.Transparent
-                )
+                MaterialTheme.colorScheme.surfaceContainerLow
             }
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = stops,
-                    center = center,
-                    radius = radius
-                )
-            )
-        }
-    }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "leaderCardSatinShine")
-    val glowPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowPhase"
-    )
-    val rayAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 20000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rayAngle"
-    )
-
-    val layerPaint = remember { Paint() }
-    val sweepStops = remember(isDark) {
-        if (isDark) {
-            val strong = Color(0xFFFFE4A0).copy(alpha = 0.14f)
-            val soft = Color(0xFFE9BA58).copy(alpha = 0.09f)
-            arrayOf(
-                0.00f to Color.Transparent,
-                0.07f to Color.Transparent,
-                0.18f to strong,
-                0.31f to Color.Transparent,
-                0.46f to Color.Transparent,
-                0.57f to soft,
-                0.68f to Color.Transparent,
-                0.78f to Color.Transparent,
-                0.88f to strong.copy(alpha = 0.11f),
-                0.98f to Color.Transparent,
-                1.00f to Color.Transparent
-            )
-        } else {
-            val bright = Color(0xFFFFFDF2).copy(alpha = 0.42f)
-            val warm = Color(0xFFE8B43C).copy(alpha = 0.18f)
-            arrayOf(
-                0.00f to Color.Transparent,
-                0.07f to Color.Transparent,
-                0.18f to bright,
-                0.31f to Color.Transparent,
-                0.45f to Color.Transparent,
-                0.57f to warm,
-                0.69f to Color.Transparent,
-                0.78f to Color.Transparent,
-                0.88f to bright.copy(alpha = 0.30f),
-                0.98f to Color.Transparent,
-                1.00f to Color.Transparent
-            )
-        }
-    }
-    val maskStops = remember {
-        arrayOf(
-            0.00f to Color.Black,
-            0.44f to Color.Black.copy(alpha = 0.65f),
-            0.76f to Color.Black.copy(alpha = 0.22f),
-            0.94f to Color.Transparent,
-            1.00f to Color.Transparent
-        )
-    }
-
-    return Modifier.drawBehind {
-        if (size.width <= 0f || size.height <= 0f) return@drawBehind
-        val center = avatarCenterInCard ?: Offset(72.dp.toPx(), 58.dp.toPx())
-        val baseSpan = maxOf(size.width, size.height) * 0.88f
-
-        // Layer 1: Wide serene breathing radial warmth
-        val breatheScale = 0.97f + 0.07f * glowPhase
-        val breatheAlpha = 0.90f + 0.16f * glowPhase
-        val glowRadius = (baseSpan * breatheScale).coerceAtLeast(1f)
-        val glowStops = if (isDark) {
-            arrayOf(
-                0.00f to Color(0xFFF4C868).copy(alpha = (0.24f * breatheAlpha).coerceAtMost(0.30f)),
-                0.38f to Color(0xFFE9BA58).copy(alpha = (0.11f * breatheAlpha).coerceAtMost(0.16f)),
-                0.74f to Color(0xFFD49C2F).copy(alpha = (0.04f * breatheAlpha).coerceAtMost(0.07f)),
-                1.00f to Color.Transparent
-            )
-        } else {
-            arrayOf(
-                0.00f to Color(0xFFFFFDF0).copy(alpha = (0.72f * breatheAlpha).coerceAtMost(0.82f)),
-                0.36f to Color(0xFFE8B234).copy(alpha = (0.18f * breatheAlpha).coerceAtMost(0.24f)),
-                0.74f to Color(0xFFDCA435).copy(alpha = (0.07f * breatheAlpha).coerceAtMost(0.11f)),
-                1.00f to Color.Transparent
-            )
-        }
-        drawRect(
-            brush = Brush.radialGradient(
-                colorStops = glowStops,
-                center = center,
-                radius = glowRadius
-            )
-        )
-
-        // Layer 2: Slowly rotating broad asymmetric satin sweep feathered with radial DstIn mask
-        val sweepRadius = (baseSpan * 0.98f).coerceAtLeast(1f)
-        val canvas = drawContext.canvas
-        canvas.saveLayer(Rect(Offset.Zero, size), layerPaint)
-        try {
-            rotate(degrees = rayAngle, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colorStops = sweepStops,
-                        center = center
-                    ),
-                    radius = sweepRadius,
-                    center = center
-                )
+            val tileBorder = if (isGoldLeader) {
+                extended.goldPastTileBorder
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
             }
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = maskStops,
-                    center = center,
-                    radius = sweepRadius
-                ),
-                topLeft = Offset.Zero,
-                size = size,
-                blendMode = BlendMode.DstIn
-            )
-        } finally {
-            canvas.restore()
+            val tileInk = if (isGoldLeader) {
+                extended.goldPastTileInk
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(tileShape)
+                    .background(tileBg, tileShape)
+                    .border(1.dp, tileBorder, tileShape)
+                    .semantics {
+                        contentDescription = "${prayer.label}: $formattedPts points"
+                    }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .padding(horizontal = 3.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                ) {
+                    Text(
+                        text = formatMatrixPrayerLabel(prayer, abbreviatePrayers),
+                        fontSize = 10.5.sp,
+                        lineHeight = 13.sp,
+                        letterSpacing = (-0.2).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = tileInk,
+                        maxLines = 1,
+                        softWrap = false,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = formattedPts,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = tileInk,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
         }
     }
 }

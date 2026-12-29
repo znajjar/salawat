@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Crown,
@@ -22,7 +22,6 @@ import {
   PRAYER_SHORT_LABELS,
   buildTodayMatrixCells,
   computeLeaderEyebrow,
-  formatMatrixTimezoneChip,
   hasTodayPrayerSlots,
   isGoldLeaderEntry,
   resolveEntryStripMode,
@@ -776,9 +775,6 @@ export const LeaderboardScreen: React.FC = () => {
                   leaderboard={leaderboard}
                   currentMonth={currentMonth}
                   groupTimezone={groupTimezone}
-                  viewerTimezone={viewerTimezone}
-                  viewerTodayDate={viewerTodayDate}
-                  effectiveAsOfDate={effectiveAsOfDate}
                   isHistoricalSnapshot={isHistoricalSnapshot}
                   asOfWeekdayShort={asOfWeekdayShort}
                   asOfShortDate={asOfShortDate}
@@ -856,9 +852,6 @@ interface LeaderboardRowProps {
   leaderboard: LeaderboardResponse;
   currentMonth: string;
   groupTimezone: string;
-  viewerTimezone: string;
-  viewerTodayDate: string;
-  effectiveAsOfDate: string;
   isHistoricalSnapshot: boolean;
   asOfWeekdayShort: string;
   asOfShortDate: string;
@@ -871,18 +864,12 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
   leaderboard,
   currentMonth,
   groupTimezone,
-  viewerTimezone,
-  viewerTodayDate,
-  effectiveAsOfDate,
   isHistoricalSnapshot,
   asOfWeekdayShort,
   asOfShortDate,
   use24Hour,
   onSelectLog,
 }) => {
-  const cardRef = useRef<HTMLElement | null>(null);
-  const avatarWrapRef = useRef<HTMLSpanElement | null>(null);
-
   const isGoldLeader = isGoldLeaderEntry(leaderboard, entry);
   const eyebrow = useMemo(
     () =>
@@ -907,63 +894,11 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
   const isMultiplierBoosted = multiplierPct > 100;
   const bonusPoints = entry.day_completion_bonus_points ?? 0;
 
-  // Dynamically anchor the 2-layer satin shine precisely on the #1 leader's avatar center
-  useLayoutEffect(() => {
-    if (!isGoldLeader) return;
-    const cardEl = cardRef.current;
-    const avatarEl = avatarWrapRef.current;
-    if (!cardEl || !avatarEl) return;
-
-    const syncShineCenter = () => {
-      const cardRect = cardEl.getBoundingClientRect();
-      const avRect = avatarEl.getBoundingClientRect();
-      if (cardRect.width <= 0 || avRect.width <= 0) return;
-      const cx = Math.round(avRect.left - cardRect.left + avRect.width / 2);
-      const cy = Math.round(avRect.top - cardRect.top + avRect.height / 2);
-      const diameter = Math.round(Math.max(cardRect.width * 1.9, 640));
-      cardEl.style.setProperty('--shine-cx', `${cx}px`);
-      cardEl.style.setProperty('--shine-cy', `${cy}px`);
-      cardEl.style.setProperty('--shine-size', `${diameter}px`);
-    };
-
-    syncShineCenter();
-    const rafId =
-      typeof requestAnimationFrame === 'function'
-        ? requestAnimationFrame(syncShineCenter)
-        : null;
-
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(syncShineCenter);
-      ro.observe(cardEl);
-      ro.observe(avatarEl);
-    }
-    window.addEventListener('resize', syncShineCenter);
-
-    return () => {
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-      }
-      ro?.disconnect();
-      window.removeEventListener('resize', syncShineCenter);
-    };
-  }, [isGoldLeader, eyebrow, stripMode, bonusPoints, entry.display_name, entry.rank]);
-
   const todayMatrix = useMemo(() => {
     if (stripMode !== 'today_matrix') return null;
     return buildTodayMatrixCells(entry, groupTimezone, use24Hour);
   }, [entry, groupTimezone, stripMode, use24Hour]);
 
-  const tzChip = useMemo(() => {
-    if (stripMode !== 'today_matrix') return null;
-    const referenceDate = isHistoricalSnapshot ? effectiveAsOfDate : viewerTodayDate;
-    return formatMatrixTimezoneChip(entry, viewerTimezone, referenceDate);
-  }, [effectiveAsOfDate, entry, isHistoricalSnapshot, stripMode, viewerTodayDate, viewerTimezone]);
-
-  const shortMonthLabel = useMemo(
-    () => formatShortMonthHeading(leaderboard.month),
-    [leaderboard.month]
-  );
   const fullMonthLabel = useMemo(
     () => formatMonthHeading(leaderboard.month),
     [leaderboard.month]
@@ -982,21 +917,8 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
 
   return (
     <article
-      ref={cardRef}
       className={`card lb-entry-card ${isGoldLeader ? 'lb-entry-first' : ''}`.trim()}
     >
-      {/* 2-Layer Card-Spanning Satin Ambient Shine (#1 Leader Only) */}
-      {isGoldLeader && (
-        <div className="card-shine-layer" aria-hidden="true">
-          <div className="card-shine-anchor">
-            <div className="card-shine-glow" />
-            <div className="card-shine-rays-mask">
-              <div className="card-shine-rays" />
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Built-in Leader / Month Winner Eyebrow (#1 Only) */}
       {eyebrow && (
         <div className="lb-first-eyebrow">
@@ -1032,10 +954,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
             {isGoldLeader && <Crown size={12} aria-hidden="true" />}#{entry.rank}
           </span>
 
-          <span
-            ref={isGoldLeader ? avatarWrapRef : undefined}
-            className={`lb-avatar-slot ${isGoldLeader ? 'lb-avatar-gold' : ''}`.trim()}
-          >
+          <span className="lb-avatar-slot">
             <UserAvatar
               displayName={entry.display_name}
               avatarUrl={entry.avatar_url}
@@ -1070,10 +989,6 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
                 </span>
               )}
             </div>
-            <div className="lb-entry-sub ss-tabular">
-              {entry.prayers_logged} logged · {entry.on_time_count} on-time · {entry.late_count}{' '}
-              late
-            </div>
             {bonusPill && (
               <div className="lb-monthly-bonus-row lb-bonus-compact">{bonusPill}</div>
             )}
@@ -1105,23 +1020,6 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
       {/* Bottom Strip: Active/Snapshot 5-Prayer Daily Matrix / Unconfigured Note / Completed Month Points */}
       {stripMode === 'today_matrix' && todayMatrix && (
         <div className="lb-matrix-section">
-          <div className="lb-matrix-head">
-            <div className="lb-matrix-context ss-tabular">
-              <span>{isHistoricalSnapshot ? asOfWeekdayShort : 'Today'}</span>
-              {tzChip && (
-                <span className="lb-matrix-tz-chip font-mono" title={tzChip.title}>
-                  {tzChip.hasGlobe && <Globe size={10} aria-hidden="true" />}
-                  <span>{tzChip.text}</span>
-                </span>
-              )}
-            </div>
-            {todayMatrix.isPerfect ? (
-              <span className="perfect-day-pill ss-tabular">★ 5/5</span>
-            ) : (
-              <span className="lb-matrix-progress ss-tabular">{todayMatrix.loggedCount}/5</span>
-            )}
-          </div>
-
           <div
             className="lb-matrix-grid"
             role="group"
@@ -1158,9 +1056,6 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
                       </span>
                     </span>
                     <span className="mcell-sub ss-tabular">{cell.subText}</span>
-                    <span className="mcell-time ss-tabular" aria-hidden={!cell.timeText}>
-                      {cell.timeText ?? '\u00A0'}
-                    </span>
                   </div>
                 );
               }
@@ -1185,7 +1080,6 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
                     </span>
                   </span>
                   <span className="mcell-sub ss-tabular">{cell.subText}</span>
-                  <span className="mcell-time ss-tabular">{cell.timeText}</span>
                 </button>
               );
             })}
@@ -1201,17 +1095,6 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
 
       {stripMode === 'monthly_points' && (
         <div className="lb-matrix-section">
-          <div className="lb-matrix-head">
-            <div className="lb-matrix-context ss-tabular">
-              <span>{shortMonthLabel} points</span>
-            </div>
-            <span className="lb-matrix-progress ss-tabular">
-              {entry.prayers_logged > 0
-                ? `${Math.round((entry.on_time_count / entry.prayers_logged) * 100)}% on-time`
-                : 'No logs'}
-            </span>
-          </div>
-
           <div
             className="lb-matrix-grid"
             role="group"
@@ -1232,7 +1115,6 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
                     </span>
                   </span>
                   <span className="mcell-sub ss-tabular">{pts.toLocaleString()}</span>
-                  <span className="mcell-time">pts</span>
                 </div>
               );
             })}
