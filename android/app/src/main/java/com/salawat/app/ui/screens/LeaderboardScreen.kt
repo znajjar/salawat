@@ -1425,7 +1425,7 @@ private fun LeaderboardMemberCard(
                 )
             }
 
-            // Top monthly standing row (flat, single-line name + streak pill)
+            // Top monthly standing row (flat, name + streak pill + inline bonus pill under name)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1446,24 +1446,58 @@ private fun LeaderboardMemberCard(
                         avatarUrl = entry.avatarUrl,
                         size = 40.dp
                     )
-                    Row(
+                    Column(
                         modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text(
-                            text = entry.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        StreakInlineBadge(
-                            activeStreak = entry.activeStreak,
-                            streakStatus = entry.streakStatus,
-                            isGoldLeader = isGoldLeader
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = entry.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            StreakInlineBadge(
+                                activeStreak = entry.activeStreak,
+                                streakStatus = entry.streakStatus,
+                                isGoldLeader = isGoldLeader
+                            )
+                        }
+                        if (entry.dayCompletionBonusPoints > 0) {
+                            val bonusLabel = formatLeaderboardPoints(entry.dayCompletionBonusPoints)
+                            val bonusA11y = "${entry.completedDaysCount} completed 5/5 days (+$bonusLabel pts)"
+                            Surface(
+                                modifier = Modifier.semantics { contentDescription = bonusA11y },
+                                color = if (isGoldLeader) {
+                                    extended.goldStreakActiveBg
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "\u2605 +$bonusLabel bonus",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isGoldLeader) {
+                                        extended.goldStreakActiveInk
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1489,37 +1523,6 @@ private fun LeaderboardMemberCard(
                         multiplierPct = entry.weeklyMultiplierPct,
                         isBoosted = isMultiplierBoosted,
                         isGoldLeader = isGoldLeader
-                    )
-                }
-            }
-
-            // Monthly 5/5 completion bonus stays in the monthly section ABOVE the hairline divider
-            if (entry.dayCompletionBonusPoints > 0) {
-                val bonusLabel = formatLeaderboardPoints(entry.dayCompletionBonusPoints)
-                val bonusA11y = "${entry.completedDaysCount} completed 5/5 days (+$bonusLabel pts)"
-                Surface(
-                    modifier = Modifier.semantics { contentDescription = bonusA11y },
-                    color = if (isGoldLeader) {
-                        extended.goldStreakActiveBg
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
-                    },
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "\u2605 +$bonusLabel bonus",
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isGoldLeader) {
-                            extended.goldStreakActiveInk
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        maxLines = 1,
-                        softWrap = false
                     )
                 }
             }
