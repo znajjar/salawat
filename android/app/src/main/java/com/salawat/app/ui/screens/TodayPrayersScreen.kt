@@ -261,7 +261,7 @@ fun TodayPrayersScreen(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(if (locationConfigured) 84.dp else 12.dp))
+            Spacer(modifier = Modifier.height(if (locationConfigured) 92.dp else 12.dp))
         }
 
         if (locationConfigured) {
@@ -320,7 +320,7 @@ private fun FloatingDaySelector(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
@@ -328,8 +328,8 @@ private fun FloatingDaySelector(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 6.dp),
+                .height(64.dp)
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

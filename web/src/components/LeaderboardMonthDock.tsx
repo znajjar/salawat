@@ -45,7 +45,7 @@ export const LeaderboardMonthDock: React.FC<LeaderboardMonthDockProps> = ({
           aria-label="Previous month"
           title="Previous month ([)"
         >
-          <ChevronLeft size={19} strokeWidth={2} aria-hidden="true" />
+          <ChevronLeft size={22} strokeWidth={2.1} aria-hidden="true" />
         </button>
 
         <div className="lb-month-center">
@@ -76,7 +76,7 @@ export const LeaderboardMonthDock: React.FC<LeaderboardMonthDockProps> = ({
           aria-label="Next month"
           title={isViewingCurrentMonth ? 'Already in current month' : 'Next month (])'}
         >
-          <ChevronRight size={19} strokeWidth={2} aria-hidden="true" />
+          <ChevronRight size={22} strokeWidth={2.1} aria-hidden="true" />
         </button>
       </nav>
     </div>

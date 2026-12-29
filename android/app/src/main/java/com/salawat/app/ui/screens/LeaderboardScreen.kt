@@ -566,7 +566,7 @@ private fun ActiveGroupLeaderboardContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(84.dp))
+            Spacer(modifier = Modifier.height(92.dp))
         }
 
         BottomFadeScrim(
@@ -753,7 +753,7 @@ private fun FloatingLeaderboardDateBar(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
@@ -761,26 +761,31 @@ private fun FloatingLeaderboardDateBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 5.dp),
+                .height(64.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Outer Left: Bare Previous month («)
-            BareMonthChevronButton(
-                iconRes = R.drawable.ic_chevrons_left,
-                contentDescription = "Previous month",
-                enabled = true,
-                onClick = onPreviousMonth
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Outer Left: Bare Previous month («)
+                BareMonthChevronButton(
+                    iconRes = R.drawable.ic_chevrons_left,
+                    contentDescription = "Previous month",
+                    enabled = true,
+                    onClick = onPreviousMonth
+                )
 
-            // Inner Left: Concentric Previous day circle (‹)
-            ConcentricDayCircleButton(
-                iconRes = R.drawable.ic_chevron_left,
-                contentDescription = "Previous day",
-                enabled = true,
-                touchWidth = 42.dp,
-                onClick = onPreviousDay
-            )
+                // Inner Left: Concentric Previous day circle (‹)
+                ConcentricDayCircleButton(
+                    iconRes = R.drawable.ic_chevron_left,
+                    contentDescription = "Previous day",
+                    enabled = true,
+                    touchWidth = 46.dp,
+                    onClick = onPreviousDay
+                )
+            }
 
             // Center: Date + live/latest/final status row (fixed subline height keeps bar identical across all states)
             val sublineTextStyle = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp)
@@ -836,7 +841,7 @@ private fun FloatingLeaderboardDateBar(
                 } else {
                     Row(
                         modifier = Modifier.height(22.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isMonthComplete) {
@@ -846,7 +851,7 @@ private fun FloatingLeaderboardDateBar(
                             ) {
                                 Text(
                                     text = "Final",
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                     style = sublineTextStyle,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -860,8 +865,8 @@ private fun FloatingLeaderboardDateBar(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -884,22 +889,27 @@ private fun FloatingLeaderboardDateBar(
                 }
             }
 
-            // Inner Right: Concentric Next day circle (›)
-            ConcentricDayCircleButton(
-                iconRes = R.drawable.ic_chevron_right,
-                contentDescription = "Next day",
-                enabled = canNextDay,
-                touchWidth = 42.dp,
-                onClick = onNextDay
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Inner Right: Concentric Next day circle (›)
+                ConcentricDayCircleButton(
+                    iconRes = R.drawable.ic_chevron_right,
+                    contentDescription = "Next day",
+                    enabled = canNextDay,
+                    touchWidth = 46.dp,
+                    onClick = onNextDay
+                )
 
-            // Outer Right: Bare Next month (»)
-            BareMonthChevronButton(
-                iconRes = R.drawable.ic_chevrons_right,
-                contentDescription = "Next month",
-                enabled = canNextMonth,
-                onClick = onNextMonth
-            )
+                // Outer Right: Bare Next month (»)
+                BareMonthChevronButton(
+                    iconRes = R.drawable.ic_chevrons_right,
+                    contentDescription = "Next month",
+                    enabled = canNextMonth,
+                    onClick = onNextMonth
+                )
+            }
         }
     }
 }
@@ -917,7 +927,7 @@ internal fun FloatingMonthSelector(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
@@ -925,8 +935,8 @@ internal fun FloatingMonthSelector(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 6.dp),
+                .height(64.dp)
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

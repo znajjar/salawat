@@ -147,7 +147,7 @@ class LeaderboardDateNavTest {
 
         assertEquals("Tue, Dec 29", formatLeaderboardBarDate(today, today))
         assertEquals("Thu, Dec 24", formatLeaderboardBarDate(LocalDate.of(2026, 12, 24), today))
-        assertEquals("Wed, Dec 31, 2025", formatLeaderboardBarDate(LocalDate.of(2025, 12, 31), today))
+        assertEquals("Dec 31, 2025", formatLeaderboardBarDate(LocalDate.of(2025, 12, 31), today))
 
         assertEquals("Dec 1", formatLeaderboardMonthRange(LocalDate.of(2026, 12, 1)))
         assertEquals("Dec 1\u201324", formatLeaderboardMonthRange(LocalDate.of(2026, 12, 24)))

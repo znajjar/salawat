@@ -6,7 +6,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val BAR_DATE_SAME_YEAR_FORMATTER = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
-private val BAR_DATE_DIFF_YEAR_FORMATTER = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US)
+private val BAR_DATE_DIFF_YEAR_FORMATTER = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 private val SHORT_MONTH_FORMATTER = DateTimeFormatter.ofPattern("MMM", Locale.US)
 private val EYEBROW_DATE_FORMATTER = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 

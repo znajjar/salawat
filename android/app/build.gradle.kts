@@ -70,8 +70,8 @@ android {
         applicationId = "com.salawat.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 30
-        versionName = "0.18.5"
+        versionCode = 31
+        versionName = "0.18.6"
 
         buildConfigField(
             "String",

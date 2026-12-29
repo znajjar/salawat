@@ -481,7 +481,7 @@ fun GroupPrayerLogScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 24.dp)
-                            .padding(bottom = 84.dp),
+                            .padding(bottom = 92.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -520,7 +520,7 @@ fun GroupPrayerLogScreen(
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 84.dp)
+                        contentPadding = PaddingValues(bottom = 92.dp)
                     ) {
                         sections.forEach { section ->
                             stickyHeader(key = "header_${filter.sort.apiKey}_${section.date}") {

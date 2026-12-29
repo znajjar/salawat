@@ -594,7 +594,7 @@ export const TodayPrayersScreen: React.FC = () => {
               aria-label="Previous day"
               title="Previous day ([)"
             >
-              <ChevronLeft size={19} strokeWidth={2} aria-hidden="true" />
+              <ChevronLeft size={22} strokeWidth={2.1} aria-hidden="true" />
             </button>
 
             <div className="date-switcher-center">
@@ -628,7 +628,7 @@ export const TodayPrayersScreen: React.FC = () => {
               aria-label="Next day"
               title="Next day (])"
             >
-              <ChevronRight size={19} strokeWidth={2} aria-hidden="true" />
+              <ChevronRight size={22} strokeWidth={2.1} aria-hidden="true" />
             </button>
           </nav>
         </div>

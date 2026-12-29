@@ -21,6 +21,17 @@ export interface LeaderboardDateDockProps {
   onJumpToLatest: () => void;
 }
 
+function formatCompactYearDate(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date(Date.UTC(y, m - 1, d, 12, 0, 0)));
+}
+
 export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
   selectedDate,
   todayDate,
@@ -33,7 +44,10 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
   const canNextMonth = canStepLeaderboardNextMonth(selectedDate, todayDate);
   const isPastDate = selectedDate < todayDate;
   const includeYear = selectedDate.slice(0, 4) !== todayDate.slice(0, 4);
-  const dateLabel = formatWeekdayShortMonthDay(selectedDate, includeYear);
+  const dateLabel = includeYear
+    ? formatCompactYearDate(selectedDate)
+    : formatWeekdayShortMonthDay(selectedDate, false);
+  const fullDateTitle = formatWeekdayShortMonthDay(selectedDate, includeYear);
 
   return (
     <div className="lb-month-dock">
@@ -46,7 +60,7 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
             aria-label="Previous month"
             title="Previous month (Shift+[)"
           >
-            <ChevronsLeft size={15.5} strokeWidth={1.85} aria-hidden="true" />
+            <ChevronsLeft size={18} strokeWidth={1.9} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -55,12 +69,14 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
             aria-label="Previous day"
             title="Previous day ([)"
           >
-            <ChevronLeft size={19} strokeWidth={2} aria-hidden="true" />
+            <ChevronLeft size={22} strokeWidth={2.1} aria-hidden="true" />
           </button>
         </div>
 
         <div className="lb-date-center">
-          <div className="lb-date-label truncate">{dateLabel}</div>
+          <div className="lb-date-label truncate" title={fullDateTitle}>
+            {dateLabel}
+          </div>
           <div className="lb-date-meta">
             {!isPastDate ? (
               <span className="lb-date-live-tag">
@@ -96,7 +112,7 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
             aria-label="Next day"
             title={canNextDay ? 'Next day (])' : 'Already on latest day'}
           >
-            <ChevronRight size={19} strokeWidth={2} aria-hidden="true" />
+            <ChevronRight size={22} strokeWidth={2.1} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -106,7 +122,7 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
             aria-label="Next month"
             title={canNextMonth ? 'Next month (Shift+])' : 'Already in current month'}
           >
-            <ChevronsRight size={15.5} strokeWidth={1.85} aria-hidden="true" />
+            <ChevronsRight size={18} strokeWidth={1.9} aria-hidden="true" />
           </button>
         </div>
       </nav>

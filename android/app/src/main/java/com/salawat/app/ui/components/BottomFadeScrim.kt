@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -23,8 +24,8 @@ import androidx.compose.ui.unit.dp
 import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 
 /**
- * Non-blocking 96dp vertical fade-to-background scrim rendered behind flat, shadowless
- * bottom floating date/month pills (12dp bottom inset + 56dp pill + 28dp soft top feather).
+ * Non-blocking 104dp vertical fade-to-background scrim rendered behind flat, shadowless
+ * bottom floating date/month pills (12dp bottom inset + 64dp pill + 28dp soft top feather).
  * Uses a plain Box with no pointer/click modifiers so scrolls and taps pass straight through.
  */
 @Composable
@@ -35,7 +36,7 @@ fun BottomFadeScrim(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(96.dp)
+            .height(104.dp)
             .background(
                 Brush.verticalGradient(
                     0.00f to bg.copy(alpha = 0f),
@@ -49,9 +50,11 @@ fun BottomFadeScrim(
 }
 
 /**
- * Option 3 primary circular stepper button (38dp circle, r = 19dp, concentric 9dp inset
- * inside the 56dp / r = 28dp floating dock pill) shared identically across Today, Leaderboard,
+ * Option 3 primary circular stepper button (46dp visual circle, r = 23dp, concentric 9dp inset
+ * inside the 64dp / r = 32dp floating dock pill) shared identically across Today, Leaderboard,
  * and Group Prayer Log bottom bars.
+ * Uses 48x48dp touch target on Today/Month bars and 46x48dp on Leaderboard (zero horizontal
+ * hit-area bleed into the 10dp gap between Month and Day buttons).
  */
 @Composable
 fun ConcentricDayCircleButton(
@@ -59,7 +62,7 @@ fun ConcentricDayCircleButton(
     contentDescription: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    touchWidth: Dp = 44.dp,
+    touchWidth: Dp = 48.dp,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalSalawatExtendedColors.current.isDark
@@ -77,7 +80,7 @@ fun ConcentricDayCircleButton(
     Box(
         modifier = modifier
             .width(touchWidth)
-            .height(44.dp)
+            .height(48.dp)
             .clip(CircleShape)
             .clickable(
                 enabled = enabled,
@@ -89,7 +92,7 @@ fun ConcentricDayCircleButton(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(46.dp)
                 .clip(CircleShape)
                 .background(circleFill),
             contentAlignment = Alignment.Center
@@ -98,7 +101,7 @@ fun ConcentricDayCircleButton(
                 painter = painterResource(iconRes),
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -106,7 +109,7 @@ fun ConcentricDayCircleButton(
 
 /**
  * Option 3 secondary bare outer month chevron button (« / ») for Leaderboard's floating pill:
- * transparent unboxed 28x42dp touch slot with subtle press ripple only on interaction.
+ * transparent unboxed 36x48dp touch slot (24dp pill ripple only on press).
  */
 @Composable
 fun BareMonthChevronButton(
@@ -125,9 +128,9 @@ fun BareMonthChevronButton(
 
     Box(
         modifier = modifier
-            .width(28.dp)
-            .height(42.dp)
-            .clip(CircleShape)
+            .width(36.dp)
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -140,7 +143,7 @@ fun BareMonthChevronButton(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
             tint = iconTint,
-            modifier = Modifier.size(15.5.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
 }
