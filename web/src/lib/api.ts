@@ -16,6 +16,7 @@ import type {
   HandoffPollResponse,
   InviteDto,
   InvitePreviewResponse,
+  LeaderboardQuery,
   LeaderboardResponse,
   LeaveGroupResponse,
   LogPrayerRequest,
@@ -301,8 +302,22 @@ export class ApiClient {
     });
   }
 
-  getLeaderboard(groupId: string, month?: string): Promise<LeaderboardResponse> {
-    const q = month ? `?month=${encodeURIComponent(month)}` : '';
+  getLeaderboard(
+    groupId: string,
+    params?: string | LeaderboardQuery
+  ): Promise<LeaderboardResponse> {
+    const search = new URLSearchParams();
+    if (typeof params === 'string') {
+      if (params) search.set('month', params);
+    } else if (params) {
+      if (params.date) {
+        search.set('date', params.date);
+      } else if (params.month) {
+        search.set('month', params.month);
+      }
+    }
+    const qs = search.toString();
+    const q = qs ? `?${qs}` : '';
     return this.request('GET', `/api/groups/${encodeURIComponent(groupId)}/leaderboard${q}`, {
       auth: true,
     });

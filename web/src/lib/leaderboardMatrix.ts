@@ -85,20 +85,41 @@ export function isGoldLeaderEntry(
   );
 }
 
+export interface ComputeLeaderEyebrowOptions {
+  isHistoricalSnapshot?: boolean;
+  snapshotShortDate?: string | null;
+}
+
 /**
  * Computes the built-in eyebrow for the golden #1 card.
  * Margin readout is only included when `leaderboard.entries.length >= 2`.
  */
 export function computeLeaderEyebrow(
-  leaderboard: Pick<LeaderboardResponse, 'winner_user_id' | 'is_month_complete' | 'entries'>,
-  entry: Pick<LeaderboardEntryDto, 'user_id' | 'total_points'>
+  leaderboard: Pick<
+    LeaderboardResponse,
+    'winner_user_id' | 'is_month_complete' | 'is_historical_snapshot' | 'as_of_date' | 'entries'
+  >,
+  entry: Pick<LeaderboardEntryDto, 'user_id' | 'total_points'>,
+  options?: ComputeLeaderEyebrowOptions
 ): LeaderEyebrowInfo | null {
   if (!isGoldLeaderEntry(leaderboard, entry)) {
     return null;
   }
 
+  const isSnapshot = Boolean(
+    !leaderboard.is_month_complete &&
+      (options?.isHistoricalSnapshot ?? leaderboard.is_historical_snapshot)
+  );
+  const snapshotDateLabel =
+    options?.snapshotShortDate ||
+    (leaderboard.as_of_date ? formatShortCalendarDate(leaderboard.as_of_date) : '');
+
   const kind = leaderboard.is_month_complete ? 'winner' : 'leader';
-  const label = leaderboard.is_month_complete ? 'Month Winner' : 'Leader';
+  const label = leaderboard.is_month_complete
+    ? 'Month Winner'
+    : isSnapshot && snapshotDateLabel
+      ? `Leader · ${snapshotDateLabel}`
+      : 'Leader';
 
   if (leaderboard.entries.length < 2) {
     return { kind, label, marginText: null };
@@ -141,7 +162,10 @@ export function computeLeaderEyebrow(
  * - Empty future month / timezone-rollover member not yet in this month / legacy backend -> omitted.
  */
 export function resolveEntryStripMode(
-  leaderboard: Pick<LeaderboardResponse, 'is_month_complete' | 'month' | 'entries'>,
+  leaderboard: Pick<
+    LeaderboardResponse,
+    'is_month_complete' | 'is_historical_snapshot' | 'month' | 'entries'
+  >,
   entry: Pick<LeaderboardEntryDto, 'member_timezone' | 'today_prayer_date'>,
   currentMonth: string
 ): EntryStripMode {
@@ -154,9 +178,12 @@ export function resolveEntryStripMode(
   }
 
   const hasAnyTodayMatrix = leaderboard.entries.some((e) => e.today_prayer_date != null);
-  const isActiveMonth = hasAnyTodayMatrix || leaderboard.month === currentMonth;
+  const isActiveOrSnapshot =
+    Boolean(leaderboard.is_historical_snapshot) ||
+    hasAnyTodayMatrix ||
+    leaderboard.month === currentMonth;
 
-  if (isActiveMonth && entry.member_timezone === null) {
+  if (isActiveOrSnapshot && entry.member_timezone === null) {
     return 'unconfigured_location';
   }
 
@@ -358,12 +385,15 @@ export function formatMatrixTimezoneChip(
 }
 
 /**
- * Picks the date label shown in the Desktop "Today's Prayers Legend" pill (`Live · Dec 23`).
+ * Picks the date label shown in the Desktop "Today's Prayers Legend" pill (`Live · Dec 23` or `Snapshot · Dec 24`).
  */
 export function resolveLegendLiveDate(
-  leaderboard: Pick<LeaderboardResponse, 'entries'>,
+  leaderboard: Pick<LeaderboardResponse, 'as_of_date' | 'is_historical_snapshot' | 'entries'>,
   viewerTodayDate: string
 ): string {
+  if (leaderboard.is_historical_snapshot && leaderboard.as_of_date) {
+    return formatShortCalendarDate(leaderboard.as_of_date);
+  }
   const matchingViewer = leaderboard.entries.find(
     (e) => e.today_prayer_date === viewerTodayDate
   );
@@ -374,5 +404,5 @@ export function resolveLegendLiveDate(
   if (firstWithDate?.today_prayer_date) {
     return formatShortCalendarDate(firstWithDate.today_prayer_date);
   }
-  return formatShortCalendarDate(viewerTodayDate);
+  return formatShortCalendarDate(leaderboard.as_of_date || viewerTodayDate);
 }

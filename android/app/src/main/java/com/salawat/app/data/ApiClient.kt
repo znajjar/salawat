@@ -435,30 +435,18 @@ class ApiClient(
         baseUrl: String,
         token: String,
         groupId: String,
-        month: String?
+        month: String? = null,
+        date: String? = null
     ): LeaderboardResponse {
-        val query = if (!month.isNullOrBlank()) "?month=$month" else ""
+        val path = buildLeaderboardPath(groupId = groupId, month = month, date = date)
         val json = executeJson(
             "GET",
             baseUrl,
-            "/api/groups/$groupId/leaderboard$query",
+            path,
             token = token,
             body = null
         )
-        val arr = json.getJSONArray("entries")
-        val entries = buildList {
-            for (i in 0 until arr.length()) {
-                add(LeaderboardEntry.fromJson(arr.getJSONObject(i)))
-            }
-        }
-        return LeaderboardResponse(
-            groupId = json.getString("group_id"),
-            month = json.getString("month"),
-            timezone = json.getString("timezone"),
-            isMonthComplete = json.getBoolean("is_month_complete"),
-            winnerUserId = json.optString("winner_user_id").takeIf { it.isNotEmpty() && it != "null" },
-            entries = entries
-        )
+        return LeaderboardResponse.fromJson(json)
     }
 
     suspend fun getGroupLeaderboardLogs(
@@ -522,6 +510,22 @@ class ApiClient(
                     }
                 })
                 .build()
+        }
+
+        internal fun buildLeaderboardPath(
+            groupId: String,
+            month: String? = null,
+            date: String? = null
+        ): String {
+            val encodedGroupId = URLEncoder.encode(groupId.trim(), StandardCharsets.UTF_8.name())
+            val cleanDate = date?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanMonth = month?.trim()?.takeIf { it.isNotEmpty() }
+            val query = when {
+                cleanDate != null -> "?date=${URLEncoder.encode(cleanDate, StandardCharsets.UTF_8.name())}"
+                cleanMonth != null -> "?month=${URLEncoder.encode(cleanMonth, StandardCharsets.UTF_8.name())}"
+                else -> ""
+            }
+            return "/api/groups/$encodedGroupId/leaderboard$query"
         }
 
         internal fun buildGroupLeaderboardLogsPath(

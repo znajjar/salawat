@@ -39,6 +39,7 @@ interface GooglePromptMomentNotification {
 }
 
 interface Window {
+  __pwaDeferredPrompt?: Event | null;
   google?: {
     accounts?: {
       id?: {

@@ -91,6 +91,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.salawat.app.R
@@ -110,19 +111,28 @@ import com.salawat.app.ui.components.UserAvatar
 import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 import com.salawat.app.util.LeaderboardStripMode
 import com.salawat.app.util.MatrixTileVisualState
+import com.salawat.app.util.canStepLeaderboardNextDay
+import com.salawat.app.util.canStepLeaderboardNextMonth
 import com.salawat.app.util.computeLeaderMargin
 import com.salawat.app.util.computeOnTimePercentage
 import com.salawat.app.util.computeTodayMatrixProgress
 import com.salawat.app.util.formatCompletedMonthPointsHeader
 import com.salawat.app.util.formatGroupRoleLabel
+import com.salawat.app.util.formatLeaderboardBarDate
+import com.salawat.app.util.formatLeaderboardEyebrowDate
+import com.salawat.app.util.formatLeaderboardFinalDateLabel
+import com.salawat.app.util.formatLeaderboardMonthRange
 import com.salawat.app.util.formatLeaderboardPoints
 import com.salawat.app.util.formatLeaderMarginLabel
 import com.salawat.app.util.formatMatrixPrayerLabel
 import com.salawat.app.util.formatMatrixTileStatusLine
 import com.salawat.app.util.formatMatrixTileTimeLine
+import com.salawat.app.util.formatShortTimezoneLabel
 import com.salawat.app.util.formatTodayContextChip
 import com.salawat.app.util.hasTodayPrayerSlots
+import com.salawat.app.util.isDifferentTimezone
 import com.salawat.app.util.isGoldLeaderEntry
+import com.salawat.app.util.parseIsoLocalDateOrNull
 import com.salawat.app.util.resolveLeaderboardStripMode
 import com.salawat.app.util.resolveMatrixTileState
 import com.salawat.app.util.safeZoneIdOrDefault
@@ -132,7 +142,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 
 @Composable
@@ -140,7 +149,9 @@ fun LeaderboardScreen(
     state: SalawatUiState,
     use24Hour: Boolean,
     viewerTimezone: String,
+    onChangeDay: (Long) -> Unit,
     onChangeMonth: (Long) -> Unit,
+    onJumpToLatest: () -> Unit,
     onRefresh: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onCreateGroup: (name: String, timezone: String?) -> Unit,
@@ -164,7 +175,9 @@ fun LeaderboardScreen(
             state = state,
             use24Hour = use24Hour,
             viewerTimezone = viewerTimezone,
+            onChangeDay = onChangeDay,
             onChangeMonth = onChangeMonth,
+            onJumpToLatest = onJumpToLatest,
             onRefresh = onRefresh,
             onOpenSwitcher = { showGroupSwitcher = true },
             onOpenPrayerLog = onOpenPrayerLog,
@@ -316,7 +329,9 @@ private fun ActiveGroupLeaderboardContent(
     state: SalawatUiState,
     use24Hour: Boolean,
     viewerTimezone: String,
+    onChangeDay: (Long) -> Unit,
     onChangeMonth: (Long) -> Unit,
+    onJumpToLatest: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSwitcher: () -> Unit,
     onOpenPrayerLog: () -> Unit,
@@ -343,8 +358,6 @@ private fun ActiveGroupLeaderboardContent(
     val viewerZoneId = remember(effectiveViewerTimezone) {
         safeZoneIdOrDefault(effectiveViewerTimezone)
     }
-    val currentMonth = remember(groupZoneId) { YearMonth.now(groupZoneId) }
-    val isCurrentMonth = state.selectedMonth == currentMonth
 
     var selectedLog by remember { mutableStateOf<GroupPrayerLogItem?>(null) }
     var now by remember { mutableStateOf(Instant.now()) }
@@ -356,13 +369,34 @@ private fun ActiveGroupLeaderboardContent(
         }
     }
 
-    LaunchedEffect(group?.id, state.selectedMonth) {
+    LaunchedEffect(group?.id, state.selectedLeaderboardDate) {
         selectedLog = null
     }
 
+    val groupTodayDate = remember(now, groupZoneId) {
+        now.atZone(groupZoneId).toLocalDate()
+    }
     val viewerTodayDate = remember(now, viewerZoneId) {
         now.atZone(viewerZoneId).toLocalDate()
     }
+    val effectiveSelectedDate = remember(state.selectedLeaderboardDate, groupTodayDate) {
+        if (state.selectedLeaderboardDate.isAfter(groupTodayDate)) {
+            groupTodayDate
+        } else {
+            state.selectedLeaderboardDate
+        }
+    }
+    val effectiveAsOfDate = remember(lb?.asOfDate, effectiveSelectedDate) {
+        parseIsoLocalDateOrNull(lb?.asOfDate) ?: effectiveSelectedDate
+    }
+    val currentMonth = remember(groupTodayDate) { YearMonth.from(groupTodayDate) }
+    val isCurrentMonth = YearMonth.from(effectiveSelectedDate) == currentMonth
+    val isMonthComplete = lb?.isMonthComplete == true
+    val isHistoricalSnapshot = !isMonthComplete && (
+        lb?.isHistoricalSnapshot == true || effectiveAsOfDate.isBefore(groupTodayDate)
+    )
+    val canNextDay = canStepLeaderboardNextDay(effectiveSelectedDate, groupTodayDate)
+    val canNextMonth = canStepLeaderboardNextMonth(effectiveSelectedDate, groupTodayDate)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -519,15 +553,24 @@ private fun ActiveGroupLeaderboardContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
+                LeaderboardOverviewStrip(
+                    entries = lb.entries,
+                    asOfDate = effectiveAsOfDate,
+                    isMonthComplete = isMonthComplete,
+                    isHistoricalSnapshot = isHistoricalSnapshot
+                )
                 val anyEntryHasToday = remember(lb.entries) {
                     lb.entries.any { it.todayPrayerDate != null }
                 }
                 val showSlotLegend = remember(lb.entries) {
                     hasTodayPrayerSlots(lb.entries)
                 }
-                val isViewingActiveMonth = !lb.isMonthComplete && (anyEntryHasToday || isCurrentMonth)
+                val isViewingActiveMonth = !isMonthComplete && (anyEntryHasToday || isCurrentMonth || isHistoricalSnapshot)
                 if (isViewingActiveMonth) {
-                    PrayerMatrixLegendStrip(hasLiveSlots = showSlotLegend)
+                    PrayerMatrixLegendStrip(
+                        hasLiveSlots = showSlotLegend,
+                        isHistoricalSnapshot = isHistoricalSnapshot
+                    )
                 }
                 val completedMonthHeader = remember(lb.month, state.selectedMonth) {
                     formatCompletedMonthPointsHeader(lb.month, state.selectedMonth)
@@ -541,14 +584,17 @@ private fun ActiveGroupLeaderboardContent(
                     }
                     val stripMode = resolveLeaderboardStripMode(
                         entry = entry,
-                        isMonthComplete = lb.isMonthComplete,
+                        isMonthComplete = isMonthComplete,
                         anyEntryHasToday = anyEntryHasToday,
-                        isCurrentMonth = isCurrentMonth
+                        isCurrentMonth = isCurrentMonth || isHistoricalSnapshot
                     )
                     LeaderboardMemberCard(
                         entry = entry,
                         isGoldLeader = isGoldLeader,
-                        isMonthComplete = lb.isMonthComplete,
+                        isMonthComplete = isMonthComplete,
+                        isHistoricalSnapshot = isHistoricalSnapshot,
+                        snapshotDate = effectiveAsOfDate,
+                        groupTodayDate = groupTodayDate,
                         leadMargin = leadMargin,
                         stripMode = stripMode,
                         completedMonthHeader = completedMonthHeader,
@@ -564,17 +610,17 @@ private fun ActiveGroupLeaderboardContent(
             Spacer(modifier = Modifier.height(84.dp))
         }
 
-        FloatingMonthSelector(
-            selectedMonth = state.selectedMonth,
-            isCurrentMonth = isCurrentMonth,
-            isMonthComplete = lb?.isMonthComplete == true,
-            timezone = lb?.timezone ?: group?.timezone,
+        FloatingLeaderboardDateBar(
+            selectedDate = effectiveSelectedDate,
+            todayDate = groupTodayDate,
+            isMonthComplete = isMonthComplete,
+            canNextDay = canNextDay,
+            canNextMonth = canNextMonth,
             onPreviousMonth = { onChangeMonth(-1) },
+            onPreviousDay = { onChangeDay(-1) },
+            onNextDay = { onChangeDay(1) },
             onNextMonth = { onChangeMonth(1) },
-            onJumpToThisMonth = {
-                val delta = ChronoUnit.MONTHS.between(state.selectedMonth, currentMonth)
-                if (delta != 0L) onChangeMonth(delta)
-            },
+            onJumpToLatest = onJumpToLatest,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -593,6 +639,356 @@ private fun ActiveGroupLeaderboardContent(
             now = now,
             onDismiss = { selectedLog = null }
         )
+    }
+}
+
+@Composable
+private fun LeaderboardOverviewStrip(
+    entries: List<LeaderboardEntry>,
+    asOfDate: LocalDate,
+    isMonthComplete: Boolean,
+    isHistoricalSnapshot: Boolean
+) {
+    val extended = LocalSalawatExtendedColors.current
+    val totalPrayers = remember(entries) { entries.sumOf { it.prayersLogged } }
+    val totalOnTime = remember(entries) { entries.sumOf { it.onTimeCount } }
+    val onTimePct = remember(totalOnTime, totalPrayers) {
+        computeOnTimePercentage(totalOnTime, totalPrayers)
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${formatLeaderboardPoints(totalPrayers)} prayers \u00B7 $onTimePct% on-time",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_group_settings),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = entries.size.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                when {
+                    isMonthComplete -> {
+                        Surface(
+                            color = extended.goldEyebrowBg,
+                            border = BorderStroke(1.dp, extended.goldEyebrowBorder),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_trophy),
+                                    contentDescription = null,
+                                    tint = extended.goldEyebrowInk,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = formatLeaderboardFinalDateLabel(asOfDate),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = extended.goldEyebrowInk,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    isHistoricalSnapshot -> {
+                        Text(
+                            text = formatLeaderboardMonthRange(asOfDate),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    else -> {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                            Text(
+                                text = "Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingLeaderboardDateBar(
+    selectedDate: LocalDate,
+    todayDate: LocalDate,
+    isMonthComplete: Boolean,
+    canNextDay: Boolean,
+    canNextMonth: Boolean,
+    onPreviousMonth: () -> Unit,
+    onPreviousDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onNextMonth: () -> Unit,
+    onJumpToLatest: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isViewingToday = !canNextDay && !isMonthComplete
+    val dateLabel = remember(selectedDate, todayDate) {
+        formatLeaderboardBarDate(selectedDate, todayDate)
+    }
+    val disabledBg = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f)
+    val disabledBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val disabledFg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+    val monthEnabledBg = MaterialTheme.colorScheme.surfaceContainer
+    val monthEnabledBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val monthEnabledFg = MaterialTheme.colorScheme.onSurface
+    val dayEnabledBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f)
+    val dayEnabledBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f)
+    val dayEnabledFg = MaterialTheme.colorScheme.primary
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Outer Left: Previous month («)
+            DateBarChevronButton(
+                iconRes = R.drawable.ic_chevrons_left,
+                contentDescription = "Previous month",
+                enabled = true,
+                width = 34.dp,
+                bgColor = monthEnabledBg,
+                borderColor = monthEnabledBorder,
+                iconTint = monthEnabledFg,
+                onClick = onPreviousMonth
+            )
+
+            // Inner Left: Previous day (‹)
+            DateBarChevronButton(
+                iconRes = R.drawable.ic_chevron_left,
+                contentDescription = "Previous day",
+                enabled = true,
+                width = 38.dp,
+                bgColor = dayEnabledBg,
+                borderColor = dayEnabledBorder,
+                iconTint = dayEnabledFg,
+                onClick = onPreviousDay
+            )
+
+            // Center: Date + live/latest/final status row
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = dateLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+                if (isViewingToday) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Text(
+                            text = "Today \u00B7 Live",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isMonthComplete) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "Final",
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onJumpToLatest,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_rotate_ccw),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "Latest",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Inner Right: Next day (›)
+            DateBarChevronButton(
+                iconRes = R.drawable.ic_chevron_right,
+                contentDescription = "Next day",
+                enabled = canNextDay,
+                width = 38.dp,
+                bgColor = if (canNextDay) dayEnabledBg else disabledBg,
+                borderColor = if (canNextDay) dayEnabledBorder else disabledBorder,
+                iconTint = if (canNextDay) dayEnabledFg else disabledFg,
+                onClick = onNextDay
+            )
+
+            // Outer Right: Next month (»)
+            DateBarChevronButton(
+                iconRes = R.drawable.ic_chevrons_right,
+                contentDescription = "Next month",
+                enabled = canNextMonth,
+                width = 34.dp,
+                bgColor = if (canNextMonth) monthEnabledBg else disabledBg,
+                borderColor = if (canNextMonth) monthEnabledBorder else disabledBorder,
+                iconTint = if (canNextMonth) monthEnabledFg else disabledFg,
+                onClick = onNextMonth
+            )
+        }
+    }
+}
+
+@Composable
+private fun DateBarChevronButton(
+    iconRes: Int,
+    contentDescription: String,
+    enabled: Boolean,
+    width: Dp,
+    bgColor: Color,
+    borderColor: Color,
+    iconTint: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .width(width)
+            .height(42.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -699,11 +1095,18 @@ internal fun FloatingMonthSelector(
                 }
             }
 
-            IconButton(onClick = onNextMonth) {
+            IconButton(
+                onClick = onNextMonth,
+                enabled = !isCurrentMonth
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = "Next month",
-                    tint = MaterialTheme.colorScheme.onSurface
+                    tint = if (!isCurrentMonth) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                    }
                 )
             }
         }
@@ -1013,6 +1416,9 @@ private fun LeaderboardMemberCard(
     entry: LeaderboardEntry,
     isGoldLeader: Boolean,
     isMonthComplete: Boolean,
+    isHistoricalSnapshot: Boolean,
+    snapshotDate: LocalDate,
+    groupTodayDate: LocalDate,
     leadMargin: Int?,
     stripMode: LeaderboardStripMode,
     completedMonthHeader: String,
@@ -1099,6 +1505,8 @@ private fun LeaderboardMemberCard(
                 if (isGoldLeader) {
                     LeaderCardEyebrow(
                         isMonthComplete = isMonthComplete,
+                        isHistoricalSnapshot = isHistoricalSnapshot,
+                        snapshotDate = snapshotDate,
                         leadMargin = leadMargin
                     )
                 }
@@ -1247,6 +1655,9 @@ private fun LeaderboardMemberCard(
                         TodayPrayerMatrixStrip(
                             entry = entry,
                             isGoldLeader = isGoldLeader,
+                            isHistoricalSnapshot = isHistoricalSnapshot,
+                            snapshotDate = snapshotDate,
+                            groupTodayDate = groupTodayDate,
                             viewerTimezone = viewerTimezone,
                             viewerTodayDate = viewerTodayDate,
                             fallbackZoneId = fallbackZoneId,
@@ -1301,11 +1712,20 @@ private fun LeaderboardMemberCard(
 @Composable
 private fun LeaderCardEyebrow(
     isMonthComplete: Boolean,
+    isHistoricalSnapshot: Boolean,
+    snapshotDate: LocalDate,
     leadMargin: Int?
 ) {
     val extended = LocalSalawatExtendedColors.current
     val marginLabel = remember(leadMargin, isMonthComplete) {
         formatLeaderMarginLabel(leadMargin, isMonthComplete)
+    }
+    val eyebrowText = remember(isMonthComplete, isHistoricalSnapshot, snapshotDate) {
+        when {
+            isMonthComplete -> "MONTH WINNER"
+            isHistoricalSnapshot -> "LEADER \u00B7 ${formatLeaderboardEyebrowDate(snapshotDate)}"
+            else -> "LEADER"
+        }
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1331,7 +1751,7 @@ private fun LeaderCardEyebrow(
                     modifier = Modifier.size(11.dp)
                 )
                 Text(
-                    text = if (isMonthComplete) "MONTH WINNER" else "LEADER",
+                    text = eyebrowText,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.5.sp,
                         letterSpacing = 0.5.sp
@@ -1458,7 +1878,10 @@ private fun MultiplierBadge(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PrayerMatrixLegendStrip(hasLiveSlots: Boolean) {
+private fun PrayerMatrixLegendStrip(
+    hasLiveSlots: Boolean,
+    isHistoricalSnapshot: Boolean = false
+) {
     val extended = LocalSalawatExtendedColors.current
     FlowRow(
         modifier = Modifier
@@ -1482,7 +1905,13 @@ private fun PrayerMatrixLegendStrip(hasLiveSlots: Boolean) {
             fillColor = MaterialTheme.colorScheme.errorContainer,
             borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
         )
-        if (hasLiveSlots) {
+        if (isHistoricalSnapshot) {
+            LegendSwatchItem(
+                label = "Missed",
+                fillColor = extended.tileMissedBg,
+                borderColor = extended.tileMissedBorder
+            )
+        } else if (hasLiveSlots) {
             LegendSwatchItem(
                 label = "Open",
                 fillColor = extended.tileOpenBg,
@@ -1545,6 +1974,9 @@ private fun LegendSwatchItem(
 private fun TodayPrayerMatrixStrip(
     entry: LeaderboardEntry,
     isGoldLeader: Boolean,
+    isHistoricalSnapshot: Boolean,
+    snapshotDate: LocalDate,
+    groupTodayDate: LocalDate,
     viewerTimezone: String,
     viewerTodayDate: LocalDate,
     fallbackZoneId: ZoneId,
@@ -1565,22 +1997,39 @@ private fun TodayPrayerMatrixStrip(
     val progress = remember(entry.todayPrayers) {
         computeTodayMatrixProgress(entry.todayPrayers)
     }
+    val stripHeaderLabel = remember(isHistoricalSnapshot, entry.todayPrayerDate, snapshotDate, groupTodayDate) {
+        if (isHistoricalSnapshot) {
+            val targetDate = parseIsoLocalDateOrNull(entry.todayPrayerDate) ?: snapshotDate
+            formatLeaderboardBarDate(targetDate, groupTodayDate)
+        } else {
+            "Today"
+        }
+    }
     val contextChip = remember(
+        isHistoricalSnapshot,
         entry.memberTimezone,
         viewerTimezone,
         entry.todayPrayerDate,
         viewerTodayDate
     ) {
-        formatTodayContextChip(
-            memberTimezone = entry.memberTimezone,
-            viewerTimezone = viewerTimezone,
-            todayPrayerDate = entry.todayPrayerDate,
-            viewerLocalDate = viewerTodayDate
-        )
+        if (isHistoricalSnapshot) {
+            if (isDifferentTimezone(entry.memberTimezone, viewerTimezone) && !entry.memberTimezone.isNullOrBlank()) {
+                formatShortTimezoneLabel(entry.memberTimezone).takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        } else {
+            formatTodayContextChip(
+                memberTimezone = entry.memberTimezone,
+                viewerTimezone = viewerTimezone,
+                todayPrayerDate = entry.todayPrayerDate,
+                viewerLocalDate = viewerTodayDate
+            )
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Micro-header: Today [+ conditional tz/cross-date chip] | X/5 or ★ 5/5
+        // Micro-header: Today or Historical Date [+ conditional tz/cross-date chip] | X/5 or ★ 5/5
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1594,7 +2043,7 @@ private fun TodayPrayerMatrixStrip(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Today",
+                    text = stripHeaderLabel,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isGoldLeader) {

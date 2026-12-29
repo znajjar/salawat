@@ -21,7 +21,6 @@ import {
   UserAvatar,
   parseCoordinateInput,
 } from '../components/ui';
-import { subscribeNativeInstallPrompt, triggerNativeInstallPrompt } from '../lib/platform';
 import {
   DEFAULT_CITY,
   WORLD_CITIES,
@@ -57,6 +56,7 @@ export const AppSettingsScreen: React.FC = () => {
     timeFormatMode,
     resolvedTimeFormat,
     platform,
+    pwaStatus,
     remindersEnabled,
     reminderMinutesBeforeEnd,
     devicePushSubscribed,
@@ -74,7 +74,7 @@ export const AppSettingsScreen: React.FC = () => {
     enablePersonalTracking,
     signOut,
     openInstallGuide,
-    showToast,
+    triggerInstallApp,
   } = useApp();
 
   const fallbackCity = useMemo(() => {
@@ -99,10 +99,6 @@ export const AppSettingsScreen: React.FC = () => {
   // --- Inline Display Name editor ---
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
-
-  // --- Chromium native install availability ---
-  const [canNativeInstall, setCanNativeInstall] = useState(false);
-  useEffect(() => subscribeNativeInstallPrompt(setCanNativeInstall), []);
 
   // Sync draft when personal location updates from server
   useEffect(() => {
@@ -147,14 +143,7 @@ export const AppSettingsScreen: React.FC = () => {
   };
 
   const handleInstallAction = async () => {
-    if (canNativeInstall) {
-      const outcome = await triggerNativeInstallPrompt();
-      if (outcome === 'accepted') {
-        showToast('Salawat is being installed');
-      }
-      return;
-    }
-    openInstallGuide();
+    await triggerInstallApp();
   };
 
   const installTitle = platform.isIPad
@@ -317,7 +306,7 @@ export const AppSettingsScreen: React.FC = () => {
       </section>
 
       {/* Install App (hidden when already in standalone PWA mode) */}
-      {!platform.isStandalone && (
+      {!pwaStatus.isStandalone && (
         <section className="card settings-card-stack">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <img
@@ -355,7 +344,7 @@ export const AppSettingsScreen: React.FC = () => {
             onClick={() => void handleInstallAction()}
           >
             <Download size={17} />
-            {canNativeInstall ? 'Install Salawat' : 'View Install Steps'}
+            {pwaStatus.hasNativePrompt ? 'Install Salawat' : 'View Install Steps'}
           </button>
         </section>
       )}

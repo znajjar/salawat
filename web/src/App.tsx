@@ -82,7 +82,7 @@ const SalawatRouter: React.FC = () => {
       <InstallGuideModal
         open={installGuideOpen}
         onClose={closeInstallGuide}
-        onNotify={(msg) => showToast(msg)}
+        onNotify={(msg, kind) => showToast(msg, kind)}
       />
 
       {toast && (

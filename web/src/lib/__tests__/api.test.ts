@@ -389,4 +389,44 @@ describe('ApiClient transport & response validation', () => {
       },
     ]);
   });
+
+  it('supports date and legacy month queries on getLeaderboard and parses historical snapshot fields', async () => {
+    const seenUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      seenUrls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          group_id: 'grp-1',
+          month: '2026-12',
+          timezone: 'Asia/Amman',
+          as_of_date: '2026-12-24',
+          is_historical_snapshot: true,
+          is_month_complete: false,
+          winner_user_id: 'u1',
+          entries: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const api = new ApiClient({
+      baseUrl: 'https://api.example.com',
+      getToken: () => 'tok-lb',
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const snapshot = await api.getLeaderboard('grp-1', { date: '2026-12-24' });
+    await api.getLeaderboard('grp-1', { month: '2026-11' });
+    await api.getLeaderboard('grp-1', '2026-10');
+    await api.getLeaderboard('grp-1');
+
+    expect(seenUrls).toEqual([
+      'https://api.example.com/api/groups/grp-1/leaderboard?date=2026-12-24',
+      'https://api.example.com/api/groups/grp-1/leaderboard?month=2026-11',
+      'https://api.example.com/api/groups/grp-1/leaderboard?month=2026-10',
+      'https://api.example.com/api/groups/grp-1/leaderboard',
+    ]);
+    expect(snapshot.as_of_date).toBe('2026-12-24');
+    expect(snapshot.is_historical_snapshot).toBe(true);
+  });
 });

@@ -701,7 +701,9 @@ pub struct LeaderboardResponse {
     pub group_id: String,
     pub month: String,
     pub timezone: String,
+    pub as_of_date: String,
     pub is_month_complete: bool,
+    pub is_historical_snapshot: bool,
     pub winner_user_id: Option<String>,
     pub entries: Vec<LeaderboardEntryDto>,
 }

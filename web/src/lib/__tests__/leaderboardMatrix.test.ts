@@ -401,4 +401,61 @@ describe('leaderboardMatrix helpers', () => {
     expect(summary24.cells[2].timeText).toBe('→16:45');
     expect(summary24.cells[2].windowEndLabel).toBe('16:45');
   });
+
+  it('adapts leader eyebrow, strip mode, and legend date for historical snapshots', () => {
+    const dec24Snapshot = makeLeaderboard({
+      month: '2026-12',
+      as_of_date: '2026-12-24',
+      is_historical_snapshot: true,
+      is_month_complete: false,
+      entries: [
+        makeEntry({
+          rank: 1,
+          user_id: 'u1',
+          total_points: 2680,
+          today_prayer_date: '2026-12-24',
+        }),
+        makeEntry({
+          rank: 2,
+          user_id: 'u2',
+          display_name: 'Tariq',
+          total_points: 2450,
+          member_timezone: null,
+          today_prayer_date: null,
+        }),
+      ],
+    });
+
+    expect(computeLeaderEyebrow(dec24Snapshot, dec24Snapshot.entries[0])).toEqual({
+      kind: 'leader',
+      label: 'Leader · Dec 24',
+      marginText: '+230 pts ahead',
+    });
+    expect(resolveEntryStripMode(dec24Snapshot, dec24Snapshot.entries[0], '2026-12')).toBe(
+      'today_matrix'
+    );
+    expect(resolveEntryStripMode(dec24Snapshot, dec24Snapshot.entries[1], '2026-12')).toBe(
+      'unconfigured_location'
+    );
+    expect(resolveLegendLiveDate(dec24Snapshot, '2026-12-29')).toBe('Dec 24');
+
+    // Past month earlier day (Nov 29) uses daily matrix snapshot, NOT monthly points
+    const nov29Snapshot = makeLeaderboard({
+      month: '2026-11',
+      as_of_date: '2026-11-29',
+      is_historical_snapshot: true,
+      is_month_complete: false,
+      entries: [
+        makeEntry({
+          rank: 1,
+          user_id: 'u1',
+          total_points: 4820,
+          today_prayer_date: '2026-11-29',
+        }),
+      ],
+    });
+    expect(resolveEntryStripMode(nov29Snapshot, nov29Snapshot.entries[0], '2026-12')).toBe(
+      'today_matrix'
+    );
+  });
 });

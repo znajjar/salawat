@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPrayedAtIso,
+  canStepLeaderboardNextDay,
+  canStepLeaderboardNextMonth,
   evaluatePrayerLogTiming,
   formatElapsedAfterStart,
   formatHourMinute,
   formatMonthHeading,
+  formatMonthToDateRange,
   formatShortMonthDay,
   formatShortMonthHeading,
   formatTimeInTimezone,
   formatTimeUntilIso,
+  formatWeekdayShortMonthDay,
   getActivePrayerWindow,
   getDateInTimezone,
+  getLastDayOfMonth,
   hour12To24,
   hour24To12,
   is24HourFromResolvedOptions,
@@ -19,6 +24,8 @@ import {
   resolveTimeFormat,
   shiftDate,
   shiftMonth,
+  stepLeaderboardDay,
+  stepLeaderboardMonth,
 } from '../prayerTime';
 import type { PrayerWindowDto } from '../../types/api';
 
@@ -394,5 +401,80 @@ describe('date, time, active window, and group-agnostic timing helpers', () => {
     // Invalid ISO string -> false (defensive)
     expect(isFuturePrayer({ window_start: 'not-a-date' }, todayMorningMs)).toBe(false);
     expect(isFuturePrayer({ window_start: '' }, todayMorningMs)).toBe(false);
+  });
+});
+
+describe('Leaderboard historical day & month navigation helpers', () => {
+  it('computes exact last day of month across 28/29/30/31-day months and leap years', () => {
+    expect(getLastDayOfMonth('2026-12')).toBe('2026-12-31');
+    expect(getLastDayOfMonth('2026-11')).toBe('2026-11-30');
+    expect(getLastDayOfMonth('2026-02')).toBe('2026-02-28');
+    expect(getLastDayOfMonth('2024-02')).toBe('2024-02-29');
+    expect(getLastDayOfMonth('2000-02')).toBe('2000-02-29');
+    expect(getLastDayOfMonth('2100-02')).toBe('2100-02-28');
+  });
+
+  it('steps days across month/year boundaries and strictly blocks future dates', () => {
+    const today = '2026-12-29';
+
+    expect(stepLeaderboardDay('2026-12-29', -1, today)).toBe('2026-12-28');
+    expect(stepLeaderboardDay('2026-12-01', -1, today)).toBe('2026-11-30');
+    expect(stepLeaderboardDay('2026-11-30', -1, today)).toBe('2026-11-29');
+    expect(stepLeaderboardDay('2026-11-30', 1, today)).toBe('2026-12-01');
+    expect(stepLeaderboardDay('2026-01-01', -1, today)).toBe('2025-12-31');
+
+    // Forward stepping strictly clamps at todayDate
+    expect(stepLeaderboardDay('2026-12-29', 1, today)).toBe('2026-12-29');
+    expect(stepLeaderboardDay('2026-12-28', 5, today)).toBe('2026-12-29');
+  });
+
+  it('steps months landing on last day of past months and clamping to today in current month', () => {
+    const today = '2026-12-29';
+
+    // Previous month lands on last day of previous month
+    expect(stepLeaderboardMonth('2026-12-29', -1, today)).toBe('2026-11-30');
+    expect(stepLeaderboardMonth('2026-12-24', -1, today)).toBe('2026-11-30');
+    expect(stepLeaderboardMonth('2026-11-15', -1, today)).toBe('2026-10-31');
+    expect(stepLeaderboardMonth('2026-03-15', -1, today)).toBe('2026-02-28');
+    expect(stepLeaderboardMonth('2024-03-15', -1, '2024-03-20')).toBe('2024-02-29');
+    expect(stepLeaderboardMonth('2026-01-10', -1, today)).toBe('2025-12-31');
+
+    // Forward month into another past month lands on its last day
+    expect(stepLeaderboardMonth('2026-10-31', 1, today)).toBe('2026-11-30');
+    expect(stepLeaderboardMonth('2026-10-12', 1, today)).toBe('2026-11-30');
+
+    // Forward month into current month clamps to todayDate (never Dec 31!)
+    expect(stepLeaderboardMonth('2026-11-30', 1, today)).toBe('2026-12-29');
+    expect(stepLeaderboardMonth('2026-11-15', 1, today)).toBe('2026-12-29');
+    expect(stepLeaderboardMonth('2026-10-31', 3, today)).toBe('2026-12-29');
+
+    // Forward month while already in current month is a strict no-op (keeps exact date)
+    expect(stepLeaderboardMonth('2026-12-24', 1, today)).toBe('2026-12-24');
+    expect(stepLeaderboardMonth('2026-12-29', 1, today)).toBe('2026-12-29');
+  });
+
+  it('evaluates canNextDay and canNextMonth guards accurately across Today, Past Day, and Past Month', () => {
+    const today = '2026-12-29';
+
+    // Today: both forward buttons disabled
+    expect(canStepLeaderboardNextDay('2026-12-29', today)).toBe(false);
+    expect(canStepLeaderboardNextMonth('2026-12-29', today)).toBe(false);
+
+    // Past day in current month: next day enabled, next month disabled
+    expect(canStepLeaderboardNextDay('2026-12-24', today)).toBe(true);
+    expect(canStepLeaderboardNextMonth('2026-12-24', today)).toBe(false);
+
+    // Past month (final day or mid-month): both forward buttons enabled
+    expect(canStepLeaderboardNextDay('2026-11-30', today)).toBe(true);
+    expect(canStepLeaderboardNextMonth('2026-11-30', today)).toBe(true);
+    expect(canStepLeaderboardNextDay('2026-11-29', today)).toBe(true);
+    expect(canStepLeaderboardNextMonth('2026-11-29', today)).toBe(true);
+  });
+
+  it('formats weekday short date and month-to-date range labels cleanly', () => {
+    expect(formatWeekdayShortMonthDay('2026-12-29')).toBe('Tue, Dec 29');
+    expect(formatWeekdayShortMonthDay('2025-11-30', true)).toBe('Sun, Nov 30, 2025');
+    expect(formatMonthToDateRange('2026-12-24')).toBe('Dec 1–24');
+    expect(formatMonthToDateRange('2026-12-01')).toBe('Dec 1');
   });
 });

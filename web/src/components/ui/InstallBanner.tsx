@@ -1,37 +1,50 @@
 import React, { useEffect, useState } from 'react';
-import { Download, X } from 'lucide-react';
+import { Download, Share, X } from 'lucide-react';
 import {
+  dismissInstallPromptBanner,
   getPlatformInfo,
-  subscribeNativeInstallPrompt,
+  getPwaInstallStatus,
+  subscribePwaInstallStatus,
   triggerNativeInstallPrompt,
+  type PwaInstallStatus,
 } from '../../lib/platform';
-import { isInstallBannerDismissed, setInstallBannerDismissed } from '../../lib/storage';
+import './InstallPrompt.css';
 
 export interface InstallBannerProps {
   onOpenGuide: () => void;
-  onNotify?: (message: string) => void;
+  onNotify?: (message: string, kind?: 'info' | 'error') => void;
+  compactCopy?: boolean;
 }
 
-export const InstallBanner: React.FC<InstallBannerProps> = ({ onOpenGuide, onNotify }) => {
+export const InstallBanner: React.FC<InstallBannerProps> = ({
+  onOpenGuide,
+  onNotify,
+  compactCopy = false,
+}) => {
   const platform = getPlatformInfo();
-  const [dismissed, setDismissed] = useState<boolean>(() => isInstallBannerDismissed());
-  const [canNativePrompt, setCanNativePrompt] = useState(false);
+  const [status, setStatus] = useState<PwaInstallStatus>(() => getPwaInstallStatus());
 
-  useEffect(() => {
-    return subscribeNativeInstallPrompt(setCanNativePrompt);
-  }, []);
+  useEffect(() => subscribePwaInstallStatus(setStatus), []);
 
-  // Never show inside an already-installed standalone PWA
-  if (platform.isStandalone || dismissed) return null;
+  if (!status.shouldShowBanner) return null;
 
-  // Show on iOS/iPadOS OR when Chromium native install prompt is available
-  if (!platform.isIOS && !canNativePrompt) return null;
+  const isNative = status.hasNativePrompt;
+  const title = isNative ? 'Install Salawat' : 'Add Salawat to Home Screen';
+  const subtitle = isNative
+    ? compactCopy
+      ? 'One-tap Home Screen access for quick family updates.'
+      : 'One-tap Home Screen access & offline prayer schedules.'
+    : platform.isIPad
+      ? 'Keep prayer times & streaks one tap away on your iPad.'
+      : 'Keep prayer times & streaks one tap away on your iPhone.';
 
   const handleAction = async () => {
-    if (canNativePrompt) {
+    if (isNative) {
       const outcome = await triggerNativeInstallPrompt();
       if (outcome === 'accepted') {
         onNotify?.('Salawat is being installed');
+      } else if (outcome === 'error') {
+        onNotify?.('Install dialog could not open — try browser menu → Install app', 'error');
       }
       return;
     }
@@ -39,55 +52,50 @@ export const InstallBanner: React.FC<InstallBannerProps> = ({ onOpenGuide, onNot
   };
 
   const handleDismiss = () => {
-    setInstallBannerDismissed(true);
-    setDismissed(true);
+    dismissInstallPromptBanner();
   };
 
   return (
-    <div
-      className="card"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 12,
-        padding: '12px 14px',
-        background: 'var(--color-surface-container-low)',
-      }}
-    >
-      <img
-        src="/icons/icon-192.png"
-        alt=""
-        width={40}
-        height={40}
-        style={{ borderRadius: 10, flexShrink: 0 }}
-      />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontWeight: 700, fontSize: 14 }}>Install Salawat</div>
-        <div className="field-hint" style={{ lineHeight: 1.3 }}>
-          {platform.isIPad
-            ? 'Add to your iPad Home Screen'
-            : platform.isIPhone
-              ? 'Add to your iPhone Home Screen'
-              : 'Install for quick launch & offline mode'}
+    <div className="pwa-banner-wrap" role="region" aria-label="Install Salawat app">
+      <div className="pwa-banner">
+        <div className="pwa-banner-main">
+          <span className="pwa-banner-mark" aria-hidden="true">
+            <img src="/icons/icon-192.png" alt="" width={40} height={40} />
+          </span>
+          <div className="pwa-banner-copy">
+            <div className="pwa-banner-title">{title}</div>
+            <div className="pwa-banner-sub">{subtitle}</div>
+          </div>
+        </div>
+        <div className="pwa-banner-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm btn-pill pwa-banner-cta"
+            onClick={() => void handleAction()}
+          >
+            {isNative ? (
+              <>
+                <Download size={15} aria-hidden="true" />
+                Install
+              </>
+            ) : (
+              <>
+                <Share size={15} aria-hidden="true" />
+                How to install
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            className="icon-btn pwa-banner-close"
+            onClick={handleDismiss}
+            aria-label="Dismiss install banner"
+            title="Dismiss"
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
         </div>
       </div>
-      <button
-        type="button"
-        className="btn btn-tonal btn-pill"
-        onClick={handleAction}
-        style={{ padding: '0 14px', flexShrink: 0 }}
-      >
-        <Download size={15} />
-        {canNativePrompt ? 'Install' : 'How'}
-      </button>
-      <button
-        type="button"
-        className="icon-btn"
-        onClick={handleDismiss}
-        aria-label="Dismiss install banner"
-      >
-        <X size={18} />
-      </button>
     </div>
   );
 };

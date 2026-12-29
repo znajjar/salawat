@@ -25,15 +25,24 @@ import {
   type MainTab,
 } from '../lib/spectatorMode';
 import { parseInviteInput } from '../lib/inviteParser';
-import { getPlatformInfo, initInstallPromptListener, type PlatformInfo } from '../lib/platform';
+import {
+  getPlatformInfo,
+  getPwaInstallStatus,
+  initInstallPromptListener,
+  subscribeAppInstalled,
+  subscribePwaInstallStatus,
+  triggerNativeInstallPrompt,
+  type PlatformInfo,
+  type PwaInstallStatus,
+} from '../lib/platform';
 import {
   buildPrayedAtIso,
-  getCurrentMonthInTimezone,
   getSystemPrefers24Hour,
   getTodayInTimezone,
   resolveTimeFormat,
   shiftDate,
-  shiftMonth,
+  stepLeaderboardDay,
+  stepLeaderboardMonth,
 } from '../lib/prayerTime';
 import { getApiBaseUrl } from '../lib/runtimeConfig';
 import {
@@ -132,6 +141,7 @@ export interface AppContextValue {
   authManager: AuthManager;
   apiBaseUrl: string;
   platform: PlatformInfo;
+  pwaStatus: PwaInstallStatus;
   isBootstrapping: boolean;
   isLoading: boolean;
   isOnline: boolean;
@@ -144,6 +154,7 @@ export interface AppContextValue {
   isPureSpectator: boolean;
   selectedDate: string;
   schedule: DailyScheduleResponse | null;
+  selectedLeaderboardDate: string;
   selectedMonth: string;
   leaderboard: LeaderboardResponse | null;
   latestInvite: InviteDto | null;
@@ -185,6 +196,7 @@ export interface AppContextValue {
   closeAvatarStudio: () => void;
   openInstallGuide: () => void;
   closeInstallGuide: () => void;
+  triggerInstallApp: () => Promise<void>;
   applySwUpdate: () => Promise<void>;
   dismissSwUpdate: () => void;
   dismissJoinRoute: () => void;
@@ -230,6 +242,10 @@ export interface AppContextValue {
     prayedDate?: string
   ) => Promise<boolean>;
   deletePrayerLog: (logId: string) => Promise<boolean>;
+  changeLeaderboardDay: (deltaDays: number) => void;
+  changeLeaderboardMonth: (deltaMonths: number) => void;
+  jumpLeaderboardToLatest: () => void;
+  setLeaderboardDate: (date: string) => void;
   changeMonth: (deltaMonths: number) => void;
   refreshLeaderboard: () => Promise<void>;
   generateInvite: (opts?: CreateInviteRequest) => Promise<InviteDto | null>;
@@ -325,9 +341,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deviceTz = useMemo(() => getDeviceTimezone(), []);
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayInTimezone(deviceTz));
   const [schedule, setSchedule] = useState<DailyScheduleResponse | null>(null);
-  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
-    getCurrentMonthInTimezone(deviceTz)
+  const [selectedLeaderboardDate, setSelectedLeaderboardDate] = useState<string>(() =>
+    getTodayInTimezone(deviceTz)
   );
+  const selectedMonth = selectedLeaderboardDate.slice(0, 7);
+  const leaderboardRequestSeqRef = useRef(0);
   const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(null);
   const [latestInvite, setLatestInvite] = useState<InviteDto | null>(null);
 
@@ -352,6 +370,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [swNeedRefresh, setSwNeedRefresh] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [pwaStatus, setPwaStatus] = useState<PwaInstallStatus>(() => getPwaInstallStatus());
   const [handoffSession, setHandoffSession] = useState<HandoffStartResult | null>(() =>
     loadPendingHandoff()
   );
@@ -541,6 +560,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Init SW + install prompt listener + online/offline listeners
   useEffect(() => {
     initInstallPromptListener();
+    const unsubPwa = subscribePwaInstallStatus(setPwaStatus);
+    const unsubInstalled = subscribeAppInstalled(() => {
+      setInstallGuideOpen(false);
+      showToast('Salawat installed! Open it anytime from your Home Screen.');
+    });
     initServiceWorker();
     const unsubSw = subscribeSwStatus((s) => setSwNeedRefresh(s.needRefresh));
 
@@ -550,11 +574,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.addEventListener('offline', handleOffline);
 
     return () => {
+      unsubPwa();
+      unsubInstalled();
       unsubSw();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [showToast]);
+
+  const triggerInstallApp = useCallback(async () => {
+    const current = getPwaInstallStatus();
+    if (current.isStandalone) {
+      showToast('Salawat is already installed on this device!');
+      return;
+    }
+    if (current.hasNativePrompt) {
+      const outcome = await triggerNativeInstallPrompt();
+      if (outcome === 'accepted') {
+        showToast('Salawat is being installed');
+      } else if (outcome === 'error') {
+        showToast('Install dialog could not open — try browser menu → Install app', 'error');
+      }
+      return;
+    }
+    setInstallGuideOpen(true);
+  }, [showToast]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     storeThemeMode(mode);
@@ -659,15 +703,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const loadLeaderboard = useCallback(
-    async (groupId: string, month: string, silent = false) => {
+    async (groupId: string, date: string, silent = false) => {
+      const seq = ++leaderboardRequestSeqRef.current;
       if (!silent) setIsLoading(true);
-      const cacheKey = `leaderboard:${groupId}:${month}`;
+      const cacheKey = `leaderboard:${groupId}:${date}`;
       try {
-        const data = await api.getLeaderboard(groupId, month);
+        const data = await api.getLeaderboard(groupId, { date });
+        if (leaderboardRequestSeqRef.current !== seq) return;
         cacheSet(cacheKey, data);
         setLeaderboard(data);
         setIsOfflineData(false);
       } catch (err) {
+        if (leaderboardRequestSeqRef.current !== seq) return;
         if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
           await recoverFromRemovedGroup(groupId, err.message);
           return;
@@ -682,7 +729,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         showToast(err instanceof Error ? err.message : 'Failed to load leaderboard', 'error');
       } finally {
-        if (!silent) setIsLoading(false);
+        if (!silent && leaderboardRequestSeqRef.current === seq) {
+          setIsLoading(false);
+        }
       }
     },
     [api, recoverFromRemovedGroup, showToast]
@@ -713,7 +762,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         setActiveGroupId(group.id);
-        const month = getCurrentMonthInTimezone(group.timezone || deviceTz);
+        const today = getTodayInTimezone(group.timezone || deviceTz);
 
         setActiveGroup(group);
         setGroups((prev) => {
@@ -732,14 +781,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           cacheSet('groups', next);
           return next;
         });
-        setSelectedMonth(month);
+        setSelectedLeaderboardDate(today);
         setLatestInvite(null);
         setShowGroupSettings(false);
         setShowGroupPrayerLog(false);
         setLeaderboard((prev) => (prev?.group_id === group.id ? prev : null));
         if (!silent) setIsLoading(false);
 
-        void loadLeaderboard(group.id, month, true);
+        void loadLeaderboard(group.id, today, true);
       } catch (err) {
         if (!silent) setIsLoading(false);
         if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
@@ -778,11 +827,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveGroupId(group.id);
         dismissJoinRoute();
 
-        const month = getCurrentMonthInTimezone(group.timezone || deviceTz);
+        const today = getTodayInTimezone(group.timezone || deviceTz);
 
         setGroups(updatedGroups);
         setActiveGroup(group);
-        setSelectedMonth(month);
+        setSelectedLeaderboardDate(today);
         setShowGroupSettings(false);
         setShowGroupPrayerLog(false);
         setActiveTab('leaderboard');
@@ -794,7 +843,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : `Joined "${group.name}"`
         );
 
-        void loadLeaderboard(group.id, month, true);
+        void loadLeaderboard(group.id, today, true);
         if (
           !isPureSpectatorUser(
             updatedGroups,
@@ -1411,6 +1460,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updated = await api.getGroup(removedGroupId);
       cacheSet(`group:${updated.id}`, updated);
       setActiveGroup(updated);
+      const updatedToday = getTodayInTimezone(updated.timezone || deviceTz);
+      setSelectedLeaderboardDate((prev) => (prev > updatedToday ? updatedToday : prev));
       setIsOfflineData(false);
       // Sync live role promotions/demotions into the groups summary immediately
       setGroups((prev) => {
@@ -1439,7 +1490,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast(err instanceof Error ? err.message : 'Failed to refresh group', 'error');
       }
     }
-  }, [activeGroup, api, recoverFromRemovedGroup, refreshGroups, showToast]);
+  }, [activeGroup, api, deviceTz, recoverFromRemovedGroup, refreshGroups, showToast]);
 
   const selectTab = useCallback(
     (tab: MainTab) => {
@@ -1451,7 +1502,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void loadSchedule(selectedDate, true);
       } else if (nextTab === 'leaderboard') {
         if (activeGroup) {
-          void loadLeaderboard(activeGroup.id, selectedMonth, true);
+          void loadLeaderboard(activeGroup.id, selectedLeaderboardDate, true);
           void refreshActiveGroup();
         } else if (groups.length > 0) {
           const nextId = resolveNextActiveGroupId(groups, getActiveGroupId());
@@ -1470,7 +1521,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       refreshActiveGroup,
       refreshGroups,
       selectedDate,
-      selectedMonth,
+      selectedLeaderboardDate,
     ]
   );
 
@@ -1568,7 +1619,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsLoading(false);
         showToast(`Removed ${targetName} from "${updated.name}"`);
         void refreshGroups();
-        void loadLeaderboard(groupId, selectedMonth, true);
+        void loadLeaderboard(groupId, selectedLeaderboardDate, true);
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1576,7 +1627,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, loadLeaderboard, refreshGroups, selectedMonth, showToast]
+    [activeGroup, api, loadLeaderboard, refreshGroups, selectedLeaderboardDate, showToast]
   );
 
   const updateMemberRole = useCallback(
@@ -1620,7 +1671,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : `${targetName} is now a Participant`
         );
         void refreshGroups();
-        void loadLeaderboard(groupId, selectedMonth, true);
+        void loadLeaderboard(groupId, selectedLeaderboardDate, true);
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1628,7 +1679,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, loadLeaderboard, refreshGroups, selectedMonth, showToast]
+    [activeGroup, api, loadLeaderboard, refreshGroups, selectedLeaderboardDate, showToast]
   );
 
   const createGroup = useCallback(
@@ -1641,11 +1692,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cacheSet(`group:${group.id}`, group);
         setActiveGroupId(group.id);
 
-        const month = getCurrentMonthInTimezone(group.timezone || deviceTz);
+        const today = getTodayInTimezone(group.timezone || deviceTz);
 
         setGroups(list);
         setActiveGroup(group);
-        setSelectedMonth(month);
+        setSelectedLeaderboardDate(today);
         setShowGroupSettings(false);
         setShowGroupPrayerLog(false);
         setActiveTab('leaderboard');
@@ -1653,7 +1704,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsLoading(false);
         showToast(`Group "${group.name}" created`);
 
-        void loadLeaderboard(group.id, month, true);
+        void loadLeaderboard(group.id, today, true);
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1747,7 +1798,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         void loadSchedule(selectedDate, true);
         if (activeGroup) {
-          void loadLeaderboard(activeGroup.id, selectedMonth, true);
+          void loadLeaderboard(activeGroup.id, selectedLeaderboardDate, true);
         }
         return true;
       } catch (err) {
@@ -1763,7 +1814,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loadLeaderboard,
       loadSchedule,
       selectedDate,
-      selectedMonth,
+      selectedLeaderboardDate,
       showToast,
     ]
   );
@@ -1819,7 +1870,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         void loadSchedule(selectedDate, true);
         if (activeGroup) {
-          void loadLeaderboard(activeGroup.id, selectedMonth, true);
+          void loadLeaderboard(activeGroup.id, selectedLeaderboardDate, true);
         }
         return true;
       } catch (err) {
@@ -1835,28 +1886,79 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loadLeaderboard,
       loadSchedule,
       selectedDate,
-      selectedMonth,
+      selectedLeaderboardDate,
       showToast,
     ]
   );
 
-  const changeMonth = useCallback(
-    (deltaMonths: number) => {
+  const changeLeaderboardDay = useCallback(
+    (deltaDays: number) => {
       if (!activeGroup) return;
-      const next = shiftMonth(selectedMonth, deltaMonths);
-      setSelectedMonth(next);
+      const today = getTodayInTimezone(activeGroup.timezone || deviceTz);
+      const next = stepLeaderboardDay(selectedLeaderboardDate, deltaDays, today);
+      if (next === selectedLeaderboardDate) return;
+      setSelectedLeaderboardDate(next);
       void loadLeaderboard(activeGroup.id, next);
     },
-    [activeGroup, loadLeaderboard, selectedMonth]
+    [activeGroup, deviceTz, loadLeaderboard, selectedLeaderboardDate]
   );
+
+  const changeLeaderboardMonth = useCallback(
+    (deltaMonths: number) => {
+      if (!activeGroup) return;
+      const today = getTodayInTimezone(activeGroup.timezone || deviceTz);
+      const next = stepLeaderboardMonth(selectedLeaderboardDate, deltaMonths, today);
+      if (next === selectedLeaderboardDate) return;
+      setSelectedLeaderboardDate(next);
+      void loadLeaderboard(activeGroup.id, next);
+    },
+    [activeGroup, deviceTz, loadLeaderboard, selectedLeaderboardDate]
+  );
+
+  const jumpLeaderboardToLatest = useCallback(() => {
+    if (!activeGroup) return;
+    const today = getTodayInTimezone(activeGroup.timezone || deviceTz);
+    setSelectedLeaderboardDate(today);
+    void loadLeaderboard(activeGroup.id, today);
+  }, [activeGroup, deviceTz, loadLeaderboard]);
+
+  const clampSelectedLeaderboardDate = useCallback(
+    (date: string, timezone?: string | null): string => {
+      const today = getTodayInTimezone(timezone || activeGroup?.timezone || deviceTz);
+      return date > today ? today : date;
+    },
+    [activeGroup?.timezone, deviceTz]
+  );
+
+  const setLeaderboardDate = useCallback(
+    (date: string) => {
+      if (!activeGroup) return;
+      const clamped = clampSelectedLeaderboardDate(date, activeGroup.timezone);
+      setSelectedLeaderboardDate(clamped);
+      void loadLeaderboard(activeGroup.id, clamped);
+    },
+    [activeGroup, clampSelectedLeaderboardDate, loadLeaderboard]
+  );
+
+  const changeMonth = changeLeaderboardMonth;
 
   const refreshLeaderboard = useCallback(async () => {
     if (!activeGroup) return;
+    const clamped = clampSelectedLeaderboardDate(selectedLeaderboardDate, activeGroup.timezone);
+    if (clamped !== selectedLeaderboardDate) {
+      setSelectedLeaderboardDate(clamped);
+    }
     await Promise.all([
-      loadLeaderboard(activeGroup.id, selectedMonth),
+      loadLeaderboard(activeGroup.id, clamped),
       refreshActiveGroup(),
     ]);
-  }, [activeGroup, loadLeaderboard, refreshActiveGroup, selectedMonth]);
+  }, [
+    activeGroup,
+    clampSelectedLeaderboardDate,
+    loadLeaderboard,
+    refreshActiveGroup,
+    selectedLeaderboardDate,
+  ]);
 
   const generateInvite = useCallback(
     async (opts?: CreateInviteRequest): Promise<InviteDto | null> => {
@@ -1922,10 +2024,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated = await api.updateGroup(activeGroup.id, payload);
         cacheSet(`group:${updated.id}`, updated);
         setActiveGroup(updated);
+        const clamped = clampSelectedLeaderboardDate(selectedLeaderboardDate, updated.timezone);
+        if (clamped !== selectedLeaderboardDate) {
+          setSelectedLeaderboardDate(clamped);
+        }
         setIsLoading(false);
         showToast('Group settings saved');
         void refreshGroups();
-        void loadLeaderboard(updated.id, selectedMonth, true);
+        void loadLeaderboard(updated.id, clamped, true);
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1933,7 +2039,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, loadLeaderboard, refreshGroups, selectedMonth, showToast]
+    [
+      activeGroup,
+      api,
+      clampSelectedLeaderboardDate,
+      loadLeaderboard,
+      refreshGroups,
+      selectedLeaderboardDate,
+      showToast,
+    ]
   );
 
   const saveScoringConfig = useCallback(
@@ -1946,7 +2060,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveGroup(updated);
         setIsLoading(false);
         showToast('Scoring rules updated');
-        void loadLeaderboard(updated.id, selectedMonth, true);
+        void loadLeaderboard(updated.id, selectedLeaderboardDate, true);
         return true;
       } catch (err) {
         setIsLoading(false);
@@ -1954,7 +2068,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [activeGroup, api, loadLeaderboard, selectedMonth, showToast]
+    [activeGroup, api, loadLeaderboard, selectedLeaderboardDate, showToast]
   );
 
   const patchUserInState = useCallback((updatedUser: UserDto) => {
@@ -2116,7 +2230,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             void loadSchedule(selectedDate, true);
           }
           if (activeGroup) {
-            void loadLeaderboard(activeGroup.id, selectedMonth, true);
+            void loadLeaderboard(activeGroup.id, selectedLeaderboardDate, true);
           }
         }
         return;
@@ -2169,7 +2283,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             });
             void loadSchedule(targetDate, true);
             if (activeGroup) {
-              void loadLeaderboard(activeGroup.id, selectedMonth, true);
+              void loadLeaderboard(activeGroup.id, selectedLeaderboardDate, true);
             }
             const label = PRAYER_LABELS[targetPrayer];
             showToast(log.is_late ? `${label} logged (late)` : `${label} logged`);
@@ -2191,7 +2305,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     myLocation?.timezone,
     schedule?.timezone,
     selectedDate,
-    selectedMonth,
+    selectedLeaderboardDate,
     showToast,
   ]);
 
@@ -2414,7 +2528,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (effectiveActiveTab === 'today' && !isPureSpectator) {
       void loadSchedule(selectedDate, true);
     } else if (effectiveActiveTab === 'leaderboard' && activeGroup) {
-      void loadLeaderboard(activeGroup.id, selectedMonth, true);
+      void loadLeaderboard(activeGroup.id, selectedLeaderboardDate, true);
       void refreshActiveGroup();
     }
   }, [
@@ -2428,7 +2542,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loadSchedule,
     refreshActiveGroup,
     selectedDate,
-    selectedMonth,
+    selectedLeaderboardDate,
   ]);
 
   const value = useMemo<AppContextValue>(
@@ -2437,6 +2551,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authManager,
       apiBaseUrl,
       platform,
+      pwaStatus,
       isBootstrapping,
       isLoading,
       isOnline,
@@ -2449,6 +2564,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isPureSpectator,
       selectedDate,
       schedule,
+      selectedLeaderboardDate,
       selectedMonth,
       leaderboard,
       latestInvite,
@@ -2493,6 +2609,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
       openInstallGuide: () => setInstallGuideOpen(true),
       closeInstallGuide: () => setInstallGuideOpen(false),
+      triggerInstallApp,
       applySwUpdate: applyServiceWorkerUpdate,
       dismissSwUpdate: dismissServiceWorkerUpdate,
       dismissJoinRoute,
@@ -2525,6 +2642,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       logPrayerNow,
       logPrayerAtLocalTime,
       deletePrayerLog,
+      changeLeaderboardDay,
+      changeLeaderboardMonth,
+      jumpLeaderboardToLatest,
+      setLeaderboardDate,
       changeMonth,
       refreshLeaderboard,
       generateInvite,
@@ -2546,6 +2667,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authManager,
       cancelStandaloneHandoff,
       changeDate,
+      changeLeaderboardDay,
+      changeLeaderboardMonth,
       changeMonth,
       clearAuthCallbackRoute,
       closeGroupPrayerLog,
@@ -2572,6 +2695,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isOnline,
       isPureSpectator,
       joinInviteInput,
+      jumpLeaderboardToLatest,
       kickMember,
       latestInvite,
       leaderboard,
@@ -2586,6 +2710,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingInviteCode,
       pendingTimePickerRequest,
       platform,
+      pwaStatus,
       prepareStandaloneHandoff,
       refreshActiveGroup,
       refreshConfig,
@@ -2607,11 +2732,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       schedule,
       selectTab,
       selectedDate,
+      selectedLeaderboardDate,
       selectedMonth,
       sendTestReminder,
       sendingTestReminder,
       serverConfig,
       setDate,
+      setLeaderboardDate,
       setPendingInviteCode,
       setThemeMode,
       setTimeFormatMode,
@@ -2629,6 +2756,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       timeFormatMode,
       toast,
       toggleReminders,
+      triggerInstallApp,
       updateMemberRole,
       updateReminderMinutes,
     ]

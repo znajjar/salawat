@@ -163,6 +163,63 @@ export function shiftMonth(monthStr: string, deltaMonths: number): string {
   return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}`;
 }
 
+/**
+ * Returns the final calendar date (`YYYY-MM-DD`) of a `YYYY-MM` month,
+ * accurately handling 28/29/30/31-day months and leap years.
+ */
+export function getLastDayOfMonth(yearMonth: string): string {
+  const [y, m] = yearMonth.split('-').map(Number);
+  if (!y || !m) return `${yearMonth}-28`;
+  const dt = new Date(Date.UTC(y, m, 0));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+export function canStepLeaderboardNextDay(currentDate: string, todayDate: string): boolean {
+  return currentDate < todayDate;
+}
+
+export function canStepLeaderboardNextMonth(currentDate: string, todayDate: string): boolean {
+  return currentDate.slice(0, 7) < todayDate.slice(0, 7);
+}
+
+/**
+ * Steps the Leaderboard date by `deltaDays` (crossing month/year boundaries smoothly)
+ * and strictly clamps the result so future dates beyond `todayDate` are never allowed.
+ */
+export function stepLeaderboardDay(
+  currentDate: string,
+  deltaDays: number,
+  todayDate: string
+): string {
+  const candidate = shiftDate(currentDate, deltaDays);
+  return candidate > todayDate ? todayDate : candidate;
+}
+
+/**
+ * Jumps the Leaderboard by `deltaMonths`, landing on the last day of any past month
+ * and clamping to `todayDate` when landing in (or attempting to move beyond) the current month.
+ */
+export function stepLeaderboardMonth(
+  currentDate: string,
+  deltaMonths: number,
+  todayDate: string
+): string {
+  const clampedCurrent = currentDate > todayDate ? todayDate : currentDate;
+  if (deltaMonths === 0) return clampedCurrent;
+
+  const currentMonth = clampedCurrent.slice(0, 7);
+  const todayMonth = todayDate.slice(0, 7);
+  if (deltaMonths > 0 && currentMonth >= todayMonth) {
+    return clampedCurrent;
+  }
+
+  const targetMonth = shiftMonth(currentMonth, deltaMonths);
+  if (targetMonth >= todayMonth) {
+    return todayDate;
+  }
+  return getLastDayOfMonth(targetMonth);
+}
+
 export function is24HourFromResolvedOptions(
   options: { hour12?: boolean; hourCycle?: string } | null | undefined
 ): boolean | null {
@@ -273,6 +330,30 @@ export function formatShortMonthDay(dateStr: string): string {
     month: 'short',
     day: 'numeric',
   }).format(dt);
+}
+
+export function formatWeekdayShortMonthDay(dateStr: string, includeYear = false): string {
+  const { year, month, day } = parseYyyyMmDd(dateStr);
+  if (!year || !month || !day) return dateStr;
+  const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  }).format(dt);
+}
+
+export function formatMonthToDateRange(dateStr: string): string {
+  const { year, month, day } = parseYyyyMmDd(dateStr);
+  if (!year || !month || !day) return dateStr;
+  const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  const mon = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+  }).format(dt);
+  return day <= 1 ? `${mon} 1` : `${mon} 1–${day}`;
 }
 
 export function formatMonthHeading(monthStr: string): string {

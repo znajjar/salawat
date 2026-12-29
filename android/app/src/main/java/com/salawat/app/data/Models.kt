@@ -1001,8 +1001,31 @@ data class LeaderboardResponse(
     val timezone: String,
     val isMonthComplete: Boolean,
     val winnerUserId: String?,
-    val entries: List<LeaderboardEntry>
-)
+    val entries: List<LeaderboardEntry>,
+    val asOfDate: String? = null,
+    val isHistoricalSnapshot: Boolean = false
+) {
+    companion object {
+        fun fromJson(json: JSONObject): LeaderboardResponse {
+            val arr = json.optJSONArray("entries") ?: JSONArray()
+            val entries = buildList {
+                for (i in 0 until arr.length()) {
+                    add(LeaderboardEntry.fromJson(arr.getJSONObject(i)))
+                }
+            }
+            return LeaderboardResponse(
+                groupId = json.getString("group_id"),
+                month = json.getString("month"),
+                timezone = json.getString("timezone"),
+                isMonthComplete = json.optBoolean("is_month_complete", false),
+                winnerUserId = optJsonString(json, "winner_user_id"),
+                entries = entries,
+                asOfDate = optJsonString(json, "as_of_date"),
+                isHistoricalSnapshot = json.optBoolean("is_historical_snapshot", false)
+            )
+        }
+    }
+}
 
 enum class TimingStatus(val apiKey: String, val label: String) {
     ON_TIME("on_time", "On Time"),

@@ -310,13 +310,227 @@
   transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s var(--ease-ios);
 }
 
-.lb-month-nav-btn:hover {
+.lb-month-nav-btn:hover:not(:disabled) {
   background: var(--color-primary-container);
   color: var(--color-on-primary-container);
 }
 
-.lb-month-nav-btn:active {
+.lb-month-nav-btn:active:not(:disabled) {
   transform: scale(0.93);
+}
+
+.lb-month-nav-btn:disabled {
+  background: rgba(230, 238, 234, 0.55);
+  color: rgba(111, 126, 120, 0.34);
+  cursor: not-allowed;
+  transform: none;
+}
+
+:root[data-theme='dark'] .lb-month-nav-btn:disabled {
+  background: rgba(34, 43, 39, 0.42);
+  color: rgba(134, 148, 142, 0.28);
+}
+
+/* Option 1 — Dual-Chevron Stepping Pill (« ‹  Tue, Dec 29  › ») */
+.lb-date-bar {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 460px;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--color-on-surface);
+  border: 1px solid rgba(20, 30, 27, 0.12);
+  box-shadow:
+    0 10px 28px rgba(10, 24, 20, 0.14),
+    0 2px 8px rgba(10, 24, 20, 0.08);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+:root[data-theme='dark'] .lb-date-bar {
+  background: rgba(23, 30, 27, 0.9);
+  border-color: rgba(224, 231, 228, 0.14);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.5),
+    0 2px 10px rgba(0, 0, 0, 0.34);
+}
+
+.lb-step-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.lb-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 42px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s var(--ease-ios);
+}
+
+.lb-step-month {
+  width: 34px;
+  background: var(--color-surface-container-low);
+  border-color: var(--color-outline-variant);
+  color: var(--color-on-surface-variant);
+}
+
+.lb-step-month:hover:not(:disabled) {
+  background: var(--color-surface-container-high);
+  color: var(--color-on-surface);
+}
+
+.lb-step-day {
+  width: 38px;
+  background: rgba(15, 107, 86, 0.10);
+  border-color: rgba(15, 107, 86, 0.18);
+  color: var(--color-primary);
+}
+
+:root[data-theme='dark'] .lb-step-day {
+  background: rgba(108, 217, 188, 0.14);
+  border-color: rgba(108, 217, 188, 0.24);
+}
+
+.lb-step-day:hover:not(:disabled) {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  border-color: rgba(15, 107, 86, 0.28);
+}
+
+.lb-step-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.lb-step-btn:disabled {
+  background: rgba(230, 238, 234, 0.55);
+  color: rgba(111, 126, 120, 0.34);
+  border-color: rgba(191, 201, 196, 0.45);
+  cursor: not-allowed;
+  transform: none;
+}
+
+:root[data-theme='dark'] .lb-step-btn:disabled {
+  background: rgba(34, 43, 39, 0.42);
+  color: rgba(134, 148, 142, 0.28);
+  border-color: rgba(61, 74, 69, 0.35);
+}
+
+.lb-date-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lb-date-label {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--color-on-surface);
+}
+
+.lb-date-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 18px;
+}
+
+.lb-date-live-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-primary);
+  line-height: 1.1;
+}
+
+.lb-live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.lb-latest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 21px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(15, 107, 86, 0.22);
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  transition: filter 0.14s ease, transform 0.12s var(--ease-ios);
+}
+
+:root[data-theme='dark'] .lb-latest-chip {
+  border-color: rgba(108, 217, 188, 0.28);
+}
+
+.lb-latest-chip:hover {
+  filter: brightness(0.96);
+}
+
+.lb-latest-chip:active {
+  transform: scale(0.95);
+}
+
+.lb-overview-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-primary);
+  font-weight: 700;
+}
+
+.lb-overview-snapshot {
+  color: #7A5408;
+  font-weight: 700;
+}
+
+:root[data-theme='dark'] .lb-overview-snapshot {
+  color: #FFE5B4;
+}
+
+.lb-overview-final {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #8A5E08;
+  font-weight: 700;
+}
+
+:root[data-theme='dark'] .lb-overview-final {
+  color: #F4C868;
 }
 
 .lb-month-center {

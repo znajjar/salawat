@@ -26,7 +26,7 @@ export const LeaderboardMonthDock: React.FC<LeaderboardMonthDockProps> = ({
     () => getCurrentMonthInTimezone(groupTimezone),
     [groupTimezone]
   );
-  const isViewingCurrentMonth = selectedMonth === currentMonth;
+  const isViewingCurrentMonth = selectedMonth >= currentMonth;
 
   const handleJumpToThisMonth = () => {
     const delta = monthDiff(selectedMonth, currentMonth);
@@ -72,8 +72,9 @@ export const LeaderboardMonthDock: React.FC<LeaderboardMonthDockProps> = ({
           type="button"
           className="lb-month-nav-btn"
           onClick={() => onChangeMonth(1)}
+          disabled={isViewingCurrentMonth}
           aria-label="Next month"
-          title="Next month (])"
+          title={isViewingCurrentMonth ? 'Already in current month' : 'Next month (])'}
         >
           <ArrowRight size={19} aria-hidden="true" />
         </button>

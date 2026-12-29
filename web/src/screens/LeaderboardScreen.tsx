@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { CreateGroupModal } from '../components/CreateGroupModal';
 import { GroupSwitcherSheet } from '../components/GroupSwitcherSheet';
-import { LeaderboardMonthDock } from '../components/LeaderboardMonthDock';
+import { LeaderboardDateDock } from '../components/LeaderboardDateDock';
 import { PrayerLogDetailSheet } from '../components/PrayerLogDetailSheet';
 import { UserAvatar } from '../components/ui';
 import {
@@ -31,8 +31,13 @@ import {
 } from '../lib/leaderboardMatrix';
 import { getTimingStatusMeta } from '../lib/prayerLogFormat';
 import {
+  canStepLeaderboardNextDay,
+  canStepLeaderboardNextMonth,
   formatMonthHeading,
+  formatMonthToDateRange,
+  formatShortMonthDay,
   formatShortMonthHeading,
+  formatWeekdayShortMonthDay,
   getCurrentMonthInTimezone,
   getTodayInTimezone,
 } from '../lib/prayerTime';
@@ -69,7 +74,7 @@ export const LeaderboardScreen: React.FC = () => {
     isPureSpectator,
     currentUser,
     myLocation,
-    selectedMonth,
+    selectedLeaderboardDate,
     leaderboard,
     pendingInviteCode,
     showGroupSettings,
@@ -79,7 +84,9 @@ export const LeaderboardScreen: React.FC = () => {
     openGroup,
     createGroup,
     joinInviteInput,
-    changeMonth,
+    changeLeaderboardDay,
+    changeLeaderboardMonth,
+    jumpLeaderboardToLatest,
     refreshLeaderboard,
     openGroupSettings,
     closeGroupSettings,
@@ -102,11 +109,11 @@ export const LeaderboardScreen: React.FC = () => {
     }
   }, [pendingInviteCode]);
 
-  // Clear any open Log Detail sheet when active group or selected month changes
+  // Clear any open Log Detail sheet when active group or selected date changes
   const activeGroupId = activeGroup?.id ?? null;
   useEffect(() => {
     setSelectedLog(null);
-  }, [activeGroupId, selectedMonth]);
+  }, [activeGroupId, selectedLeaderboardDate]);
 
   // Keep relative timestamps fresh while viewing the screen / detail sheet
   useEffect(() => {
@@ -142,17 +149,25 @@ export const LeaderboardScreen: React.FC = () => {
     [groupTimezone, nowMs]
   );
 
+  const groupTodayDate = useMemo(
+    () => getTodayInTimezone(groupTimezone, new Date(nowMs)),
+    [groupTimezone, nowMs]
+  );
+
   const viewerTodayDate = useMemo(
     () => getTodayInTimezone(viewerTimezone, new Date(nowMs)),
     [viewerTimezone, nowMs]
   );
+
+  const canNextDay = canStepLeaderboardNextDay(selectedLeaderboardDate, groupTodayDate);
+  const canNextMonth = canStepLeaderboardNextMonth(selectedLeaderboardDate, groupTodayDate);
 
   const normalizedScoring = useMemo(
     () => (activeGroup ? normalizeScoringConfig(activeGroup.scoring_config) : null),
     [activeGroup]
   );
 
-  // Keyboard shortcuts [ and ] for iPad Magic Keyboard & Desktop
+  // Keyboard shortcuts: [ / ] step days, Shift+[ / Shift+] step months (respecting no-future guards)
   useEffect(() => {
     if (
       showGroupSettings ||
@@ -176,19 +191,28 @@ export const LeaderboardScreen: React.FC = () => {
       ) {
         return;
       }
-      if (e.key === '[') {
+      if (e.key === '{' || (e.shiftKey && e.code === 'BracketLeft')) {
         e.preventDefault();
-        changeMonth(-1);
+        changeLeaderboardMonth(-1);
+      } else if (e.key === '}' || (e.shiftKey && e.code === 'BracketRight')) {
+        e.preventDefault();
+        if (canNextMonth) changeLeaderboardMonth(1);
+      } else if (e.key === '[') {
+        e.preventDefault();
+        changeLeaderboardDay(-1);
       } else if (e.key === ']') {
         e.preventDefault();
-        changeMonth(1);
+        if (canNextDay) changeLeaderboardDay(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeGroup,
-    changeMonth,
+    canNextDay,
+    canNextMonth,
+    changeLeaderboardDay,
+    changeLeaderboardMonth,
     createOpen,
     selectedLog,
     showGroupPrayerLog,
@@ -342,15 +366,28 @@ export const LeaderboardScreen: React.FC = () => {
     );
   }
 
+  const effectiveAsOfDate = leaderboard?.as_of_date ?? selectedLeaderboardDate;
+  const isMonthComplete = Boolean(leaderboard?.is_month_complete);
+  const isHistoricalSnapshot = Boolean(
+    leaderboard &&
+      !isMonthComplete &&
+      (leaderboard.is_historical_snapshot || effectiveAsOfDate < groupTodayDate)
+  );
   const isViewingActiveMonth = Boolean(
     leaderboard &&
-      !leaderboard.is_month_complete &&
-      (monthStats?.hasAnyTodayMatrix || leaderboard.month === currentMonth)
+      !isMonthComplete &&
+      (isHistoricalSnapshot || monthStats?.hasAnyTodayMatrix || leaderboard.month === currentMonth)
   );
+  const includeSnapshotYear = effectiveAsOfDate.slice(0, 4) !== groupTodayDate.slice(0, 4);
+  const asOfWeekdayShort = formatWeekdayShortMonthDay(effectiveAsOfDate, includeSnapshotYear);
+  const asOfShortDate = formatShortMonthDay(effectiveAsOfDate);
+  const monthToDateRange = formatMonthToDateRange(effectiveAsOfDate);
   const fullMonthLabel = leaderboard ? formatMonthHeading(leaderboard.month) : '';
   const shortMonthLabel = leaderboard ? formatShortMonthHeading(leaderboard.month) : '';
   const legendLiveDate = leaderboard
-    ? resolveLegendLiveDate(leaderboard, viewerTodayDate)
+    ? isHistoricalSnapshot
+      ? asOfShortDate
+      : resolveLegendLiveDate(leaderboard, viewerTodayDate)
     : '';
 
   return (
@@ -466,20 +503,31 @@ export const LeaderboardScreen: React.FC = () => {
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 8,
+                    flexWrap: 'wrap',
                   }}
                 >
                   <span style={{ fontWeight: 700, fontSize: 15 }}>Month Overview</span>
-                  <span
-                    className="field-hint"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  >
-                    <Users size={13} aria-hidden="true" />
-                    {monthStats.totalMembers}{' '}
-                    {monthStats.totalMembers === 1 ? 'member' : 'members'}
-                    {spectatorCount > 0
-                      ? ` · ${spectatorCount} ${spectatorCount === 1 ? 'spectator' : 'spectators'}`
-                      : ''}
-                  </span>
+                  {isHistoricalSnapshot ? (
+                    <span className="badge badge-secondary lb-legend-badge ss-tabular">
+                      As of {asOfShortDate}
+                    </span>
+                  ) : isMonthComplete ? (
+                    <span className="badge badge-secondary lb-legend-badge ss-tabular">
+                      Final · {asOfShortDate}
+                    </span>
+                  ) : (
+                    <span
+                      className="field-hint"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    >
+                      <Users size={13} aria-hidden="true" />
+                      {monthStats.totalMembers}{' '}
+                      {monthStats.totalMembers === 1 ? 'member' : 'members'}
+                      {spectatorCount > 0
+                        ? ` · ${spectatorCount} ${spectatorCount === 1 ? 'spectator' : 'spectators'}`
+                        : ''}
+                    </span>
+                  )}
                 </div>
 
                 <div className="lb-stats-grid">
@@ -500,9 +548,11 @@ export const LeaderboardScreen: React.FC = () => {
                       {monthStats.activeMembers} / {monthStats.totalMembers}
                     </span>
                     <span className="field-hint">
-                      {leaderboard.is_month_complete
+                      {isMonthComplete
                         ? `logged in ${shortMonthLabel}`
-                        : 'logged this month'}
+                        : isHistoricalSnapshot
+                          ? `logged ${monthToDateRange}`
+                          : 'logged this month'}
                     </span>
                   </div>
                 </div>
@@ -521,7 +571,6 @@ export const LeaderboardScreen: React.FC = () => {
                 </div>
 
                 <div className="lb-kbd-hint">
-                  <span>Tip: press</span>
                   <kbd className="sidebar-kbd" style={{ display: 'inline-flex' }}>
                     [
                   </kbd>
@@ -529,16 +578,18 @@ export const LeaderboardScreen: React.FC = () => {
                   <kbd className="sidebar-kbd" style={{ display: 'inline-flex' }}>
                     ]
                   </kbd>
-                  <span>to switch months</span>
+                  <span>days · Shift + [ / ] months</span>
                 </div>
               </section>
             )}
 
-            {leaderboard.is_month_complete ? (
+            {isMonthComplete ? (
               <section className="card lb-legend-card" aria-label="Completed month note">
                 <div className="lb-legend-head">
                   <span className="lb-legend-title">Month Finalized</span>
-                  <span className="badge badge-secondary lb-legend-badge">Final</span>
+                  <span className="badge badge-secondary lb-legend-badge ss-tabular">
+                    Final · {asOfShortDate}
+                  </span>
                 </div>
                 <div className="lb-legend-note">
                   <Trophy
@@ -548,16 +599,25 @@ export const LeaderboardScreen: React.FC = () => {
                   />
                   <span>
                     <strong>{fullMonthLabel}</strong> is complete. Cards display finalized monthly
-                    points per prayer instead of today&apos;s live prayer strip.
+                    points per prayer instead of daily prayer slots.
                   </span>
                 </div>
               </section>
             ) : isViewingActiveMonth ? (
-              <section className="card lb-legend-card" aria-label="Today's prayers legend">
+              <section
+                className="card lb-legend-card"
+                aria-label={isHistoricalSnapshot ? 'Snapshot prayers legend' : "Today's prayers legend"}
+              >
                 <div className="lb-legend-head">
-                  <span className="lb-legend-title">Today&apos;s Prayers Legend</span>
-                  <span className="badge badge-primary lb-legend-badge ss-tabular">
-                    Live · {legendLiveDate}
+                  <span className="lb-legend-title">
+                    {isHistoricalSnapshot ? 'Daily Prayers Legend' : "Today's Prayers Legend"}
+                  </span>
+                  <span
+                    className={`badge ${
+                      isHistoricalSnapshot ? 'badge-secondary' : 'badge-primary'
+                    } lb-legend-badge ss-tabular`}
+                  >
+                    {isHistoricalSnapshot ? `Snapshot · ${asOfShortDate}` : `Live · ${legendLiveDate}`}
                   </span>
                 </div>
 
@@ -574,7 +634,12 @@ export const LeaderboardScreen: React.FC = () => {
                     <span className="lb-legend-swatch sw-later" aria-hidden="true" />
                     <span>Later Day</span>
                   </div>
-                  {showSlotLegend ? (
+                  {isHistoricalSnapshot ? (
+                    <div className="lb-legend-pill">
+                      <span className="lb-legend-swatch sw-missed" aria-hidden="true" />
+                      <span>Missed</span>
+                    </div>
+                  ) : showSlotLegend ? (
                     <>
                       <div className="lb-legend-pill">
                         <span className="lb-legend-swatch sw-open" aria-hidden="true" />
@@ -629,12 +694,24 @@ export const LeaderboardScreen: React.FC = () => {
                 <span className="lb-mobile-overview-metric">
                   <Users size={12} aria-hidden="true" />
                   <strong>{monthStats.totalMembers}</strong> ·{' '}
-                  {leaderboard.is_month_complete ? 'Final' : 'Live'}
+                  {isMonthComplete ? (
+                    <span className="lb-overview-final">
+                      <Trophy size={11} aria-hidden="true" />
+                      Final · {asOfShortDate}
+                    </span>
+                  ) : isHistoricalSnapshot ? (
+                    <span className="lb-overview-snapshot">{monthToDateRange}</span>
+                  ) : (
+                    <span className="lb-overview-live">
+                      <span className="lb-live-dot" aria-hidden="true" />
+                      Live
+                    </span>
+                  )}
                 </span>
               </div>
             )}
 
-            {/* Compact Color Legend (<1024px) during active month so parents on iPhone know each tile */}
+            {/* Compact Color Legend (<1024px) during active month or historical snapshot */}
             {isViewingActiveMonth && (
               <div className="lb-mobile-legend" aria-label="Prayer status legend">
                 <span className="lb-mobile-legend-item">
@@ -649,7 +726,12 @@ export const LeaderboardScreen: React.FC = () => {
                   <span className="lb-legend-swatch sw-later" aria-hidden="true" />
                   Later
                 </span>
-                {showSlotLegend ? (
+                {isHistoricalSnapshot ? (
+                  <span className="lb-mobile-legend-item">
+                    <span className="lb-legend-swatch sw-missed" aria-hidden="true" />
+                    Missed
+                  </span>
+                ) : showSlotLegend ? (
                   <>
                     <span className="lb-mobile-legend-item">
                       <span className="lb-legend-swatch sw-open" aria-hidden="true" />
@@ -696,6 +778,10 @@ export const LeaderboardScreen: React.FC = () => {
                   groupTimezone={groupTimezone}
                   viewerTimezone={viewerTimezone}
                   viewerTodayDate={viewerTodayDate}
+                  effectiveAsOfDate={effectiveAsOfDate}
+                  isHistoricalSnapshot={isHistoricalSnapshot}
+                  asOfWeekdayShort={asOfWeekdayShort}
+                  asOfShortDate={asOfShortDate}
                   use24Hour={use24Hour}
                   onSelectLog={handleSelectLog}
                 />
@@ -705,12 +791,14 @@ export const LeaderboardScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Bottom Month Selector (shown only in active group leaderboard view) */}
-      <LeaderboardMonthDock
-        selectedMonth={selectedMonth}
-        groupTimezone={groupTimezone}
-        isMonthComplete={Boolean(leaderboard?.is_month_complete)}
-        onChangeMonth={changeMonth}
+      {/* Floating Bottom Dual-Chevron Day & Month Stepping Pill */}
+      <LeaderboardDateDock
+        selectedDate={selectedLeaderboardDate}
+        todayDate={groupTodayDate}
+        isMonthComplete={isMonthComplete}
+        onChangeDay={changeLeaderboardDay}
+        onChangeMonth={changeLeaderboardMonth}
+        onJumpToLatest={jumpLeaderboardToLatest}
       />
 
       {/* Switch Group Modal / Sheet */}
@@ -770,6 +858,10 @@ interface LeaderboardRowProps {
   groupTimezone: string;
   viewerTimezone: string;
   viewerTodayDate: string;
+  effectiveAsOfDate: string;
+  isHistoricalSnapshot: boolean;
+  asOfWeekdayShort: string;
+  asOfShortDate: string;
   use24Hour: boolean;
   onSelectLog: (log: GroupPrayerLogItem) => void;
 }
@@ -781,6 +873,10 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
   groupTimezone,
   viewerTimezone,
   viewerTodayDate,
+  effectiveAsOfDate,
+  isHistoricalSnapshot,
+  asOfWeekdayShort,
+  asOfShortDate,
   use24Hour,
   onSelectLog,
 }) => {
@@ -789,8 +885,12 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
 
   const isGoldLeader = isGoldLeaderEntry(leaderboard, entry);
   const eyebrow = useMemo(
-    () => computeLeaderEyebrow(leaderboard, entry),
-    [entry, leaderboard]
+    () =>
+      computeLeaderEyebrow(leaderboard, entry, {
+        isHistoricalSnapshot,
+        snapshotShortDate: asOfShortDate,
+      }),
+    [asOfShortDate, entry, isHistoricalSnapshot, leaderboard]
   );
   const stripMode = useMemo(
     () => resolveEntryStripMode(leaderboard, entry, currentMonth),
@@ -856,8 +956,9 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
 
   const tzChip = useMemo(() => {
     if (stripMode !== 'today_matrix') return null;
-    return formatMatrixTimezoneChip(entry, viewerTimezone, viewerTodayDate);
-  }, [entry, stripMode, viewerTodayDate, viewerTimezone]);
+    const referenceDate = isHistoricalSnapshot ? effectiveAsOfDate : viewerTodayDate;
+    return formatMatrixTimezoneChip(entry, viewerTimezone, referenceDate);
+  }, [effectiveAsOfDate, entry, isHistoricalSnapshot, stripMode, viewerTodayDate, viewerTimezone]);
 
   const shortMonthLabel = useMemo(
     () => formatShortMonthHeading(leaderboard.month),
@@ -1001,12 +1102,12 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
         </div>
       </div>
 
-      {/* Bottom Strip: Active Month 5-Prayer Daily Matrix / Unconfigured Note / Completed Month Points */}
+      {/* Bottom Strip: Active/Snapshot 5-Prayer Daily Matrix / Unconfigured Note / Completed Month Points */}
       {stripMode === 'today_matrix' && todayMatrix && (
         <div className="lb-matrix-section">
           <div className="lb-matrix-head">
             <div className="lb-matrix-context ss-tabular">
-              <span>Today</span>
+              <span>{isHistoricalSnapshot ? asOfWeekdayShort : 'Today'}</span>
               {tzChip && (
                 <span className="lb-matrix-tz-chip font-mono" title={tzChip.title}>
                   {tzChip.hasGlobe && <Globe size={10} aria-hidden="true" />}
@@ -1024,7 +1125,11 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = ({
           <div
             className="lb-matrix-grid"
             role="group"
-            aria-label={`${entry.display_name}'s prayers today`}
+            aria-label={
+              isHistoricalSnapshot
+                ? `${entry.display_name}'s prayers on ${asOfWeekdayShort}`
+                : `${entry.display_name}'s prayers today`
+            }
           >
             {todayMatrix.cells.map((cell) => {
               if (!cell.log) {

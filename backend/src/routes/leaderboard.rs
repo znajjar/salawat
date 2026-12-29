@@ -6,7 +6,7 @@ use axum::{
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{user_location_from_columns, AuthUser};
@@ -16,24 +16,25 @@ use crate::models::{
     GroupPrayerLogsSummaryDto, GroupScoringConfig, LeaderboardEntryDto, LeaderboardResponse,
     PrayerName, PrayerTimingStatus, StreakStatus, TodayPrayerSlotDto, UserLocationDto,
 };
-use crate::prayer_times::ComputedPrayerWindow;
+use crate::prayer_times::{compute_day_windows, ComputedPrayerWindow};
 use crate::routes::groups::require_member_role;
 use crate::routes::prayers::parse_month_bounds;
 use crate::routes::AppState;
 use crate::scoring::calculate_points;
 use crate::streaks::{
-    apply_multiplier, evaluate_live_streak, is_effectively_preserved, is_same_prayer_day_log,
-    multiplier_pct_to_f64, resolve_active_prayer_day, week_prior, week_start,
-    weekly_multiplier_pct, PrayerDayRecord, RawDayOutcome,
+    apply_multiplier, evaluate_live_streak, evaluate_streak_as_of, is_effectively_preserved,
+    is_same_prayer_day_log, multiplier_pct_to_f64, resolve_active_prayer_day, week_prior,
+    week_start, weekly_multiplier_pct, ActivePrayerDay, PrayerDayRecord, RawDayOutcome,
 };
 
 const DEFAULT_LOGS_LIMIT: usize = 50;
 const MAX_LOGS_LIMIT: usize = 200;
 const BACKDATED_THRESHOLD_MINUTES: i64 = 5;
 
-#[derive(Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct LeaderboardQuery {
     pub month: Option<String>,
+    pub date: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -81,10 +82,23 @@ struct LoadedLeaderboardData {
     month_start: NaiveDate,
     month_end: NaiveDate,
     month_label: String,
+    as_of_date: NaiveDate,
+    is_month_complete: bool,
+    is_historical_snapshot: bool,
     members: Vec<LoadedMember>,
     logs: Vec<LoadedDetailedLog>,
     day_records_by_user: HashMap<String, HashMap<NaiveDate, PrayerDayRecord>>,
     outcomes_by_user: HashMap<String, HashMap<NaiveDate, RawDayOutcome>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedLeaderboardWindow {
+    month_start: NaiveDate,
+    month_end: NaiveDate,
+    month_label: String,
+    as_of_date: NaiveDate,
+    is_month_complete: bool,
+    is_historical_snapshot: bool,
 }
 
 struct LoadedLeaderboardLogsData {
@@ -417,6 +431,87 @@ fn parse_strict_iso_date(raw: &str, err_msg: &str) -> Result<NaiveDate, AppError
     Ok(parsed)
 }
 
+fn month_bounds_for_date(date: NaiveDate) -> Result<(NaiveDate, NaiveDate), AppError> {
+    let month_start = NaiveDate::from_ymd_opt(date.year(), date.month(), 1)
+        .ok_or_else(|| AppError::Internal("Failed to resolve month start".to_string()))?;
+    let (next_year, next_month) = if month_start.month() == 12 {
+        (month_start.year() + 1, 1)
+    } else {
+        (month_start.year(), month_start.month() + 1)
+    };
+    let month_end = NaiveDate::from_ymd_opt(next_year, next_month, 1)
+        .ok_or_else(|| AppError::Internal("Failed to compute next month".to_string()))?;
+    Ok((month_start, month_end))
+}
+
+fn resolve_leaderboard_window(
+    query: &LeaderboardQuery,
+    tz: chrono_tz::Tz,
+    now: DateTime<Utc>,
+) -> Result<ResolvedLeaderboardWindow, AppError> {
+    let group_today = now.with_timezone(&tz).date_naive();
+    let raw_date = query
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let raw_month = query
+        .month
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (month_start, month_end, month_label, as_of_date) = if let Some(date_str) = raw_date {
+        let requested_date =
+            parse_strict_iso_date(date_str, "Invalid date format, expected YYYY-MM-DD")?;
+        if requested_date > group_today {
+            return Err(AppError::BadRequest(
+                "Cannot view leaderboard for future dates".to_string(),
+            ));
+        }
+        let (ms, me) = month_bounds_for_date(requested_date)?;
+        let label = ms.format("%Y-%m").to_string();
+        if let Some(month_str) = raw_month {
+            let (parsed_ms, _) = parse_month_bounds(Some(month_str), tz)?;
+            if parsed_ms != ms || month_str != label {
+                return Err(AppError::BadRequest(
+                    "date must fall within the requested month".to_string(),
+                ));
+            }
+        }
+        (ms, me, label, requested_date)
+    } else if let Some(month_str) = raw_month {
+        let (ms, me) = parse_month_bounds(Some(month_str), tz)?;
+        let label = ms.format("%Y-%m").to_string();
+        let last_day_of_month = me - Duration::days(1);
+        // Preserves backwards compatibility for legacy `month`-only future-month queries
+        // (returning empty 200 rather than 400); `?date=<future>` is always strictly rejected.
+        let as_of = if me <= group_today {
+            last_day_of_month
+        } else {
+            group_today.min(last_day_of_month)
+        };
+        (ms, me, label, as_of)
+    } else {
+        let (ms, me) = month_bounds_for_date(group_today)?;
+        let label = ms.format("%Y-%m").to_string();
+        (ms, me, label, group_today)
+    };
+
+    let last_day_of_month = month_end - Duration::days(1);
+    let is_month_complete = (month_end <= group_today) && (as_of_date == last_day_of_month);
+    let is_historical_snapshot = (as_of_date < group_today) && !is_month_complete;
+
+    Ok(ResolvedLeaderboardWindow {
+        month_start,
+        month_end,
+        month_label,
+        as_of_date,
+        is_month_complete,
+        is_historical_snapshot,
+    })
+}
+
 fn encode_logs_cursor(sort: GroupPrayerLogsSort, item: &SortableLogItem) -> String {
     let payload = match sort {
         GroupPrayerLogsSort::Recent => LogsCursorPayload::Recent {
@@ -586,11 +681,11 @@ pub async fn get_leaderboard(
     Path(group_id): Path<String>,
     Query(query): Query<LeaderboardQuery>,
 ) -> Result<Json<LeaderboardResponse>, AppError> {
-    let response = compute_leaderboard_at(
+    let response = compute_leaderboard_for_query_at(
         &state,
         &auth.user.id,
         &group_id,
-        query.month.as_deref(),
+        &query,
         Utc::now(),
     )?;
     Ok(Json(response))
@@ -612,13 +707,33 @@ pub async fn get_leaderboard_logs(
     Ok(Json(response))
 }
 
-/// Loads all required SQLite rows under a single short DB lock, then releases the mutex
-/// before computing astronomical prayer windows, streaks, multipliers, and monthly scores.
+/// Backwards-compatible wrapper for callers querying by optional `month` at a deterministic `now`.
 pub fn compute_leaderboard_at(
     state: &AppState,
     requester_user_id: &str,
     group_id: &str,
     month: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<LeaderboardResponse, AppError> {
+    compute_leaderboard_for_query_at(
+        state,
+        requester_user_id,
+        group_id,
+        &LeaderboardQuery {
+            month: month.map(str::to_string),
+            date: None,
+        },
+        now,
+    )
+}
+
+/// Loads all required SQLite rows under a single short DB lock, then releases the mutex
+/// before computing astronomical prayer windows, streaks, multipliers, and monthly/snapshot scores.
+pub fn compute_leaderboard_for_query_at(
+    state: &AppState,
+    requester_user_id: &str,
+    group_id: &str,
+    query: &LeaderboardQuery,
     now: DateTime<Utc>,
 ) -> Result<LeaderboardResponse, AppError> {
     let loaded = state.db.with_conn(|conn| {
@@ -634,10 +749,15 @@ pub fn compute_leaderboard_at(
             .map_err(|_| AppError::Internal("Invalid stored timezone".to_string()))?;
         let scoring: GroupScoringConfig = serde_json::from_str(&scoring_json)?;
 
-        let (month_start, month_end) = parse_month_bounds(month, tz)?;
-        let start_str = month_start.format("%Y-%m-%d").to_string();
-        let end_str = month_end.format("%Y-%m-%d").to_string();
-        let month_label = month_start.format("%Y-%m").to_string();
+        let window = resolve_leaderboard_window(query, tz, now)?;
+        let start_str = window.month_start.format("%Y-%m-%d").to_string();
+        let logs_end = if window.is_historical_snapshot {
+            window.as_of_date.succ_opt().unwrap_or(window.month_end)
+        } else {
+            window.month_end
+        };
+        let end_str = logs_end.format("%Y-%m-%d").to_string();
+        let as_of_str = window.as_of_date.format("%Y-%m-%d").to_string();
 
         // Include competing group participants (admin + regular members; exclude spectators).
         let mut member_stmt = conn.prepare(
@@ -675,8 +795,7 @@ pub fn compute_leaderboard_at(
             });
         }
 
-        // Load monthly prayer logs (including pl.id & pl.logged_at for today_prayers and
-        // pl.prayer_date for per-day weekly multiplier lookup — zero extra SQL queries).
+        // Load monthly (or month-to-date through as_of_date for historical snapshots) prayer logs.
         let mut logs_stmt = conn.prepare(
             "SELECT pl.id, pl.user_id, pl.prayer_date, pl.prayer,
                     pl.prayed_at, pl.logged_at, pl.window_start, pl.window_end
@@ -706,8 +825,10 @@ pub fn compute_leaderboard_at(
             logs.push(row?);
         }
 
-        // Single batch fetch of user_prayer_days covering unlimited Completed+Preserved chains
-        // AND live active_prayer_date state across all timezones (even for historical ?month= queries).
+        // Single batch fetch of user_prayer_days covering unlimited Completed+Preserved chains,
+        // live active_prayer_date state across all timezones, AND the requested historical `as_of_date`
+        // (even when `as_of_date` is an incomplete day in the past, so `today_prayers` matches
+        // `/leaderboard/logs` byte-for-byte).
         let live_cutoff_str = (now.date_naive() - Duration::days(2))
             .format("%Y-%m-%d")
             .to_string();
@@ -719,31 +840,37 @@ pub fn compute_leaderboard_at(
              JOIN user_prayer_days upd ON upd.user_id = gm.user_id
              WHERE gm.group_id = ?1
                AND gm.role IN ('admin', 'member')
-               AND (upd.same_day_count = 5 OR upd.prayer_date >= ?2)
+               AND (upd.same_day_count = 5 OR upd.prayer_date >= ?2 OR upd.prayer_date = ?3)
              ORDER BY upd.user_id, upd.prayer_date DESC",
         )?;
-        let day_rows = days_stmt.query_map(rusqlite::params![group_id, live_cutoff_str], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, i64>(7)?,
-                row.get::<_, i64>(8)?,
-                row.get::<_, String>(9)?,
-            ))
-        })?;
+        let day_rows = days_stmt.query_map(
+            rusqlite::params![group_id, live_cutoff_str, as_of_str],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, i64>(8)?,
+                    row.get::<_, String>(9)?,
+                ))
+            },
+        )?;
         let (day_records_by_user, outcomes_by_user) = collect_prayer_day_maps(day_rows)?;
 
         Ok(LoadedLeaderboardData {
             tz,
             scoring,
-            month_start,
-            month_end,
-            month_label,
+            month_start: window.month_start,
+            month_end: window.month_end,
+            month_label: window.month_label,
+            as_of_date: window.as_of_date,
+            is_month_complete: window.is_month_complete,
+            is_historical_snapshot: window.is_historical_snapshot,
             members,
             logs,
             day_records_by_user,
@@ -754,6 +881,11 @@ pub fn compute_leaderboard_at(
     // Compute streaks, multipliers, prayer scores, and day bonuses outside the SQLite lock.
     let empty_outcomes: HashMap<NaiveDate, RawDayOutcome> = HashMap::new();
     let empty_records: HashMap<NaiveDate, PrayerDayRecord> = HashMap::new();
+    let completed_days_end = if loaded.is_historical_snapshot {
+        loaded.as_of_date.succ_opt().unwrap_or(loaded.month_end)
+    } else {
+        loaded.month_end
+    };
 
     let mut map: HashMap<String, MemberAccum> = HashMap::with_capacity(loaded.members.len());
     for member in loaded.members {
@@ -771,20 +903,20 @@ pub fn compute_leaderboard_at(
             .get(&member.user_id)
             .unwrap_or(&empty_records);
 
-        // Full-day completion bonus ONLY on Completed (5/5 on-time) days in [month_start, month_end).
+        // Full-day completion bonus ONLY on Completed (5/5 on-time) days in
+        // [month_start, as_of_date] for historical snapshots or [month_start, month_end) otherwise.
         let completed_days_count = outcomes
             .iter()
             .filter(|(&date, &outcome)| {
                 outcome == RawDayOutcome::Completed
                     && date >= loaded.month_start
-                    && date < loaded.month_end
+                    && date < completed_days_end
             })
             .count() as i64;
         let day_completion_bonus_points =
             completed_days_count * i64::from(loaded.scoring.day_completion_bonus);
 
-        // Live active total streak, weekly multiplier, and in-month today_prayer_date
-        // evaluated in each member's own timezone/location.
+        // Evaluate streak, weekly multiplier, and daily 5-prayer strip state in each member's timezone.
         let (
             active_streak,
             streak_status,
@@ -792,55 +924,163 @@ pub fn compute_leaderboard_at(
             today_prayer_date_naive,
             today_isha_end,
             today_windows,
-        ) = match &member.location {
-            Some(loc) => match resolve_active_prayer_day(loc, now) {
-                Ok(active_day) => {
-                    let eval = evaluate_live_streak(
-                        &active_day,
-                        outcomes,
-                        records.get(&active_day.prayer_date),
-                        now,
-                    );
-                    let live_mult_pct = if eval.active_streak == 0 {
-                        100
-                    } else {
-                        weekly_multiplier_pct(
-                            eval.week_prior_count,
-                            loaded.scoring.streak_multiplier_start_pct,
-                            loaded.scoring.streak_multiplier_step_pct,
-                        )
-                    };
-                    let (today_date, today_isha, today_wins) =
-                        if active_day.prayer_date >= loaded.month_start
-                            && active_day.prayer_date < loaded.month_end
-                        {
-                            (
-                                Some(active_day.prayer_date),
-                                Some(active_day.isha_end),
-                                Some(active_day.windows),
-                            )
+        ) = if loaded.is_historical_snapshot {
+            match &member.location {
+                Some(loc) => match loc.timezone.parse::<chrono_tz::Tz>() {
+                    Ok(member_tz) => match compute_day_windows(
+                        loc.latitude,
+                        loc.longitude,
+                        member_tz,
+                        loc.calculation_method,
+                        loc.madhab,
+                        loaded.as_of_date,
+                    ) {
+                        Ok(windows) => {
+                            if let Some(isha_win) =
+                                windows.iter().find(|w| w.prayer == PrayerName::Isha)
+                            {
+                                let fajr_start = windows
+                                    .first()
+                                    .map(|w| w.window_start)
+                                    .unwrap_or(isha_win.window_start);
+                                let isha_start = isha_win.window_start;
+                                let isha_end = isha_win.window_end;
+
+                                let (hist_streak, hist_status, wk_prior) = if now < fajr_start {
+                                    // Only possible across >12h timezone spans where member's live
+                                    // prayer day hasn't reached `as_of_date` yet.
+                                    match resolve_active_prayer_day(loc, now) {
+                                        Ok(live_day) => {
+                                            let eval = evaluate_live_streak(
+                                                &live_day,
+                                                outcomes,
+                                                records.get(&live_day.prayer_date),
+                                                now,
+                                            );
+                                            (
+                                                eval.active_streak,
+                                                eval.streak_status,
+                                                eval.week_prior_count,
+                                            )
+                                        }
+                                        Err(_) => (0, StreakStatus::Inactive, 0),
+                                    }
+                                } else {
+                                    let snapshot_day = ActivePrayerDay {
+                                        prayer_date: loaded.as_of_date,
+                                        isha_start,
+                                        isha_end,
+                                        windows: Vec::new(),
+                                    };
+                                    evaluate_streak_as_of(
+                                        &snapshot_day,
+                                        outcomes,
+                                        records.get(&loaded.as_of_date),
+                                        now,
+                                    )
+                                };
+
+                                let hist_mult_pct = if hist_streak == 0 {
+                                    100
+                                } else {
+                                    weekly_multiplier_pct(
+                                        wk_prior,
+                                        loaded.scoring.streak_multiplier_start_pct,
+                                        loaded.scoring.streak_multiplier_step_pct,
+                                    )
+                                };
+
+                                (
+                                    hist_streak,
+                                    hist_status,
+                                    hist_mult_pct,
+                                    Some(loaded.as_of_date),
+                                    Some(isha_end),
+                                    Some(windows),
+                                )
+                            } else {
+                                tracing::warn!(
+                                    user_id = %member.user_id,
+                                    "Isha prayer window missing for historical snapshot"
+                                );
+                                (0, StreakStatus::Inactive, 100, None, None, None)
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                user_id = %member.user_id,
+                                ?err,
+                                "Failed to compute historical prayer windows for leaderboard member"
+                            );
+                            (0, StreakStatus::Inactive, 100, None, None, None)
+                        }
+                    },
+                    Err(_) => {
+                        tracing::warn!(
+                            user_id = %member.user_id,
+                            timezone = %loc.timezone,
+                            "Invalid stored member timezone during historical snapshot"
+                        );
+                        (0, StreakStatus::Inactive, 100, None, None, None)
+                    }
+                },
+                None => (0, StreakStatus::Inactive, 100, None, None, None),
+            }
+        } else {
+            match &member.location {
+                Some(loc) => match resolve_active_prayer_day(loc, now) {
+                    Ok(active_day) => {
+                        let eval = evaluate_live_streak(
+                            &active_day,
+                            outcomes,
+                            records.get(&active_day.prayer_date),
+                            now,
+                        );
+                        let live_mult_pct = if eval.active_streak == 0 {
+                            100
                         } else {
-                            (None, None, None)
+                            weekly_multiplier_pct(
+                                eval.week_prior_count,
+                                loaded.scoring.streak_multiplier_start_pct,
+                                loaded.scoring.streak_multiplier_step_pct,
+                            )
                         };
-                    (
-                        eval.active_streak,
-                        eval.streak_status,
-                        live_mult_pct,
-                        today_date,
-                        today_isha,
-                        today_wins,
-                    )
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        user_id = %member.user_id,
-                        ?err,
-                        "Failed to resolve active prayer day for leaderboard member"
-                    );
-                    (0, StreakStatus::Inactive, 100, None, None, None)
-                }
-            },
-            None => (0, StreakStatus::Inactive, 100, None, None, None),
+                        let (today_date, today_isha, today_wins) =
+                            if active_day.prayer_date >= loaded.month_start
+                                && active_day.prayer_date < loaded.month_end
+                            {
+                                (
+                                    Some(active_day.prayer_date),
+                                    Some(active_day.isha_end),
+                                    if loaded.is_month_complete {
+                                        None
+                                    } else {
+                                        Some(active_day.windows)
+                                    },
+                                )
+                            } else {
+                                (None, None, None)
+                            };
+                        (
+                            eval.active_streak,
+                            eval.streak_status,
+                            live_mult_pct,
+                            today_date,
+                            today_isha,
+                            today_wins,
+                        )
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            user_id = %member.user_id,
+                            ?err,
+                            "Failed to resolve active prayer day for leaderboard member"
+                        );
+                        (0, StreakStatus::Inactive, 100, None, None, None)
+                    }
+                },
+                None => (0, StreakStatus::Inactive, 100, None, None, None),
+            }
         };
 
         map.insert(
@@ -1030,8 +1270,6 @@ pub fn compute_leaderboard_at(
         })
         .collect();
 
-    let local_today = now.with_timezone(&loaded.tz).date_naive();
-    let is_month_complete = local_today >= loaded.month_end;
     let winner_user_id = if entries.first().map(|e| e.total_points > 0).unwrap_or(false) {
         entries.first().map(|e| e.user_id.clone())
     } else {
@@ -1042,7 +1280,9 @@ pub fn compute_leaderboard_at(
         group_id: group_id.to_string(),
         month: loaded.month_label,
         timezone: loaded.tz.name().to_string(),
-        is_month_complete,
+        as_of_date: loaded.as_of_date.format("%Y-%m-%d").to_string(),
+        is_month_complete: loaded.is_month_complete,
+        is_historical_snapshot: loaded.is_historical_snapshot,
         winner_user_id,
         entries,
     })
@@ -1710,5 +1950,148 @@ mod tests {
         );
         assert_eq!(dto_later.timing_status, PrayerTimingStatus::LaterDay);
         assert!(!dto_later.is_backdated);
+    }
+
+    #[test]
+    fn resolve_leaderboard_window_partitions_all_three_states_and_rejects_invalid_queries() {
+        let tz: chrono_tz::Tz = "Asia/Amman".parse().unwrap();
+        // 2026-12-29 10:00 UTC == 2026-12-29 13:00 Asia/Amman -> group_today = 2026-12-29
+        let now = Utc.with_ymd_and_hms(2026, 12, 29, 10, 0, 0).unwrap();
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+
+        // 1. Default (neither date nor month) -> live Today
+        let w_default = resolve_leaderboard_window(&LeaderboardQuery::default(), tz, now).unwrap();
+        assert_eq!(w_default.month_label, "2026-12");
+        assert_eq!(w_default.as_of_date, d(2026, 12, 29));
+        assert!(!w_default.is_month_complete);
+        assert!(!w_default.is_historical_snapshot);
+
+        // 2. Explicit today via date -> live Today
+        let w_today = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: None,
+                date: Some("2026-12-29".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap();
+        assert_eq!(w_today, w_default);
+
+        // 3. Past day in current month -> historical snapshot
+        let w_dec24 = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: Some("2026-12".to_string()),
+                date: Some("2026-12-24".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap();
+        assert_eq!(w_dec24.month_label, "2026-12");
+        assert_eq!(w_dec24.as_of_date, d(2026, 12, 24));
+        assert!(!w_dec24.is_month_complete);
+        assert!(w_dec24.is_historical_snapshot);
+
+        // 4. Last day of completed past month -> finalized month (NOT historical snapshot)
+        let w_nov30 = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: None,
+                date: Some("2026-11-30".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap();
+        assert_eq!(w_nov30.month_label, "2026-11");
+        assert_eq!(w_nov30.as_of_date, d(2026, 11, 30));
+        assert!(w_nov30.is_month_complete);
+        assert!(!w_nov30.is_historical_snapshot);
+
+        // 5. ?month=2026-11 produces the exact same window as ?date=2026-11-30
+        let w_nov_month = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: Some("2026-11".to_string()),
+                date: None,
+            },
+            tz,
+            now,
+        )
+        .unwrap();
+        assert_eq!(w_nov_month, w_nov30);
+
+        // 6. Earlier day in past month (Nov 29) -> historical snapshot (NOT finalized!)
+        let w_nov29 = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: None,
+                date: Some("2026-11-29".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap();
+        assert_eq!(w_nov29.month_label, "2026-11");
+        assert_eq!(w_nov29.as_of_date, d(2026, 11, 29));
+        assert!(!w_nov29.is_month_complete);
+        assert!(w_nov29.is_historical_snapshot);
+
+        // 7. Leap year Feb 29 (finalized) vs Feb 28 (snapshot)
+        let w_leap29 = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: None,
+                date: Some("2024-02-29".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap();
+        assert!(w_leap29.is_month_complete);
+        assert!(!w_leap29.is_historical_snapshot);
+
+        let w_leap28 = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: None,
+                date: Some("2024-02-28".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap();
+        assert!(!w_leap28.is_month_complete);
+        assert!(w_leap28.is_historical_snapshot);
+
+        // 8. Rejections: future date, bad format, mismatched month+date
+        let err_future = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: None,
+                date: Some("2026-12-30".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err_future, AppError::BadRequest(msg) if msg.contains("future")));
+
+        let err_bad_fmt = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: None,
+                date: Some("2026-2-5".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err_bad_fmt, AppError::BadRequest(msg) if msg.contains("YYYY-MM-DD")));
+
+        let err_mismatch = resolve_leaderboard_window(
+            &LeaderboardQuery {
+                month: Some("2026-11".to_string()),
+                date: Some("2026-12-01".to_string()),
+            },
+            tz,
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err_mismatch, AppError::BadRequest(msg) if msg.contains("requested month")));
     }
 }

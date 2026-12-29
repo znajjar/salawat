@@ -84,6 +84,15 @@
         } catch (e) {}
       })();
     </script>
+    <!-- Capture Chromium beforeinstallprompt early before React hydrates -->
+    <script>
+      window.__pwaDeferredPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__pwaDeferredPrompt = e;
+        window.dispatchEvent(new CustomEvent('pwa:prompt-ready'));
+      });
+    </script>
     <!-- Runtime configuration (overwritten by Docker entrypoint when API_BASE_URL is set) -->
     <script src="/config.js"></script>
   </head>

@@ -393,14 +393,23 @@ export interface LeaderboardEntryDto {
   today_prayer_slots?: TodayPrayerSlotDto[];
 }
 
+export interface LeaderboardQuery {
+  month?: string;
+  date?: string;
+}
+
 export interface LeaderboardResponse {
   group_id: string;
   month: string;
   timezone: string;
+  as_of_date?: string;
+  is_historical_snapshot?: boolean;
   is_month_complete: boolean;
   winner_user_id: string | null;
   entries: LeaderboardEntryDto[];
 }
+
+export type LeaderboardResponseDto = LeaderboardResponse;
 
 export type PrayerLogTimingStatus = 'on_time' | 'late' | 'later_day';
 

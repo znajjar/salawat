@@ -58,6 +58,9 @@ import com.salawat.app.util.buildPrayedAtIso
 import com.salawat.app.util.coerceActiveTab
 import com.salawat.app.util.filterCompetingMembers
 import com.salawat.app.util.isPureSpectator
+import com.salawat.app.util.parseIsoLocalDateOrNull
+import com.salawat.app.util.stepLeaderboardDay
+import com.salawat.app.util.stepLeaderboardMonth
 import com.salawat.app.util.syncGroupsWithDetail
 import com.salawat.app.widget.BackgroundWorkCoordinator
 import com.salawat.app.widget.DayLandscapeWidgetUpdater
@@ -193,6 +196,7 @@ data class SalawatUiState(
     val selectedDate: LocalDate = LocalDate.now(),
     val schedule: DailySchedule? = null,
     val streak: UserStreakSummary? = null,
+    val selectedLeaderboardDate: LocalDate = LocalDate.now(),
     val selectedMonth: YearMonth = YearMonth.now(),
     val leaderboard: LeaderboardResponse? = null,
     val groupPrayerLogs: GroupPrayerLogsUiState = GroupPrayerLogsUiState(),
@@ -228,6 +232,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     private var prayerLogsJob: Job? = null
     private var invitePreviewJob: Job? = null
     private var prayerLogsRequestSeq: Long = 0L
+    private var leaderboardRequestSeq: Long = 0L
     private var pendingNotificationDate: LocalDate? = null
     private var liveConfigLoaded = false
 
@@ -1012,7 +1017,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             pendingNotificationDate = null
             val tz = safeZoneId(user.location?.timezone)
             val initialDate = notifDate ?: LocalDate.now(tz)
-            val joinedMonth = joinedGroup?.let { YearMonth.now(safeZoneId(it.timezone)) }
+            val joinedDate = joinedGroup?.let { LocalDate.now(safeZoneId(it.timezone)) }
+            val joinedMonth = joinedDate?.let { YearMonth.from(it) }
             if (joinedGroup != null) {
                 store.activeGroupId = joinedGroup.id
             }
@@ -1033,6 +1039,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     userLocation = user.location,
                     groups = groups,
                     activeGroup = joinedGroup ?: state.activeGroup,
+                    selectedLeaderboardDate = joinedDate ?: state.selectedLeaderboardDate,
                     selectedMonth = joinedMonth ?: state.selectedMonth,
                     leaderboard = if (joinedGroup != null) null else state.leaderboard,
                     groupPrayerLogs = if (joinedGroup != null) GroupPrayerLogsUiState() else state.groupPrayerLogs,
@@ -1064,8 +1071,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 refreshUpcomingReminders()
             }
 
-            if (joinedGroup != null && joinedMonth != null) {
-                loadLeaderboard(joinedGroup.id, joinedMonth)
+            if (joinedGroup != null && joinedDate != null) {
+                loadLeaderboard(joinedGroup.id, joinedDate)
             } else {
                 val savedGroupId = store.activeGroupId
                 val targetGroupId = savedGroupId?.takeIf { id -> groups.any { it.id == id } }
@@ -1493,7 +1500,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
         val tz = safeZoneId(user.location?.timezone)
         val today = LocalDate.now(tz)
-        val joinedMonth = joinedGroup?.let { YearMonth.now(safeZoneId(it.timezone)) }
+        val joinedDate = joinedGroup?.let { LocalDate.now(safeZoneId(it.timezone)) }
+        val joinedMonth = joinedDate?.let { YearMonth.from(it) }
         if (joinedGroup != null) {
             store.activeGroupId = joinedGroup.id
         }
@@ -1516,6 +1524,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 userLocation = user.location,
                 groups = groups,
                 activeGroup = joinedGroup,
+                selectedLeaderboardDate = joinedDate ?: it.selectedLeaderboardDate,
                 selectedMonth = joinedMonth ?: it.selectedMonth,
                 leaderboard = null,
                 selectedDate = today,
@@ -1550,8 +1559,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             refreshUpcomingReminders()
         }
 
-        if (joinedGroup != null && joinedMonth != null) {
-            loadLeaderboard(joinedGroup.id, joinedMonth)
+        if (joinedGroup != null && joinedDate != null) {
+            loadLeaderboard(joinedGroup.id, joinedDate)
         } else if (groups.isNotEmpty()) {
             val savedGroupId = store.activeGroupId
             val targetGroupId = savedGroupId?.takeIf { id -> groups.any { it.id == id } }
@@ -1617,7 +1626,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 val activeId = _uiState.value.activeGroup?.id
                 if (activeId != null) {
                     refreshActiveGroup()
-                    loadLeaderboard(activeId, _uiState.value.selectedMonth)
+                    loadLeaderboard(activeId, clampedSelectedLeaderboardDate())
                     refreshGroups()
                 } else {
                     val fallbackId = store.activeGroupId?.takeIf { id ->
@@ -1747,7 +1756,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
                 refreshGroups()
-                loadLeaderboard(updated.id, _uiState.value.selectedMonth)
+                loadLeaderboard(updated.id, clampedSelectedLeaderboardDate(updated.timezone))
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -1800,7 +1809,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
                 refreshGroups()
                 if (_uiState.value.activeGroup?.id == updated.id) {
-                    loadLeaderboard(updated.id, _uiState.value.selectedMonth)
+                    loadLeaderboard(updated.id, clampedSelectedLeaderboardDate(updated.timezone))
                     if (filterCleared && _uiState.value.showGroupPrayerLog) {
                         loadGroupPrayerLogs(reset = true)
                     }
@@ -1854,7 +1863,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 val groups = syncGroupsWithDetail(api.listGroups(_uiState.value.serverUrl, token), group)
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.timezone)
-                val month = YearMonth.now(tz)
+                val todayInGroup = LocalDate.now(tz)
+                val month = YearMonth.from(todayInGroup)
                 prayerLogsJob?.cancel()
                 val wasPure = _uiState.value.isPureSpectator
                 val nowPure = computePureSpectator(groups, _uiState.value.userLocation)
@@ -1862,6 +1872,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         groups = groups,
                         activeGroup = group,
+                        selectedLeaderboardDate = todayInGroup,
                         selectedMonth = month,
                         leaderboard = null,
                         groupPrayerLogs = GroupPrayerLogsUiState(),
@@ -1875,7 +1886,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
-                loadLeaderboard(group.id, month)
+                loadLeaderboard(group.id, todayInGroup)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to create group")
@@ -1911,7 +1922,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 store.pendingInviteCode = null
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.timezone)
-                val month = YearMonth.now(tz)
+                val todayInGroup = LocalDate.now(tz)
+                val month = YearMonth.from(todayInGroup)
                 prayerLogsJob?.cancel()
                 invitePreviewJob?.cancel()
                 val wasPure = _uiState.value.isPureSpectator
@@ -1924,6 +1936,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         loadingInvitePreview = false,
                         groups = groups,
                         activeGroup = group,
+                        selectedLeaderboardDate = todayInGroup,
                         selectedMonth = month,
                         leaderboard = null,
                         groupPrayerLogs = GroupPrayerLogsUiState(),
@@ -1941,7 +1954,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
-                loadLeaderboard(group.id, month)
+                loadLeaderboard(group.id, todayInGroup)
             } catch (e: Exception) {
                 store.pendingInviteCode = null
                 _uiState.update {
@@ -1966,7 +1979,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 val group = api.getGroup(_uiState.value.serverUrl, token, groupId)
                 store.activeGroupId = group.id
                 val tz = safeZoneId(group.timezone)
-                val month = YearMonth.now(tz)
+                val todayInGroup = LocalDate.now(tz)
+                val month = YearMonth.from(todayInGroup)
                 prayerLogsJob?.cancel()
                 val wasPure = _uiState.value.isPureSpectator
                 var nowPure = wasPure
@@ -1986,6 +2000,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     state.copy(
                         groups = syncedGroups,
                         activeGroup = group,
+                        selectedLeaderboardDate = todayInGroup,
                         selectedMonth = month,
                         leaderboard = state.leaderboard?.takeIf { lb -> lb.groupId == group.id },
                         groupPrayerLogs = baseLogs,
@@ -1998,7 +2013,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
-                loadLeaderboard(group.id, month)
+                loadLeaderboard(group.id, todayInGroup)
             } catch (e: ApiException) {
                 if (e.statusCode == 403 || e.statusCode == 404) {
                     handleRemovedFromGroup(token, groupId, e.message, requireActiveMatch = false)
@@ -2268,21 +2283,72 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun changeMonth(deltaMonths: Long) {
+    private fun groupTodayDate(
+        timezone: String? = _uiState.value.leaderboard?.timezone ?: _uiState.value.activeGroup?.timezone
+    ): LocalDate = LocalDate.now(safeZoneId(timezone))
+
+    private fun clampedSelectedLeaderboardDate(
+        timezone: String? = _uiState.value.leaderboard?.timezone ?: _uiState.value.activeGroup?.timezone
+    ): LocalDate {
+        val today = groupTodayDate(timezone)
+        val current = _uiState.value.selectedLeaderboardDate
+        return if (current.isAfter(today)) today else current
+    }
+
+    fun changeLeaderboardDay(deltaDays: Long) {
         val groupId = _uiState.value.activeGroup?.id ?: return
-        val next = _uiState.value.selectedMonth.plusMonths(deltaMonths)
-        _uiState.update { it.copy(selectedMonth = next) }
+        val today = groupTodayDate()
+        val current = clampedSelectedLeaderboardDate()
+        val next = stepLeaderboardDay(current, deltaDays, today)
+        if (next == _uiState.value.selectedLeaderboardDate) return
+        val nextMonth = YearMonth.from(next)
+        val monthChanged = nextMonth != _uiState.value.selectedMonth
+        _uiState.update { it.copy(selectedLeaderboardDate = next, selectedMonth = nextMonth) }
+        loadLeaderboard(groupId, next)
+        if (monthChanged && _uiState.value.showGroupPrayerLog) {
+            loadGroupPrayerLogs(reset = true)
+        }
+    }
+
+    fun changeLeaderboardMonth(deltaMonths: Long) {
+        val groupId = _uiState.value.activeGroup?.id ?: return
+        val today = groupTodayDate()
+        val current = clampedSelectedLeaderboardDate()
+        val next = stepLeaderboardMonth(current, deltaMonths, today)
+        if (next == _uiState.value.selectedLeaderboardDate) return
+        val nextMonth = YearMonth.from(next)
+        _uiState.update { it.copy(selectedLeaderboardDate = next, selectedMonth = nextMonth) }
         loadLeaderboard(groupId, next)
         if (_uiState.value.showGroupPrayerLog) {
             loadGroupPrayerLogs(reset = true)
         }
     }
 
+    fun jumpLeaderboardToLatest() {
+        val groupId = _uiState.value.activeGroup?.id ?: return
+        val today = groupTodayDate()
+        val nextMonth = YearMonth.from(today)
+        _uiState.update { it.copy(selectedLeaderboardDate = today, selectedMonth = nextMonth) }
+        loadLeaderboard(groupId, today)
+        if (_uiState.value.showGroupPrayerLog) {
+            loadGroupPrayerLogs(reset = true)
+        }
+    }
+
+    fun changeMonth(deltaMonths: Long) {
+        changeLeaderboardMonth(deltaMonths)
+    }
+
     fun refreshLeaderboard() {
         val groupId = _uiState.value.activeGroup?.id
         if (groupId != null) {
+            val targetDate = clampedSelectedLeaderboardDate()
+            val targetMonth = YearMonth.from(targetDate)
+            if (targetDate != _uiState.value.selectedLeaderboardDate || targetMonth != _uiState.value.selectedMonth) {
+                _uiState.update { it.copy(selectedLeaderboardDate = targetDate, selectedMonth = targetMonth) }
+            }
             refreshActiveGroup()
-            loadLeaderboard(groupId, _uiState.value.selectedMonth)
+            loadLeaderboard(groupId, targetDate)
             refreshGroups()
         } else {
             val token = store.authToken ?: return
@@ -2311,23 +2377,34 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun loadLeaderboard(groupId: String, month: YearMonth) {
+    private fun loadLeaderboard(groupId: String, date: LocalDate) {
         val token = store.authToken ?: return
+        val requestSeq = ++leaderboardRequestSeq
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val lb = api.getLeaderboard(
-                    _uiState.value.serverUrl,
-                    token,
-                    groupId,
-                    month.format(DateTimeFormatter.ofPattern("yyyy-MM"))
+                    baseUrl = _uiState.value.serverUrl,
+                    token = token,
+                    groupId = groupId,
+                    date = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
                 )
+                if (requestSeq != leaderboardRequestSeq) return@launch
                 if (_uiState.value.activeGroup?.id == groupId) {
-                    _uiState.update { it.copy(leaderboard = lb, isLoading = false) }
+                    val resolvedDate = parseIsoLocalDateOrNull(lb.asOfDate) ?: date
+                    _uiState.update {
+                        it.copy(
+                            leaderboard = lb,
+                            selectedLeaderboardDate = resolvedDate,
+                            selectedMonth = YearMonth.from(resolvedDate),
+                            isLoading = false
+                        )
+                    }
                 } else {
                     _uiState.update { it.copy(isLoading = false) }
                 }
             } catch (e: ApiException) {
+                if (requestSeq != leaderboardRequestSeq) return@launch
                 if (e.statusCode == 403 || e.statusCode == 404) {
                     handleRemovedFromGroup(token, groupId, e.message, requireActiveMatch = true)
                 } else {
@@ -2339,6 +2416,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } catch (e: Exception) {
+                if (requestSeq != leaderboardRequestSeq) return@launch
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -2407,7 +2485,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         statusMessage = "Scoring rules updated"
                     )
                 }
-                loadLeaderboard(groupId, _uiState.value.selectedMonth)
+                loadLeaderboard(groupId, clampedSelectedLeaderboardDate())
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to save scoring")
@@ -2488,15 +2566,18 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     name = name,
                     timezone = timezone
                 )
+                val clampedDate = clampedSelectedLeaderboardDate(updated.timezone)
                 _uiState.update {
                     it.copy(
                         activeGroup = updated,
+                        selectedLeaderboardDate = clampedDate,
+                        selectedMonth = YearMonth.from(clampedDate),
                         isLoading = false,
                         statusMessage = "Group settings saved"
                     )
                 }
                 refreshGroups()
-                loadLeaderboard(groupId, _uiState.value.selectedMonth)
+                loadLeaderboard(groupId, clampedDate)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(

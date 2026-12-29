@@ -7321,3 +7321,570 @@ async fn leaderboard_today_prayer_slots_states_boundaries_timezones_unconfigured
         assert!(!raw.contains("kareem-slots@example.com"));
     }
 }
+
+#[tokio::test]
+async fn leaderboard_historical_day_and_month_snapshots_streaks_slots_and_validation() {
+    use chrono::TimeZone;
+    use chrono_tz::Asia;
+    use salawat_backend::models::StreakStatus;
+    use salawat_backend::routes::leaderboard::{
+        compute_leaderboard_for_query_at, compute_leaderboard_logs_at, LeaderboardLogsQuery,
+        LeaderboardQuery,
+    };
+
+    let (state, app) = test_app_with_config(base_config());
+
+    // 1. Create 3 competing members (Amman, New York, unconfigured), 1 spectator, and 1 outsider
+    let create_user = |name: &'static str, email: &'static str| {
+        let app = app.clone();
+        async move {
+            let (st, auth) = send_json(
+                &app,
+                Method::POST,
+                "/api/auth/dev",
+                None,
+                Some(json!({ "display_name": name, "email": email })),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK);
+            (
+                auth["token"].as_str().unwrap().to_string(),
+                auth["user"]["id"].as_str().unwrap().to_string(),
+            )
+        }
+    };
+
+    let (amman_token, amman_uid) = create_user("Zeyad", "zeyad-hist@example.com").await;
+    let (ny_token, ny_uid) = create_user("Layla", "layla-hist@example.com").await;
+    let (uncfg_token, uncfg_uid) = create_user("Kareem", "kareem-hist@example.com").await;
+    let (spec_token, spec_uid) = create_user("Mom", "mom-hist@example.com").await;
+    let (outsider_token, _) = create_user("Outsider", "outsider-hist@example.com").await;
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&amman_token),
+        Some(json!({
+            "latitude": 31.9500,
+            "longitude": 35.9450,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&ny_token),
+        Some(json!({
+            "latitude": 40.7128,
+            "longitude": -74.0060,
+            "timezone": "America/New_York",
+            "calculation_method": "north_america",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, group) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&amman_token),
+        Some(json!({ "name": "History Family", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let group_id = group["id"].as_str().unwrap().to_string();
+
+    let (_, member_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&amman_token),
+        Some(json!({})),
+    )
+    .await;
+    let member_code = member_inv["code"].as_str().unwrap();
+    for tok in [&ny_token, &uncfg_token] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/invites/{member_code}/join"),
+            Some(tok),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    let (_, spec_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&amman_token),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    let spec_code = spec_inv["code"].as_str().unwrap();
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{spec_code}/join"),
+        Some(&spec_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // 2. Seed past month (2025-11) with a lead reversal between Nov 29 and Nov 30:
+    //    - Sat 2025-11-29: Zeyad completes 5/5 on-time (600 pts);
+    //                      Layla logs Fajr on-time (150), Dhuhr late same-day (0), skips Asr/Maghrib/Isha (150 pts)
+    //    - Sun 2025-11-30: Zeyad logs 0 prayers; Layla completes 5/5 on-time (600 pts -> 750 cumulative!)
+    log_day_prayers(&app, &amman_token, "2025-11-29", &[]).await;
+    log_day_prayers(
+        &app,
+        &ny_token,
+        "2025-11-29",
+        &[
+            ("dhuhr", "late_same_day"),
+            ("asr", "skip"),
+            ("maghrib", "skip"),
+            ("isha", "skip"),
+        ],
+    )
+    .await;
+    log_day_prayers(&app, &ny_token, "2025-11-30", &[]).await;
+
+    // 3. Seed current month (2025-12, viewed at now = 2025-12-10 12:00 UTC -> group_today = 2025-12-10):
+    //    - Sun 2025-12-07: Zeyad 5/5 on-time (600 pts, streak=1, 1.0x); Layla 5/5 on-time (600 pts)
+    //    - Mon 2025-12-08: Zeyad 5/5 on-time (825 + 50 = 875 pts, cum=1475, streak=2, 1.5x);
+    //                      Layla 5/5 on-time (875 pts, cum=1475, streak=2, 1.5x)
+    //    - Tue 2025-12-09: Zeyad logs Fajr on-time (150*1.6 = 240), Dhuhr late same-day (0),
+    //                      Asr later-day (0), skips Maghrib & Isha -> breaks Zeyad's streak! (cum=1715)
+    //                      Layla logs Fajr..Maghrib on-time (no Isha yet so we can test western-tz open Isha!)
+    //    - Wed 2025-12-10: Zeyad logs Fajr on-time (150 at 1.0x since Tue broke streak -> cum=1865)
+    log_day_prayers(&app, &amman_token, "2025-12-07", &[]).await;
+    log_day_prayers(&app, &amman_token, "2025-12-08", &[]).await;
+    log_day_prayers(
+        &app,
+        &amman_token,
+        "2025-12-09",
+        &[
+            ("dhuhr", "late_same_day"),
+            ("asr", "2025-12-10T10:00:00Z"),
+            ("maghrib", "skip"),
+            ("isha", "skip"),
+        ],
+    )
+    .await;
+    log_day_prayers(
+        &app,
+        &amman_token,
+        "2025-12-10",
+        &[
+            ("dhuhr", "skip"),
+            ("asr", "skip"),
+            ("maghrib", "skip"),
+            ("isha", "skip"),
+        ],
+    )
+    .await;
+
+    log_day_prayers(&app, &ny_token, "2025-12-07", &[]).await;
+    log_day_prayers(&app, &ny_token, "2025-12-08", &[]).await;
+    log_day_prayers(&app, &ny_token, "2025-12-09", &[("isha", "skip")]).await;
+
+    let dec10_midday = Utc.with_ymd_and_hms(2025, 12, 10, 12, 0, 0).unwrap();
+
+    // 4a. Default request (no date, no month) -> Live Today (2025-12-10)
+    let lb_default = compute_leaderboard_for_query_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        &LeaderboardQuery::default(),
+        dec10_midday,
+    )
+    .unwrap();
+    assert_eq!(lb_default.month, "2025-12");
+    assert_eq!(lb_default.as_of_date, "2025-12-10");
+    assert!(!lb_default.is_month_complete);
+    assert!(!lb_default.is_historical_snapshot);
+    assert_eq!(lb_default.entries.len(), 3); // Spectator excluded
+    assert!(lb_default.entries.iter().all(|e| e.user_id != spec_uid));
+    let amman_live = lb_default.entries.iter().find(|e| e.user_id == amman_uid).unwrap();
+    assert_eq!(amman_live.total_points, 1865); // 600 + 875 + 240 + 150
+    assert_eq!(amman_live.active_streak, 0); // Broken on Dec 9!
+    assert_eq!(amman_live.streak_status, StreakStatus::Inactive);
+    assert_eq!(amman_live.weekly_multiplier_pct, 100);
+
+    // 4b. ?date=2025-12-08 (earlier day in current month):
+    //     Must return cumulative points through Dec 8 ONLY (no Dec 9/10 leakage),
+    //     is_historical_snapshot = true, historical streak = 2 (Active, 150%), and 5 daily slots!
+    let lb_dec8 = compute_leaderboard_for_query_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        &LeaderboardQuery {
+            month: None,
+            date: Some("2025-12-08".to_string()),
+        },
+        dec10_midday,
+    )
+    .unwrap();
+    assert_eq!(lb_dec8.month, "2025-12");
+    assert_eq!(lb_dec8.as_of_date, "2025-12-08");
+    assert!(!lb_dec8.is_month_complete);
+    assert!(lb_dec8.is_historical_snapshot);
+    let amman_dec8 = lb_dec8.entries.iter().find(|e| e.user_id == amman_uid).unwrap();
+    assert_eq!(amman_dec8.total_points, 1475); // 600 (Dec 7) + 875 (Dec 8) — NO Dec 9 or Dec 10!
+    assert_eq!(amman_dec8.prayers_logged, 10);
+    assert_eq!(amman_dec8.completed_days_count, 2);
+    assert_eq!(amman_dec8.day_completion_bonus_points, 100);
+    assert_eq!(amman_dec8.active_streak, 2);
+    assert_eq!(amman_dec8.streak_status, StreakStatus::Active);
+    assert_eq!(amman_dec8.weekly_multiplier_pct, 150);
+    assert_eq!(amman_dec8.today_prayer_date.as_deref(), Some("2025-12-08"));
+    assert_eq!(amman_dec8.today_prayers.len(), 5);
+    let amman_dec8_slots = amman_dec8.today_prayer_slots.as_ref().unwrap();
+    assert_eq!(amman_dec8_slots.len(), 5);
+    assert!(amman_dec8_slots.iter().all(|s| s.state == "on_time"));
+
+    // Unconfigured member still has None slots/date on historical snapshot
+    let uncfg_dec8 = lb_dec8.entries.iter().find(|e| e.user_id == uncfg_uid).unwrap();
+    assert_eq!(uncfg_dec8.today_prayer_date, None);
+    assert!(uncfg_dec8.today_prayers.is_empty());
+    assert!(uncfg_dec8.today_prayer_slots.is_none());
+
+    // 4c. ?date=2025-12-09 (incomplete day with mixed OnTime / Late / LaterDay / Missed):
+    //     Verifies incomplete user_prayer_days fetch + byte-for-byte parity with /leaderboard/logs!
+    let lb_dec9 = compute_leaderboard_for_query_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        &LeaderboardQuery {
+            month: Some("2025-12".to_string()),
+            date: Some("2025-12-09".to_string()),
+        },
+        dec10_midday,
+    )
+    .unwrap();
+    assert_eq!(lb_dec9.as_of_date, "2025-12-09");
+    assert!(lb_dec9.is_historical_snapshot);
+    assert!(!lb_dec9.is_month_complete);
+    let amman_dec9 = lb_dec9.entries.iter().find(|e| e.user_id == amman_uid).unwrap();
+    assert_eq!(amman_dec9.total_points, 1715); // 1475 + 240 (NO Dec 10 Fajr!)
+    assert_eq!(amman_dec9.completed_days_count, 2);
+    assert_eq!(amman_dec9.active_streak, 0);
+    assert_eq!(amman_dec9.streak_status, StreakStatus::Inactive);
+    assert_eq!(amman_dec9.weekly_multiplier_pct, 100);
+    assert_eq!(amman_dec9.today_prayer_date.as_deref(), Some("2025-12-09"));
+    assert_eq!(amman_dec9.today_prayers.len(), 3);
+    assert_eq!(
+        amman_dec9
+            .today_prayer_slots
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|s| (s.prayer.as_str(), s.state.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("fajr", "on_time"),
+            ("dhuhr", "late"),
+            ("asr", "later_day"),
+            ("maghrib", "missed"),
+            ("isha", "missed"),
+        ]
+    );
+    let logs_dec9 = compute_leaderboard_logs_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        &LeaderboardLogsQuery {
+            month: Some("2025-12".to_string()),
+            date: Some("2025-12-09".to_string()),
+            user_id: Some(amman_uid.clone()),
+            ..Default::default()
+        },
+        dec10_midday,
+    )
+    .unwrap();
+    let mut expected_dec9 = logs_dec9.items;
+    expected_dec9.sort_by_key(|i| i.prayer);
+    assert_eq!(amman_dec9.today_prayers, expected_dec9);
+
+    // 4d. Western timezone still open on yesterday (`2025-12-09` viewed at `2025-12-10 04:00 UTC`):
+    //     Amman is 07:00 Dec 10 (Dec 9 closed -> Missed, streak 0),
+    //     NY is 23:00 Dec 9 (Dec 9 Isha STILL OPEN -> "open", streak still held at 2 / 160%!).
+    let dec10_early = Utc.with_ymd_and_hms(2025, 12, 10, 4, 0, 0).unwrap();
+    let lb_dec9_tz = compute_leaderboard_for_query_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        &LeaderboardQuery {
+            month: None,
+            date: Some("2025-12-09".to_string()),
+        },
+        dec10_early,
+    )
+    .unwrap();
+    assert!(lb_dec9_tz.is_historical_snapshot);
+    let ny_dec9_open = lb_dec9_tz.entries.iter().find(|e| e.user_id == ny_uid).unwrap();
+    assert_eq!(ny_dec9_open.active_streak, 2);
+    assert_eq!(ny_dec9_open.streak_status, StreakStatus::Active);
+    assert_eq!(ny_dec9_open.weekly_multiplier_pct, 160);
+    assert_eq!(
+        ny_dec9_open
+            .today_prayer_slots
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|s| (s.prayer.as_str(), s.state.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("fajr", "on_time"),
+            ("dhuhr", "on_time"),
+            ("asr", "on_time"),
+            ("maghrib", "on_time"),
+            ("isha", "open"),
+        ]
+    );
+
+    // 5a. ?date=2025-11-29 (second-to-last day of past month):
+    //     is_month_complete = false, is_historical_snapshot = true, Zeyad leads 600 vs 150 + daily slots!
+    let lb_nov29 = compute_leaderboard_for_query_at(
+        &state,
+        &spec_uid, // Spectator can also inspect historical snapshots!
+        &group_id,
+        &LeaderboardQuery {
+            month: None,
+            date: Some("2025-11-29".to_string()),
+        },
+        dec10_midday,
+    )
+    .unwrap();
+    assert_eq!(lb_nov29.month, "2025-11");
+    assert_eq!(lb_nov29.as_of_date, "2025-11-29");
+    assert!(!lb_nov29.is_month_complete);
+    assert!(lb_nov29.is_historical_snapshot);
+    assert_eq!(lb_nov29.winner_user_id.as_deref(), Some(amman_uid.as_str()));
+    assert_eq!(lb_nov29.entries[0].user_id, amman_uid);
+    assert_eq!(lb_nov29.entries[0].total_points, 600);
+    assert_eq!(lb_nov29.entries[0].active_streak, 1);
+    assert_eq!(lb_nov29.entries[0].today_prayer_date.as_deref(), Some("2025-11-29"));
+    assert!(lb_nov29.entries[0].today_prayer_slots.is_some());
+    assert_eq!(lb_nov29.entries[1].user_id, ny_uid);
+    assert_eq!(lb_nov29.entries[1].total_points, 150);
+    assert_eq!(lb_nov29.entries[1].active_streak, 0);
+    assert_eq!(
+        lb_nov29.entries[1]
+            .today_prayer_slots
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|s| (s.prayer.as_str(), s.state.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("fajr", "on_time"),
+            ("dhuhr", "late"),
+            ("asr", "missed"),
+            ("maghrib", "missed"),
+            ("isha", "missed"),
+        ]
+    );
+
+    // 5b. ?date=2025-11-30 (last day of completed past month):
+    //     is_month_complete = true, is_historical_snapshot = false, Layla overtakes 750 vs 600, slots = None!
+    let lb_nov30 = compute_leaderboard_for_query_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        &LeaderboardQuery {
+            month: None,
+            date: Some("2025-11-30".to_string()),
+        },
+        dec10_midday,
+    )
+    .unwrap();
+    assert_eq!(lb_nov30.month, "2025-11");
+    assert_eq!(lb_nov30.as_of_date, "2025-11-30");
+    assert!(lb_nov30.is_month_complete);
+    assert!(!lb_nov30.is_historical_snapshot);
+    assert_eq!(lb_nov30.winner_user_id.as_deref(), Some(ny_uid.as_str()));
+    assert_eq!(lb_nov30.entries[0].user_id, ny_uid);
+    assert_eq!(lb_nov30.entries[0].total_points, 750);
+    assert_eq!(lb_nov30.entries[1].user_id, amman_uid);
+    assert_eq!(lb_nov30.entries[1].total_points, 600);
+    for e in &lb_nov30.entries {
+        assert!(e.today_prayer_slots.is_none());
+    }
+
+    // 5c. Backwards compatibility: ?month=2025-11 (without date) matches ?date=2025-11-30 identically
+    let lb_nov_month = compute_leaderboard_for_query_at(
+        &state,
+        &amman_uid,
+        &group_id,
+        &LeaderboardQuery {
+            month: Some("2025-11".to_string()),
+            date: None,
+        },
+        dec10_midday,
+    )
+    .unwrap();
+    assert_eq!(lb_nov_month.month, "2025-11");
+    assert_eq!(lb_nov_month.as_of_date, "2025-11-30");
+    assert!(lb_nov_month.is_month_complete);
+    assert!(!lb_nov_month.is_historical_snapshot);
+    assert_eq!(lb_nov_month.winner_user_id, lb_nov30.winner_user_id);
+    assert_eq!(lb_nov_month.entries[0].total_points, 750);
+    assert_eq!(lb_nov_month.entries[1].total_points, 600);
+
+    // 6. End-to-end HTTP checks (default, past snapshot, finalized past month, future 400, mismatch 400, auth 403, privacy)
+    let group_today = Utc::now().with_timezone(&Asia::Amman).date_naive();
+    let group_today_str = group_today.format("%Y-%m-%d").to_string();
+    let tomorrow_str = (group_today + Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let (st, http_default) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard"),
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(http_default["as_of_date"], group_today_str);
+    assert_eq!(http_default["is_historical_snapshot"], false);
+    assert_eq!(http_default["is_month_complete"], false);
+
+    // Future date -> 400 Bad Request
+    let (st, err_future) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?date={tomorrow_str}"),
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(
+        err_future["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("future"),
+        "expected future-date error message, got {err_future}"
+    );
+
+    // Invalid date format -> 400 Bad Request
+    for bad_date in ["2025-2-5", "not-a-date", "2025-02-29"] {
+        let (st, _) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/groups/{group_id}/leaderboard?date={bad_date}"),
+            Some(&amman_token),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "expected 400 for date={bad_date}");
+    }
+
+    // Mismatched month & date -> 400 Bad Request
+    let (st, err_mismatch) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2025-11&date=2025-12-01"),
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(
+        err_mismatch["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("requested month"),
+        "expected mismatch error message, got {err_mismatch}"
+    );
+
+    // Outsider gets 403 Forbidden even when passing a future date (auth checked before date validation)
+    let (st, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?date={tomorrow_str}"),
+        Some(&outsider_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Historical past-month snapshot over HTTP + privacy audit
+    let (st, http_nov29) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?date=2025-11-29"),
+        Some(&spec_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(http_nov29["month"], "2025-11");
+    assert_eq!(http_nov29["as_of_date"], "2025-11-29");
+    assert_eq!(http_nov29["is_historical_snapshot"], true);
+    assert_eq!(http_nov29["is_month_complete"], false);
+    assert_eq!(http_nov29["entries"][0]["total_points"], 600);
+    assert_eq!(http_nov29["entries"][1]["total_points"], 150);
+
+    let (st, http_nov30) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?date=2025-11-30"),
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(http_nov30["as_of_date"], "2025-11-30");
+    assert_eq!(http_nov30["is_historical_snapshot"], false);
+    assert_eq!(http_nov30["is_month_complete"], true);
+    assert_eq!(http_nov30["entries"][0]["total_points"], 750);
+
+    let (st, http_nov_legacy) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/groups/{group_id}/leaderboard?month=2025-11"),
+        Some(&amman_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(http_nov_legacy["as_of_date"], "2025-11-30");
+    assert_eq!(http_nov_legacy["is_historical_snapshot"], false);
+    assert_eq!(http_nov_legacy["is_month_complete"], true);
+    assert_eq!(http_nov_legacy["entries"][0]["total_points"], 750);
+
+    let forbidden = [
+        "email",
+        "latitude",
+        "longitude",
+        "calculation_method",
+        "madhab",
+        "auth_user_id",
+        "google_sub",
+    ];
+    for payload in [&http_nov29, &http_nov30] {
+        assert_no_forbidden_keys(payload, &forbidden);
+        let raw = payload.to_string();
+        assert!(!raw.contains("zeyad-hist@example.com"));
+        assert!(!raw.contains("layla-hist@example.com"));
+        assert!(!raw.contains("kareem-hist@example.com"));
+        assert!(!raw.contains("mom-hist@example.com"));
+    }
+}

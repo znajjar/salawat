@@ -409,6 +409,34 @@ pub fn evaluate_live_streak(
     }
 }
 
+/// Evaluates a member's streak snapshot as of `day.prayer_date` at instant `now`.
+///
+/// - When `now < day.isha_end` (the prayer day is still open in the member's timezone),
+///   delegates to `evaluate_live_streak` so in-progress and at-risk states match live mode.
+/// - Once `day.isha_end` has elapsed (`now >= day.isha_end`), returns the finalized end-of-day
+///   streak strictly through `day.prayer_date` (never looking at outcomes after `day.prayer_date`).
+pub fn evaluate_streak_as_of(
+    day: &ActivePrayerDay,
+    outcomes: &HashMap<NaiveDate, RawDayOutcome>,
+    day_record: Option<&PrayerDayRecord>,
+    now: DateTime<Utc>,
+) -> (i64, StreakStatus, u8) {
+    if now < day.isha_end {
+        let eval = evaluate_live_streak(day, outcomes, day_record, now);
+        return (eval.active_streak, eval.streak_status, eval.week_prior_count);
+    }
+
+    let d = day.prayer_date;
+    let active_streak = streak_ending_at(d, outcomes);
+    let streak_status = if active_streak > 0 {
+        StreakStatus::Active
+    } else {
+        StreakStatus::Inactive
+    };
+    let wk_prior = week_prior(d, outcomes);
+    (active_streak, streak_status, wk_prior)
+}
+
 pub fn build_user_streak_summary(
     active_day: &ActivePrayerDay,
     outcomes: &HashMap<NaiveDate, RawDayOutcome>,
@@ -1088,5 +1116,83 @@ mod tests {
         assert_eq!(summary_thu.week_days[2].status, WeekDayStatus::Preserved); // Tue
         assert_eq!(summary_thu.week_days[3].status, WeekDayStatus::Missed); // Wed (2nd consecutive P!)
         assert_eq!(summary_thu.week_preserved_days, 1);
+    }
+
+    #[test]
+    fn evaluate_streak_as_of_handles_closed_historical_days_and_open_western_days() {
+        let loc = amman_loc();
+        let tz: chrono_tz::Tz = loc.timezone.parse().unwrap();
+        let sun = d(2026, 12, 20);
+        let mon = d(2026, 12, 21);
+        let tue = d(2026, 12, 22);
+        let wed = d(2026, 12, 23);
+        let thu = d(2026, 12, 24);
+        let fri = d(2026, 12, 25);
+
+        let build_day = |date: NaiveDate| {
+            let windows = compute_day_windows(
+                loc.latitude,
+                loc.longitude,
+                tz,
+                loc.calculation_method,
+                loc.madhab,
+                date,
+            )
+            .unwrap();
+            ActivePrayerDay {
+                prayer_date: date,
+                isha_start: windows[4].window_start,
+                isha_end: windows[4].window_end,
+                windows,
+            }
+        };
+
+        // Outcomes: Sun C, Mon C, Tue P, Wed C, Thu missed (None), Fri C
+        let outcomes = HashMap::from([
+            (sun, RawDayOutcome::Completed),
+            (mon, RawDayOutcome::Completed),
+            (tue, RawDayOutcome::Preserved),
+            (wed, RawDayOutcome::Completed),
+            (fri, RawDayOutcome::Completed),
+        ]);
+        let far_future_now = Utc.with_ymd_and_hms(2026, 12, 29, 12, 0, 0).unwrap();
+
+        // Wed Dec 23 (closed): streak = 3 (Sun+Mon+Wed across Tue P), week_prior = 2, ignores Thu miss & Fri!
+        assert_eq!(
+            evaluate_streak_as_of(&build_day(wed), &outcomes, None, far_future_now),
+            (3, StreakStatus::Active, 2)
+        );
+        // Tue Dec 22 (closed Preserved): holds streak = 2, week_prior = 2
+        assert_eq!(
+            evaluate_streak_as_of(&build_day(tue), &outcomes, None, far_future_now),
+            (2, StreakStatus::Active, 2)
+        );
+        // Thu Dec 24 (closed Missed): streak = 0, Inactive (ignores Fri C!)
+        assert_eq!(
+            evaluate_streak_as_of(&build_day(thu), &outcomes, None, far_future_now),
+            (0, StreakStatus::Inactive, 3)
+        );
+        // Fri Dec 25 (closed Completed after Thu miss): streak = 1, Active, week_prior = 0
+        assert_eq!(
+            evaluate_streak_as_of(&build_day(fri), &outcomes, None, far_future_now),
+            (1, StreakStatus::Active, 0)
+        );
+
+        // 2nd consecutive Preserved breaks streak once closed
+        let mut outcomes_2p = outcomes.clone();
+        outcomes_2p.insert(wed, RawDayOutcome::Preserved);
+        assert_eq!(
+            evaluate_streak_as_of(&build_day(wed), &outcomes_2p, None, far_future_now),
+            (0, StreakStatus::Inactive, 2)
+        );
+
+        // When `now < day.isha_end` (still open in western tz), delegates to live streak (AtRisk!)
+        let thu_day = build_day(thu);
+        let at_risk_now = thu_day.isha_end - Duration::minutes(30);
+        let thu_partial = record(thu, 3, 3, 0, 3, false);
+        assert_eq!(
+            evaluate_streak_as_of(&thu_day, &outcomes, Some(&thu_partial), at_risk_now),
+            (3, StreakStatus::AtRisk, 3)
+        );
     }
 }

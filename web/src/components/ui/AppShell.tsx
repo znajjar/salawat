@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo } from 'react';
 import {
   CheckCircle2,
+  Download,
   Moon,
   RefreshCw,
   Settings,
+  Smartphone,
   Sun,
   Trophy,
   WifiOff,
 } from 'lucide-react';
 import { resolveVisibleNavTabs } from '../../lib/spectatorMode';
 import { useApp, type MainTab } from '../../state/AppContext';
+import { InstallBanner } from './InstallBanner';
 import { UserAvatar } from './UserAvatar';
 
 interface NavItemDef {
@@ -42,6 +45,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     swNeedRefresh,
     applySwUpdate,
     dismissSwUpdate,
+    pwaStatus,
+    openInstallGuide,
+    triggerInstallApp,
+    showToast,
   } = useApp();
 
   const navItems = useMemo(
@@ -133,6 +140,31 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </nav>
 
         <div className="sidebar-footer">
+          {pwaStatus.canInstall && (
+            <button
+              type="button"
+              className="sidebar-nav-btn sidebar-install-btn"
+              onClick={() => void triggerInstallApp()}
+              title={
+                pwaStatus.hasNativePrompt
+                  ? 'Install Salawat app'
+                  : 'Add Salawat to Home Screen'
+              }
+              aria-label={
+                pwaStatus.hasNativePrompt
+                  ? 'Install Salawat app'
+                  : 'Add Salawat to Home Screen'
+              }
+            >
+              {pwaStatus.hasNativePrompt ? (
+                <Download size={19} aria-hidden="true" />
+              ) : (
+                <Smartphone size={19} aria-hidden="true" />
+              )}
+              <span className="sidebar-nav-label">Install App</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="sidebar-nav-btn"
@@ -219,6 +251,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 </span>
               </div>
             </div>
+          )}
+
+          {activeTab !== 'settings' && (
+            <InstallBanner
+              onOpenGuide={openInstallGuide}
+              onNotify={showToast}
+              compactCopy={isPureSpectator}
+            />
           )}
 
           {children}

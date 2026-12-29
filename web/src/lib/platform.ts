@@ -1,3 +1,5 @@
+import { isInstallBannerDismissed, setInstallBannerDismissed } from './storage';
+
 export interface PlatformInfo {
   isIOS: boolean;
   isIPad: boolean;
@@ -14,6 +16,23 @@ export interface PlatformDetectionInput {
   maxTouchPoints: number;
   standaloneNavigator?: boolean;
   standaloneMedia?: boolean;
+}
+
+export interface PwaInstallEligibilityInput {
+  platform: Pick<PlatformInfo, 'isIOS' | 'isSafari' | 'isStandalone'>;
+  hasNativePrompt: boolean;
+  dismissed: boolean;
+  installedDuringSession?: boolean;
+}
+
+export interface PwaInstallStatus {
+  isStandalone: boolean;
+  isIOS: boolean;
+  isIOSSafari: boolean;
+  hasNativePrompt: boolean;
+  dismissed: boolean;
+  canInstall: boolean;
+  shouldShowBanner: boolean;
 }
 
 /**
@@ -33,8 +52,12 @@ export function detectPlatform(input: PlatformDetectionInput): PlatformInfo {
   const isIOS = isIPhone || isIPad;
   const isAndroid = /Android/i.test(ua);
 
-  // Safari on iOS/iPadOS/macOS excludes Chrome (CriOS), Firefox (FxiOS), Edge (EdgiOS), Opera (OPiOS), DuckDuckGo
-  const isOtherBrowserOnApple = /CriOS|FxiOS|EdgiOS|OPiOS|Edg\/|Chrome\/|Chromium\/|Firefox\//i.test(ua);
+  // Safari on iOS/iPadOS/macOS excludes Chrome (CriOS), Firefox (FxiOS), Edge (EdgiOS),
+  // Opera (OPiOS), DuckDuckGo, and social in-app WebViews (FBAN/FBAV/Instagram/Line)
+  const isOtherBrowserOnApple =
+    /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo|FBAN|FBAV|Instagram|Line\/|Edg\/|Chrome\/|Chromium\/|Firefox\//i.test(
+      ua
+    );
   const isSafari = /Safari/i.test(ua) && !isOtherBrowserOnApple;
 
   const isStandalone = Boolean(input.standaloneNavigator || input.standaloneMedia);
@@ -48,6 +71,29 @@ export function detectPlatform(input: PlatformDetectionInput): PlatformInfo {
     isSafari,
     isStandalone,
     isMobileOrTablet,
+  };
+}
+
+/**
+ * Pure PWA install prompt eligibility resolver (Cabin-style logic, testable without browser globals).
+ */
+export function resolvePwaInstallEligibility(input: PwaInstallEligibilityInput): PwaInstallStatus {
+  const isStandalone = Boolean(input.platform.isStandalone || input.installedDuringSession);
+  const isIOS = Boolean(input.platform.isIOS);
+  const isIOSSafari = isIOS && Boolean(input.platform.isSafari);
+  const hasNativePrompt = Boolean(input.hasNativePrompt);
+  const dismissed = Boolean(input.dismissed);
+  const canInstall = !isStandalone && (hasNativePrompt || isIOS);
+  const shouldShowBanner = canInstall && !dismissed;
+
+  return {
+    isStandalone,
+    isIOS,
+    isIOSSafari,
+    hasNativePrompt,
+    dismissed,
+    canInstall,
+    shouldShowBanner,
   };
 }
 
@@ -77,7 +123,7 @@ export function getPlatformInfo(): PlatformInfo {
   });
 }
 
-// Chromium `beforeinstallprompt` event store
+// Chromium `beforeinstallprompt` event store + reactive Cabin-style PWA status
 export interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
   readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
@@ -85,26 +131,90 @@ export interface BeforeInstallPromptEvent extends Event {
 }
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
+let installedDuringSession = false;
+let installListenerInitialized = false;
 const promptListeners = new Set<(available: boolean) => void>();
+const statusListeners = new Set<(status: PwaInstallStatus) => void>();
+const appInstalledListeners = new Set<() => void>();
 
-export function initInstallPromptListener(): void {
+function syncEarlyDeferredPrompt(): void {
   if (typeof window === 'undefined') return;
-  window.addEventListener('beforeinstallprompt', (event) => {
-    event.preventDefault();
-    deferredPrompt = event as BeforeInstallPromptEvent;
-    promptListeners.forEach((cb) => cb(true));
-  });
-  window.addEventListener('appinstalled', () => {
-    deferredPrompt = null;
-    promptListeners.forEach((cb) => cb(false));
+  const early = window.__pwaDeferredPrompt as BeforeInstallPromptEvent | null | undefined;
+  if (early && deferredPrompt !== early) {
+    deferredPrompt = early;
+  }
+}
+
+export function getPwaInstallStatus(): PwaInstallStatus {
+  syncEarlyDeferredPrompt();
+  return resolvePwaInstallEligibility({
+    platform: getPlatformInfo(),
+    hasNativePrompt: deferredPrompt !== null,
+    dismissed: isInstallBannerDismissed(),
+    installedDuringSession,
   });
 }
 
+function notifyPwaInstallListeners(): void {
+  const available = deferredPrompt !== null;
+  promptListeners.forEach((cb) => cb(available));
+  const status = getPwaInstallStatus();
+  statusListeners.forEach((cb) => cb(status));
+}
+
+export function initInstallPromptListener(): void {
+  if (typeof window === 'undefined') return;
+  syncEarlyDeferredPrompt();
+  if (installListenerInitialized) {
+    notifyPwaInstallListeners();
+    return;
+  }
+  installListenerInitialized = true;
+
+  window.addEventListener('pwa:prompt-ready', () => {
+    syncEarlyDeferredPrompt();
+    notifyPwaInstallListeners();
+  });
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    const promptEvt = event as BeforeInstallPromptEvent;
+    if (deferredPrompt !== promptEvt) {
+      deferredPrompt = promptEvt;
+      window.__pwaDeferredPrompt = promptEvt;
+      notifyPwaInstallListeners();
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    window.__pwaDeferredPrompt = null;
+    installedDuringSession = true;
+    setInstallBannerDismissed(true);
+    notifyPwaInstallListeners();
+    appInstalledListeners.forEach((cb) => cb());
+  });
+
+  if (typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(display-mode: standalone)');
+    const onMqChange = () => notifyPwaInstallListeners();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onMqChange);
+    } else if (typeof mq.addListener === 'function') {
+      mq.addListener(onMqChange);
+    }
+  }
+
+  notifyPwaInstallListeners();
+}
+
 export function hasNativeInstallPrompt(): boolean {
+  syncEarlyDeferredPrompt();
   return deferredPrompt !== null;
 }
 
 export function subscribeNativeInstallPrompt(cb: (available: boolean) => void): () => void {
+  syncEarlyDeferredPrompt();
   promptListeners.add(cb);
   cb(deferredPrompt !== null);
   return () => {
@@ -112,17 +222,47 @@ export function subscribeNativeInstallPrompt(cb: (available: boolean) => void): 
   };
 }
 
-export async function triggerNativeInstallPrompt(): Promise<'accepted' | 'dismissed' | 'unavailable'> {
+export function subscribePwaInstallStatus(cb: (status: PwaInstallStatus) => void): () => void {
+  statusListeners.add(cb);
+  cb(getPwaInstallStatus());
+  return () => {
+    statusListeners.delete(cb);
+  };
+}
+
+export function subscribeAppInstalled(cb: () => void): () => void {
+  appInstalledListeners.add(cb);
+  return () => {
+    appInstalledListeners.delete(cb);
+  };
+}
+
+export function dismissInstallPromptBanner(): void {
+  setInstallBannerDismissed(true);
+  notifyPwaInstallListeners();
+}
+
+export async function triggerNativeInstallPrompt(): Promise<
+  'accepted' | 'dismissed' | 'unavailable' | 'error'
+> {
+  syncEarlyDeferredPrompt();
   if (!deferredPrompt) return 'unavailable';
   const evt = deferredPrompt;
   deferredPrompt = null;
-  promptListeners.forEach((cb) => cb(false));
+  if (typeof window !== 'undefined') {
+    window.__pwaDeferredPrompt = null;
+  }
   try {
     await evt.prompt();
     const { outcome } = await evt.userChoice;
+    if (outcome === 'accepted') {
+      setInstallBannerDismissed(true);
+    }
     return outcome;
   } catch {
-    return 'dismissed';
+    return 'error';
+  } finally {
+    notifyPwaInstallListeners();
   }
 }
 
