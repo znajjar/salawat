@@ -272,13 +272,14 @@
   pointer-events: auto;
   width: 100%;
   max-width: 460px;
+  min-height: 56px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 8px;
   border-radius: 28px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.9);
   color: var(--color-on-surface);
   border: 1px solid rgba(20, 30, 27, 0.12);
   box-shadow:
@@ -289,25 +290,39 @@
 }
 
 :root[data-theme='dark'] .lb-month-bar {
-  background: rgba(23, 30, 27, 0.88);
+  background: rgba(23, 30, 27, 0.9);
   border-color: rgba(224, 231, 228, 0.14);
   box-shadow:
     0 12px 32px rgba(0, 0, 0, 0.5),
     0 2px 10px rgba(0, 0, 0, 0.34);
 }
 
+/* Option 3 — Concentric 38px Circle (9px outer inset inside 56px / r=28 pill, 44px hit target) */
 .lb-month-nav-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-pill);
-  border: 1px solid transparent;
-  background: var(--color-surface-container-low);
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: rgba(15, 107, 86, 0.125);
   color: var(--color-primary);
   flex-shrink: 0;
   transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s var(--ease-ios);
+}
+
+.lb-month-nav-btn::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+}
+
+:root[data-theme='dark'] .lb-month-nav-btn {
+  background: rgba(108, 217, 188, 0.17);
 }
 
 .lb-month-nav-btn:hover:not(:disabled) {
@@ -320,28 +335,28 @@
 }
 
 .lb-month-nav-btn:disabled {
-  background: rgba(230, 238, 234, 0.55);
-  color: rgba(111, 126, 120, 0.34);
+  background: rgba(20, 30, 27, 0.05);
+  color: rgba(20, 30, 27, 0.24);
   cursor: not-allowed;
   transform: none;
 }
 
 :root[data-theme='dark'] .lb-month-nav-btn:disabled {
-  background: rgba(34, 43, 39, 0.42);
-  color: rgba(134, 148, 142, 0.28);
+  background: rgba(224, 231, 228, 0.06);
+  color: rgba(224, 231, 228, 0.24);
 }
 
-/* Option 1 — Dual-Chevron Stepping Pill (« ‹  Tue, Dec 29  › ») */
+/* Option 3 — Concentric Day Circles + Bare Outer Month Chevrons («  (‹)  Tue, Dec 29  (›)  ») */
 .lb-date-bar {
   pointer-events: auto;
   width: 100%;
   max-width: 460px;
-  min-height: 58px;
+  height: 56px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 7px 8px;
+  padding: 0 4px;
   border-radius: 28px;
   background: rgba(255, 255, 255, 0.9);
   color: var(--color-on-surface);
@@ -364,68 +379,92 @@
 .lb-step-group {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .lb-step-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 42px;
-  border-radius: var(--radius-pill);
-  border: 1px solid transparent;
+  border: none;
   padding: 0;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s var(--ease-ios);
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s var(--ease-ios);
 }
 
 .lb-step-month {
-  width: 34px;
-  background: var(--color-surface-container-low);
-  border-color: var(--color-outline-variant);
-  color: var(--color-on-surface-variant);
+  width: 28px;
+  height: 42px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: rgba(62, 78, 72, 0.68);
+}
+
+:root[data-theme='dark'] .lb-step-month {
+  color: rgba(188, 201, 195, 0.66);
 }
 
 .lb-step-month:hover:not(:disabled) {
-  background: var(--color-surface-container-high);
+  background: rgba(20, 30, 27, 0.07);
   color: var(--color-on-surface);
+}
+
+:root[data-theme='dark'] .lb-step-month:hover:not(:disabled) {
+  background: rgba(224, 231, 228, 0.09);
+}
+
+.lb-step-month:disabled {
+  background: transparent;
+  color: rgba(20, 30, 27, 0.24);
+  cursor: not-allowed;
+  transform: none;
+}
+
+:root[data-theme='dark'] .lb-step-month:disabled {
+  background: transparent;
+  color: rgba(224, 231, 228, 0.24);
 }
 
 .lb-step-day {
   width: 38px;
-  background: rgba(15, 107, 86, 0.10);
-  border-color: rgba(15, 107, 86, 0.18);
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(15, 107, 86, 0.125);
   color: var(--color-primary);
 }
 
+.lb-step-day::after {
+  content: '';
+  position: absolute;
+  inset: -3px -1px;
+  border-radius: 50%;
+}
+
 :root[data-theme='dark'] .lb-step-day {
-  background: rgba(108, 217, 188, 0.14);
-  border-color: rgba(108, 217, 188, 0.24);
+  background: rgba(108, 217, 188, 0.17);
 }
 
 .lb-step-day:hover:not(:disabled) {
   background: var(--color-primary-container);
   color: var(--color-on-primary-container);
-  border-color: rgba(15, 107, 86, 0.28);
 }
 
-.lb-step-btn:active:not(:disabled) {
-  transform: scale(0.93);
-}
-
-.lb-step-btn:disabled {
-  background: rgba(230, 238, 234, 0.55);
-  color: rgba(111, 126, 120, 0.34);
-  border-color: rgba(191, 201, 196, 0.45);
+.lb-step-day:disabled {
+  background: rgba(20, 30, 27, 0.05);
+  color: rgba(20, 30, 27, 0.24);
   cursor: not-allowed;
   transform: none;
 }
 
-:root[data-theme='dark'] .lb-step-btn:disabled {
-  background: rgba(34, 43, 39, 0.42);
-  color: rgba(134, 148, 142, 0.28);
-  border-color: rgba(61, 74, 69, 0.35);
+:root[data-theme='dark'] .lb-step-day:disabled {
+  background: rgba(224, 231, 228, 0.06);
+  color: rgba(224, 231, 228, 0.24);
+}
+
+.lb-step-btn:active:not(:disabled) {
+  transform: scale(0.93);
 }
 
 .lb-date-center {
@@ -454,7 +493,7 @@
   justify-content: center;
   gap: 5px;
   max-width: 100%;
-  min-height: 18px;
+  min-height: 20px;
 }
 
 .lb-date-live-tag {
@@ -480,7 +519,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 21px;
+  min-height: 20px;
+  height: 20px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
   border: 1px solid rgba(15, 107, 86, 0.22);

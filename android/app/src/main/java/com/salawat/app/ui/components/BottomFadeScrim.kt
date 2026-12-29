@@ -1,14 +1,26 @@
 package com.salawat.app.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 
 /**
  * Non-blocking 96dp vertical fade-to-background scrim rendered behind flat, shadowless
@@ -34,4 +46,101 @@ fun BottomFadeScrim(
                 )
             )
     )
+}
+
+/**
+ * Option 3 primary circular stepper button (38dp circle, r = 19dp, concentric 9dp inset
+ * inside the 56dp / r = 28dp floating dock pill) shared identically across Today, Leaderboard,
+ * and Group Prayer Log bottom bars.
+ */
+@Composable
+fun ConcentricDayCircleButton(
+    @DrawableRes iconRes: Int,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    touchWidth: Dp = 44.dp,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalSalawatExtendedColors.current.isDark
+    val circleFill = if (enabled) {
+        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.17f else 0.15f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.06f else 0.05f)
+    }
+    val iconTint = if (enabled) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
+    }
+
+    Box(
+        modifier = modifier
+            .width(touchWidth)
+            .height(44.dp)
+            .clip(CircleShape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(circleFill),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Option 3 secondary bare outer month chevron button (« / ») for Leaderboard's floating pill:
+ * transparent unboxed 28x42dp touch slot with subtle press ripple only on interaction.
+ */
+@Composable
+fun BareMonthChevronButton(
+    @DrawableRes iconRes: Int,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalSalawatExtendedColors.current.isDark
+    val iconTint = if (enabled) {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.66f else 0.68f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
+    }
+
+    Box(
+        modifier = modifier
+            .width(28.dp)
+            .height(42.dp)
+            .clip(CircleShape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(15.5.dp)
+        )
+    }
 }

@@ -15,8 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
@@ -53,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.salawat.app.R
 import com.salawat.app.data.CalculationMethodOption
 import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
@@ -61,6 +60,7 @@ import com.salawat.app.data.TimingStatus
 import com.salawat.app.data.WorldCities
 import com.salawat.app.ui.SalawatUiState
 import com.salawat.app.ui.components.BottomFadeScrim
+import com.salawat.app.ui.components.ConcentricDayCircleButton
 import com.salawat.app.ui.components.DayLandscapeBanner
 import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.PrayerStreakCard
@@ -328,17 +328,17 @@ private fun FloatingDaySelector(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .height(56.dp)
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onPreviousDay) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Previous day",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            ConcentricDayCircleButton(
+                iconRes = R.drawable.ic_chevron_left,
+                contentDescription = "Previous day",
+                enabled = true,
+                onClick = onPreviousDay
+            )
 
             Column(
                 modifier = Modifier
@@ -397,20 +397,12 @@ private fun FloatingDaySelector(
                 }
             }
 
-            IconButton(
-                onClick = onNextDay,
-                enabled = canNextDay
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Next day",
-                    tint = if (canNextDay) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
-                    }
-                )
-            }
+            ConcentricDayCircleButton(
+                iconRes = R.drawable.ic_chevron_right,
+                contentDescription = "Next day",
+                enabled = canNextDay,
+                onClick = onNextDay
+            )
         }
     }
 }

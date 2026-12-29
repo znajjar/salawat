@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatMonthHeading, getCurrentMonthInTimezone } from '../lib/prayerTime';
 
 function monthDiff(fromMonth: string, toMonth: string): number {
@@ -45,7 +45,7 @@ export const LeaderboardMonthDock: React.FC<LeaderboardMonthDockProps> = ({
           aria-label="Previous month"
           title="Previous month ([)"
         >
-          <ArrowLeft size={19} aria-hidden="true" />
+          <ChevronLeft size={19} strokeWidth={2} aria-hidden="true" />
         </button>
 
         <div className="lb-month-center">
@@ -76,7 +76,7 @@ export const LeaderboardMonthDock: React.FC<LeaderboardMonthDockProps> = ({
           aria-label="Next month"
           title={isViewingCurrentMonth ? 'Already in current month' : 'Next month (])'}
         >
-          <ArrowRight size={19} aria-hidden="true" />
+          <ChevronRight size={19} strokeWidth={2} aria-hidden="true" />
         </button>
       </nav>
     </div>

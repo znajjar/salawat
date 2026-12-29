@@ -26,8 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
@@ -68,7 +66,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.salawat.app.R
@@ -80,7 +77,9 @@ import com.salawat.app.data.TodayPrayerSlot
 import com.salawat.app.data.formatMultiplierPct
 import com.salawat.app.data.formatZoneSummary
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.BareMonthChevronButton
 import com.salawat.app.ui.components.BottomFadeScrim
+import com.salawat.app.ui.components.ConcentricDayCircleButton
 import com.salawat.app.ui.components.PrayerLogDetailSheet
 import com.salawat.app.ui.components.StreakInlineBadge
 import com.salawat.app.ui.components.TimezonePickerSheet
@@ -747,27 +746,10 @@ private fun FloatingLeaderboardDateBar(
     onJumpToLatest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalSalawatExtendedColors.current.isDark
     val isViewingToday = !canNextDay && !isMonthComplete
     val dateLabel = remember(selectedDate, todayDate) {
         formatLeaderboardBarDate(selectedDate, todayDate)
     }
-    val disabledBg = if (isDark) {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.34f)
-    } else {
-        Color.White.copy(alpha = 0.30f)
-    }
-    val disabledFg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
-    val monthEnabledBg = if (isDark) {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
-    } else {
-        Color.White.copy(alpha = 0.78f)
-    }
-    val monthEnabledFg = MaterialTheme.colorScheme.onSurface
-    val dayEnabledBg = MaterialTheme.colorScheme.primaryContainer.copy(
-        alpha = if (isDark) 0.85f else 0.82f
-    )
-    val dayEnabledFg = MaterialTheme.colorScheme.primary
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -779,29 +761,24 @@ private fun FloatingLeaderboardDateBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                .height(56.dp)
+                .padding(horizontal = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Outer Left: Previous month («)
-            DateBarChevronButton(
+            // Outer Left: Bare Previous month («)
+            BareMonthChevronButton(
                 iconRes = R.drawable.ic_chevrons_left,
                 contentDescription = "Previous month",
                 enabled = true,
-                width = 34.dp,
-                bgColor = monthEnabledBg,
-                iconTint = monthEnabledFg,
                 onClick = onPreviousMonth
             )
 
-            // Inner Left: Previous day (‹)
-            DateBarChevronButton(
+            // Inner Left: Concentric Previous day circle (‹)
+            ConcentricDayCircleButton(
                 iconRes = R.drawable.ic_chevron_left,
                 contentDescription = "Previous day",
                 enabled = true,
-                width = 38.dp,
-                bgColor = dayEnabledBg,
-                iconTint = dayEnabledFg,
+                touchWidth = 42.dp,
                 onClick = onPreviousDay
             )
 
@@ -907,62 +884,23 @@ private fun FloatingLeaderboardDateBar(
                 }
             }
 
-            // Inner Right: Next day (›)
-            DateBarChevronButton(
+            // Inner Right: Concentric Next day circle (›)
+            ConcentricDayCircleButton(
                 iconRes = R.drawable.ic_chevron_right,
                 contentDescription = "Next day",
                 enabled = canNextDay,
-                width = 38.dp,
-                bgColor = if (canNextDay) dayEnabledBg else disabledBg,
-                iconTint = if (canNextDay) dayEnabledFg else disabledFg,
+                touchWidth = 42.dp,
                 onClick = onNextDay
             )
 
-            // Outer Right: Next month (»)
-            DateBarChevronButton(
+            // Outer Right: Bare Next month (»)
+            BareMonthChevronButton(
                 iconRes = R.drawable.ic_chevrons_right,
                 contentDescription = "Next month",
                 enabled = canNextMonth,
-                width = 34.dp,
-                bgColor = if (canNextMonth) monthEnabledBg else disabledBg,
-                iconTint = if (canNextMonth) monthEnabledFg else disabledFg,
                 onClick = onNextMonth
             )
         }
-    }
-}
-
-@Composable
-private fun DateBarChevronButton(
-    iconRes: Int,
-    contentDescription: String,
-    enabled: Boolean,
-    width: Dp,
-    bgColor: Color,
-    iconTint: Color,
-    onClick: () -> Unit
-) {
-    val buttonShape = RoundedCornerShape(16.dp)
-    Box(
-        modifier = Modifier
-            .width(width)
-            .height(42.dp)
-            .clip(buttonShape)
-            .background(bgColor, buttonShape)
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClickLabel = contentDescription,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = iconTint,
-            modifier = Modifier.size(18.dp)
-        )
     }
 }
 
@@ -987,17 +925,17 @@ internal fun FloatingMonthSelector(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .height(56.dp)
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onPreviousMonth) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Previous month",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            ConcentricDayCircleButton(
+                iconRes = R.drawable.ic_chevron_left,
+                contentDescription = "Previous month",
+                enabled = true,
+                onClick = onPreviousMonth
+            )
 
             Column(
                 modifier = Modifier
@@ -1065,20 +1003,12 @@ internal fun FloatingMonthSelector(
                 }
             }
 
-            IconButton(
-                onClick = onNextMonth,
-                enabled = !isCurrentMonth
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Next month",
-                    tint = if (!isCurrentMonth) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
-                    }
-                )
-            }
+            ConcentricDayCircleButton(
+                iconRes = R.drawable.ic_chevron_right,
+                contentDescription = "Next month",
+                enabled = !isCurrentMonth,
+                onClick = onNextMonth
+            )
         }
     }
 }

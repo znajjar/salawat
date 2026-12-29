@@ -46,7 +46,7 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
             aria-label="Previous month"
             title="Previous month (Shift+[)"
           >
-            <ChevronsLeft size={16} aria-hidden="true" />
+            <ChevronsLeft size={15.5} strokeWidth={1.85} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -55,7 +55,7 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
             aria-label="Previous day"
             title="Previous day ([)"
           >
-            <ChevronLeft size={19} aria-hidden="true" />
+            <ChevronLeft size={19} strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
 
@@ -96,7 +96,7 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
             aria-label="Next day"
             title={canNextDay ? 'Next day (])' : 'Already on latest day'}
           >
-            <ChevronRight size={19} aria-hidden="true" />
+            <ChevronRight size={19} strokeWidth={2} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -106,7 +106,7 @@ export const LeaderboardDateDock: React.FC<LeaderboardDateDockProps> = ({
             aria-label="Next month"
             title={canNextMonth ? 'Next month (Shift+])' : 'Already in current month'}
           >
-            <ChevronsRight size={16} aria-hidden="true" />
+            <ChevronsRight size={15.5} strokeWidth={1.85} aria-hidden="true" />
           </button>
         </div>
       </nav>

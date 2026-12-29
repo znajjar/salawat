@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Flame,
   MapPin,
@@ -594,7 +594,7 @@ export const TodayPrayersScreen: React.FC = () => {
               aria-label="Previous day"
               title="Previous day ([)"
             >
-              <ArrowLeft size={19} aria-hidden="true" />
+              <ChevronLeft size={19} strokeWidth={2} aria-hidden="true" />
             </button>
 
             <div className="date-switcher-center">
@@ -628,7 +628,7 @@ export const TodayPrayersScreen: React.FC = () => {
               aria-label="Next day"
               title="Next day (])"
             >
-              <ArrowRight size={19} aria-hidden="true" />
+              <ChevronRight size={19} strokeWidth={2} aria-hidden="true" />
             </button>
           </nav>
         </div>
