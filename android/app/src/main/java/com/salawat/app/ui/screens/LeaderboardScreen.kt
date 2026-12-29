@@ -80,6 +80,7 @@ import com.salawat.app.data.TodayPrayerSlot
 import com.salawat.app.data.formatMultiplierPct
 import com.salawat.app.data.formatZoneSummary
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.BottomFadeScrim
 import com.salawat.app.ui.components.PrayerLogDetailSheet
 import com.salawat.app.ui.components.StreakInlineBadge
 import com.salawat.app.ui.components.TimezonePickerSheet
@@ -569,6 +570,9 @@ private fun ActiveGroupLeaderboardContent(
             Spacer(modifier = Modifier.height(84.dp))
         }
 
+        BottomFadeScrim(
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
         FloatingLeaderboardDateBar(
             selectedDate = effectiveSelectedDate,
             todayDate = groupTodayDate,
@@ -743,23 +747,34 @@ private fun FloatingLeaderboardDateBar(
     onJumpToLatest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalSalawatExtendedColors.current.isDark
     val isViewingToday = !canNextDay && !isMonthComplete
     val dateLabel = remember(selectedDate, todayDate) {
         formatLeaderboardBarDate(selectedDate, todayDate)
     }
-    val disabledBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
+    val disabledBg = if (isDark) {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.34f)
+    } else {
+        Color.White.copy(alpha = 0.30f)
+    }
     val disabledFg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
-    val monthEnabledBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
+    val monthEnabledBg = if (isDark) {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
+    } else {
+        Color.White.copy(alpha = 0.78f)
+    }
     val monthEnabledFg = MaterialTheme.colorScheme.onSurface
-    val dayEnabledBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.80f)
+    val dayEnabledBg = MaterialTheme.colorScheme.primaryContainer.copy(
+        alpha = if (isDark) 0.85f else 0.82f
+    )
     val dayEnabledFg = MaterialTheme.colorScheme.primary
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
@@ -966,8 +981,8 @@ internal fun FloatingMonthSelector(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier

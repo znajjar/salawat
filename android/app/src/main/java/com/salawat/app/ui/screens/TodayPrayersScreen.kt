@@ -60,6 +60,7 @@ import com.salawat.app.data.PrayerScheduleItem
 import com.salawat.app.data.TimingStatus
 import com.salawat.app.data.WorldCities
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.BottomFadeScrim
 import com.salawat.app.ui.components.DayLandscapeBanner
 import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.PrayerStreakCard
@@ -264,6 +265,9 @@ fun TodayPrayersScreen(
         }
 
         if (locationConfigured) {
+            BottomFadeScrim(
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
             FloatingDaySelector(
                 selectedDate = state.selectedDate,
                 isToday = isToday,
@@ -311,14 +315,15 @@ private fun FloatingDaySelector(
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
     onJumpToToday: () -> Unit,
+    canNextDay: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
@@ -392,11 +397,18 @@ private fun FloatingDaySelector(
                 }
             }
 
-            IconButton(onClick = onNextDay) {
+            IconButton(
+                onClick = onNextDay,
+                enabled = canNextDay
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = "Next day",
-                    tint = MaterialTheme.colorScheme.onSurface
+                    tint = if (canNextDay) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                    }
                 )
             }
         }

@@ -69,6 +69,7 @@ import com.salawat.app.data.PrayerName
 import com.salawat.app.data.TimingStatus
 import com.salawat.app.data.formatMultiplierPct
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.BottomFadeScrim
 import com.salawat.app.ui.components.PrayerLogDetailSheet
 import com.salawat.app.ui.components.TimingStatusPill
 import com.salawat.app.ui.components.UserAvatar
@@ -606,6 +607,9 @@ fun GroupPrayerLogScreen(
                 }
             }
 
+            BottomFadeScrim(
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
             FloatingMonthSelector(
                 selectedMonth = state.selectedMonth,
                 isCurrentMonth = isCurrentMonth,
