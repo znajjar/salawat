@@ -1,6 +1,5 @@
 package com.salawat.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +28,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -198,7 +198,6 @@ fun TodayPrayersScreen(
                             avatarUrl = user.avatarUrl,
                             size = 42.dp,
                             showEditBadge = true,
-                            borderColor = MaterialTheme.colorScheme.primary,
                             onClick = onCustomizeAvatar
                         )
                     }
@@ -319,11 +318,7 @@ private fun FloatingDaySelector(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-        )
+        shadowElevation = 8.dp
     ) {
         Row(
             modifier = Modifier
@@ -810,11 +805,7 @@ private fun PrayerTimePickerDialog(
                                     onClick = { showDatePicker = true }
                                 ),
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Row(
                                 modifier = Modifier
@@ -868,7 +859,11 @@ private fun PrayerTimePickerDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                }
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                ),
+                                border = null
                             )
                             if (todayInZone.isAfter(prayerDate)) {
                                 FilterChip(
@@ -879,7 +874,11 @@ private fun PrayerTimePickerDialog(
                                             text = "Today",
                                             maxLines = 1
                                         )
-                                    }
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    ),
+                                    border = null
                                 )
                             }
                         }

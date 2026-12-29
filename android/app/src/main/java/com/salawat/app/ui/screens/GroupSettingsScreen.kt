@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,7 +40,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -363,7 +364,11 @@ fun GroupSettingsScreen(
                                             FilterChip(
                                                 selected = selectedPrayer == p,
                                                 onClick = { selectedPrayer = p },
-                                                label = { Text(p.label) }
+                                                label = { Text(p.label) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    containerColor = MaterialTheme.colorScheme.surface
+                                                ),
+                                                border = null
                                             )
                                         }
                                     }
@@ -383,13 +388,13 @@ fun GroupSettingsScreen(
                         }
                     }
 
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = { showLeaveConfirmDialog = true },
                         enabled = !state.isLoading,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
                         ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(if (group.isSpectator) "Stop Watching Group" else "Leave Group")
@@ -474,11 +479,6 @@ fun GroupSettingsScreen(
                                             extended.spectatorBg
                                         } else {
                                             MaterialTheme.colorScheme.primaryContainer
-                                        },
-                                        border = if (invite.isSpectator) {
-                                            BorderStroke(1.dp, extended.spectatorBorder)
-                                        } else {
-                                            null
                                         },
                                         shape = RoundedCornerShape(999.dp)
                                     ) {
@@ -573,7 +573,11 @@ fun GroupSettingsScreen(
                                     FilterChip(
                                         selected = selectedPrayer == p,
                                         onClick = { selectedPrayer = p },
-                                        label = { Text(p.label) }
+                                        label = { Text(p.label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = MaterialTheme.colorScheme.surface
+                                        ),
+                                        border = null
                                     )
                                 }
                             }
@@ -682,8 +686,7 @@ fun GroupSettingsScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable { showTimezoneSheet = true },
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Row(
@@ -927,7 +930,6 @@ private fun GroupMemberRosterRow(
             if (isSpectatorRow) {
                 Surface(
                     color = extended.spectatorBg,
-                    border = BorderStroke(1.dp, extended.spectatorBorder),
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
@@ -1085,7 +1087,11 @@ private fun PrayerScoringEditor(
                         }
                         onRuleChange(rule.copy(curve = nextCurve))
                     },
-                    label = { Text(kind.label) }
+                    label = { Text(kind.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    border = null
                 )
             }
         }
@@ -1331,7 +1337,6 @@ private fun WeeklyMultiplierCurvePreview(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(

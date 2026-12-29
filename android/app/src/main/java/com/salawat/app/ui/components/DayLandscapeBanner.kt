@@ -7,10 +7,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -620,7 +618,6 @@ fun DayLandscapeBanner(
             .fillMaxWidth()
             .height(196.dp),
         shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         shadowElevation = 4.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -812,11 +809,6 @@ private fun BannerAccentPill(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(Color(0xFF081613).copy(alpha = 0.44f))
-            .border(
-                width = 1.dp,
-                color = Color.White.copy(alpha = 0.22f),
-                shape = RoundedCornerShape(999.dp)
-            )
             .padding(horizontal = 10.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)

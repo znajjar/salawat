@@ -1,10 +1,8 @@
 package com.salawat.app.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,8 +51,6 @@ fun UserAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
     showEditBadge: Boolean = false,
-    borderColor: Color? = null,
-    borderWidth: Dp = 1.5.dp,
     onClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -80,7 +76,6 @@ fun UserAvatar(
         val idx = abs(displayName.trim().lowercase().hashCode()) % FALLBACK_COLORS.size
         FALLBACK_COLORS[idx]
     }
-    val resolvedBorder = borderColor ?: MaterialTheme.colorScheme.outlineVariant
 
     val containerModifier = modifier
         .size(size)
@@ -95,8 +90,7 @@ fun UserAvatar(
                 .fillMaxSize()
                 .clip(CircleShape),
             shape = CircleShape,
-            color = if (bitmap != null) MaterialTheme.colorScheme.surfaceVariant else fallbackBg,
-            border = BorderStroke(borderWidth, resolvedBorder)
+            color = if (bitmap != null) MaterialTheme.colorScheme.surfaceVariant else fallbackBg
         ) {
             val loaded = bitmap
             if (loaded != null) {
@@ -126,19 +120,27 @@ fun UserAvatar(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(badgeSize)
+                    .size(badgeSize + 3.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                    .padding(3.dp),
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(1.5.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Edit,
-                    contentDescription = "Customize avatar",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.fillMaxSize()
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Customize avatar",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
     }

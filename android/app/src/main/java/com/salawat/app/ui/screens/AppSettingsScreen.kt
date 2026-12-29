@@ -1,6 +1,5 @@
 package com.salawat.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -213,9 +212,8 @@ fun AppSettingsScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -279,7 +277,6 @@ private fun AccountSettingsCard(
                 if (showSpectatorBadge) {
                     Surface(
                         color = extended.spectatorBg,
-                        border = BorderStroke(1.dp, extended.spectatorBorder),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Row(
@@ -314,7 +311,6 @@ private fun AccountSettingsCard(
                         avatarUrl = user.avatarUrl,
                         size = 56.dp,
                         showEditBadge = true,
-                        borderColor = MaterialTheme.colorScheme.primary,
                         onClick = onCustomizeAvatar
                     )
                     Column(modifier = Modifier.weight(1f)) {

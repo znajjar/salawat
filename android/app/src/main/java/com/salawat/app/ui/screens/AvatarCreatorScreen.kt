@@ -2,10 +2,8 @@ package com.salawat.app.ui.screens
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -223,8 +222,7 @@ fun AvatarCreatorScreen(
                         Surface(
                             modifier = Modifier.fillMaxSize(),
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
+                            color = MaterialTheme.colorScheme.surface
                         ) {
                             val bmp = previewBitmap
                             if (bmp != null) {
@@ -321,7 +319,11 @@ fun AvatarCreatorScreen(
                                 text = tab.label,
                                 fontWeight = if (selectedTab == tab) FontWeight.SemiBold else FontWeight.Normal
                             )
-                        }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        border = null
                     )
                 }
             }
@@ -428,7 +430,11 @@ private fun HairSection(
             FilterChip(
                 selected = topCategory == cat,
                 onClick = { onCategoryChange(cat) },
-                label = { Text(cat.label) }
+                label = { Text(cat.label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                border = null
             )
         }
     }
@@ -701,7 +707,11 @@ private fun BackdropSection(
             FilterChip(
                 selected = config.backgroundMode == mode,
                 onClick = { onConfigChange(config.copy(backgroundMode = mode)) },
-                label = { Text(mode.label) }
+                label = { Text(mode.label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                border = null
             )
         }
     }
@@ -732,7 +742,6 @@ private fun BackdropSection(
                     .height(28.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Brush.horizontalGradient(listOf(startColor, endColor)))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
             )
 
             Text("Start Color", style = MaterialTheme.typography.labelLarge)
@@ -860,14 +869,9 @@ private fun VisualOptionTile(
     Card(
         modifier = modifier.clickable(onClick = item.onSelect),
         shape = RoundedCornerShape(14.dp),
-        border = if (item.selected) {
-            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        },
         colors = CardDefaults.cardColors(
             containerColor = if (item.selected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                MaterialTheme.colorScheme.primaryContainer
             } else {
                 MaterialTheme.colorScheme.surface
             }
@@ -944,11 +948,6 @@ private fun ColorSwatchCircle(
             .size(38.dp)
             .clip(CircleShape)
             .background(swatchColor)
-            .border(
-                width = if (selected) 2.5.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                shape = CircleShape
-            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

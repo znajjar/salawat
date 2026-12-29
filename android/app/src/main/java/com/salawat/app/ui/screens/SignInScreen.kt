@@ -1,6 +1,5 @@
 package com.salawat.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +21,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -131,11 +131,6 @@ fun SignInScreen(
                         else -> MaterialTheme.colorScheme.secondaryContainer
                     }
                 ),
-                border = if (isSpectatorInvite && !isInvalidPreview) {
-                    BorderStroke(1.dp, extended.spectatorBorder)
-                } else {
-                    null
-                },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -383,12 +378,20 @@ fun SignInScreen(
                                             selected = !effectiveRegisterMode,
                                             onClick = { isRegisterMode = false },
                                             label = { Text("Sign In") },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = MaterialTheme.colorScheme.surface
+                                            ),
+                                            border = null,
                                             modifier = Modifier.weight(1f)
                                         )
                                         FilterChip(
                                             selected = effectiveRegisterMode,
                                             onClick = { isRegisterMode = true },
                                             label = { Text("Create Account") },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = MaterialTheme.colorScheme.surface
+                                            ),
+                                            border = null,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }

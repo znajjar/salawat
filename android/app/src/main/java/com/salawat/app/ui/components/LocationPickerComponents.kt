@@ -1,6 +1,5 @@
 package com.salawat.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +33,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -112,8 +112,7 @@ fun LocationEditorFields(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickable { showCitySheet = true },
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(12.dp)
         ) {
             Row(
@@ -195,8 +194,7 @@ fun LocationEditorFields(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickable { showTimezoneSheet = true },
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(12.dp)
         ) {
             Row(
@@ -274,7 +272,11 @@ fun LocationEditorFields(
                 FilterChip(
                     selected = madhab == m,
                     onClick = { onMadhabChange(m) },
-                    label = { Text(m.label) }
+                    label = { Text(m.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = null
                 )
             }
         }

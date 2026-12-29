@@ -1,7 +1,6 @@
 package com.salawat.app.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -235,7 +234,11 @@ fun GroupPrayerLogScreen(
                             contentDescription = "Filter by member",
                             modifier = Modifier.size(18.dp)
                         )
-                    }
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = null
                 )
             }
 
@@ -260,7 +263,11 @@ fun GroupPrayerLogScreen(
                             text = filter.sort.label,
                             maxLines = 1
                         )
-                    }
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = null
                 )
             }
 
@@ -272,18 +279,12 @@ fun GroupPrayerLogScreen(
                     onClick = { onSelectStatus(if (isSelected) null else status) },
                     label = { Text(text = status.label, maxLines = 1) },
                     colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         selectedContainerColor = statusStyle.containerColor,
                         selectedLabelColor = statusStyle.contentColor,
                         selectedLeadingIconColor = statusStyle.contentColor
                     ),
-                    border = if (isSelected && statusStyle.borderColor != null) {
-                        BorderStroke(1.dp, statusStyle.borderColor.copy(alpha = 0.8f))
-                    } else {
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected
-                        )
-                    }
+                    border = null
                 )
             }
         }
@@ -301,7 +302,11 @@ fun GroupPrayerLogScreen(
                 FilterChip(
                     selected = filter.prayer == null,
                     onClick = { onSelectPrayer(null) },
-                    label = { Text("All") }
+                    label = { Text("All") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = null
                 )
             }
             items(items = PrayerName.entries, key = { "prayer_${it.apiKey}" }) { prayer ->
@@ -309,7 +314,11 @@ fun GroupPrayerLogScreen(
                 FilterChip(
                     selected = isSelected,
                     onClick = { onSelectPrayer(if (isSelected) null else prayer) },
-                    label = { Text(prayer.label) }
+                    label = { Text(prayer.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = null
                 )
             }
         }
@@ -750,14 +759,6 @@ private fun PrayerLogFeedCard(
                 MaterialTheme.colorScheme.surface
             },
             contentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isMe) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-            }
         )
     ) {
         Row(
@@ -770,8 +771,7 @@ private fun PrayerLogFeedCard(
             UserAvatar(
                 displayName = item.displayName,
                 avatarUrl = item.avatarUrl,
-                size = 34.dp,
-                borderColor = if (isMe) MaterialTheme.colorScheme.primary else null
+                size = 34.dp
             )
 
             Column(
@@ -1055,8 +1055,7 @@ private fun MemberFilterSheet(
                                 UserAvatar(
                                     displayName = member.displayName,
                                     avatarUrl = member.avatarUrl,
-                                    size = 34.dp,
-                                    borderColor = if (isMe) MaterialTheme.colorScheme.primary else null
+                                    size = 34.dp
                                 )
                                 Column {
                                     Text(

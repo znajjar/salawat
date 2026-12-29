@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -213,7 +214,11 @@ fun ReminderSettingsCard(
                             inputError = null
                             onChangeMinutes(preset)
                         },
-                        label = { Text("${preset}m") }
+                        label = { Text("${preset}m") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        border = null
                     )
                 }
             }

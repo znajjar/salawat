@@ -1,6 +1,5 @@
 package com.salawat.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -59,8 +58,7 @@ import java.util.Locale
 @Immutable
 data class TimingStatusStyle(
     val containerColor: Color,
-    val contentColor: Color,
-    val borderColor: Color? = null
+    val contentColor: Color
 )
 
 /**
@@ -77,8 +75,7 @@ fun timingStatusStyle(status: TimingStatus): TimingStatusStyle {
         )
         TimingStatus.LATE -> TimingStatusStyle(
             containerColor = extended.lateContainer,
-            contentColor = extended.lateOnContainer,
-            borderColor = extended.lateBorder
+            contentColor = extended.lateOnContainer
         )
         TimingStatus.LATER_DAY -> TimingStatusStyle(
             containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -96,7 +93,6 @@ fun TimingStatusPill(
     Surface(
         modifier = modifier,
         color = style.containerColor,
-        border = style.borderColor?.let { BorderStroke(1.dp, it.copy(alpha = 0.72f)) },
         shape = RoundedCornerShape(6.dp)
     ) {
         Text(
@@ -179,8 +175,7 @@ fun PrayerLogDetailSheet(
                 UserAvatar(
                     displayName = item.displayName,
                     avatarUrl = item.avatarUrl,
-                    size = 44.dp,
-                    borderColor = if (isMe) MaterialTheme.colorScheme.primary else null
+                    size = 44.dp
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -470,7 +465,6 @@ fun PrayerLogDetailSheet(
                     } else if (item.dayIsPreserved) {
                         Surface(
                             color = extended.lateContainer,
-                            border = BorderStroke(1.dp, extended.lateBorder.copy(alpha = 0.72f)),
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(

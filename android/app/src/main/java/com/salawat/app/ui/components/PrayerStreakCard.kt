@@ -1,9 +1,7 @@
 package com.salawat.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,8 +38,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -242,8 +238,7 @@ fun PrayerStreakCard(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Row(
@@ -408,27 +403,29 @@ private fun WeekDayCircle(
     val size = 34.dp
     when (day.status) {
         WeekDayStatus.COMPLETED -> {
-            val haloColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            val haloColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
             Box(
                 modifier = Modifier
                     .size(size)
-                    .then(
-                        if (day.isActivePrayerDay) {
-                            Modifier.border(2.dp, haloColor, CircleShape).padding(2.dp)
-                        } else {
-                            Modifier
-                        }
-                    )
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(if (day.isActivePrayerDay) haloColor else MaterialTheme.colorScheme.primary)
+                    .padding(if (day.isActivePrayerDay) 2.5.dp else 0.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = "Completed",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(size)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Completed",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
         WeekDayStatus.PRESERVED -> {
@@ -437,8 +434,7 @@ private fun WeekDayCircle(
                 modifier = Modifier
                     .size(size)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                    .border(1.5.dp, MaterialTheme.colorScheme.secondary, CircleShape),
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 HoldPauseGlyph(
@@ -452,8 +448,7 @@ private fun WeekDayCircle(
                 modifier = Modifier
                     .size(size)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.errorContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f), CircleShape),
+                    .background(MaterialTheme.colorScheme.errorContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -469,8 +464,7 @@ private fun WeekDayCircle(
                 modifier = Modifier
                     .size(size)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
-                    .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -484,7 +478,6 @@ private fun WeekDayCircle(
             }
         }
         WeekDayStatus.AT_RISK -> {
-            val borderColor = MaterialTheme.colorScheme.secondary
             Box(
                 modifier = Modifier
                     .size(size)
@@ -492,17 +485,6 @@ private fun WeekDayCircle(
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val strokePx = 1.75.dp.toPx()
-                    drawCircle(
-                        color = borderColor,
-                        radius = (this.size.minDimension - strokePx) / 2f,
-                        style = Stroke(
-                            width = strokePx,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
-                        )
-                    )
-                }
                 Text(
                     text = "${day.sameDayCount}/5",
                     fontSize = 10.sp,
@@ -518,8 +500,7 @@ private fun WeekDayCircle(
                 modifier = Modifier
                     .size(size)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -535,12 +516,7 @@ private fun WeekDayCircle(
                 modifier = Modifier
                     .size(size)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f))
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                        CircleShape
-                    ),
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -590,19 +566,9 @@ fun StreakInlineBadge(
         isActive -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
     }
-    val borderStroke = if (isGoldLeader) {
-        BorderStroke(
-            width = 1.dp,
-            color = if (isActive) extended.goldStreakActiveBorder else extended.goldStreakZeroBorder
-        )
-    } else {
-        null
-    }
-
     Surface(
         modifier = modifier,
         color = containerColor,
-        border = borderStroke,
         shape = RoundedCornerShape(999.dp)
     ) {
         Row(

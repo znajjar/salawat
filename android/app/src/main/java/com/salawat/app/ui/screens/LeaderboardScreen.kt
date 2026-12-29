@@ -1,8 +1,6 @@
 package com.salawat.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,13 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -474,7 +466,6 @@ private fun ActiveGroupLeaderboardContent(
                 ) {
                     Surface(
                         color = extended.spectatorBg,
-                        border = BorderStroke(1.dp, extended.spectatorBorder),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Row(
@@ -627,8 +618,7 @@ private fun LeaderboardOverviewStrip(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Row(
             modifier = Modifier
@@ -676,7 +666,6 @@ private fun LeaderboardOverviewStrip(
                     isMonthComplete -> {
                         Surface(
                             color = extended.goldEyebrowBg,
-                            border = BorderStroke(1.dp, extended.goldEyebrowBorder),
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Row(
@@ -758,14 +747,11 @@ private fun FloatingLeaderboardDateBar(
     val dateLabel = remember(selectedDate, todayDate) {
         formatLeaderboardBarDate(selectedDate, todayDate)
     }
-    val disabledBg = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f)
-    val disabledBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val disabledBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
     val disabledFg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
-    val monthEnabledBg = MaterialTheme.colorScheme.surfaceContainer
-    val monthEnabledBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val monthEnabledBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
     val monthEnabledFg = MaterialTheme.colorScheme.onSurface
-    val dayEnabledBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f)
-    val dayEnabledBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f)
+    val dayEnabledBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.80f)
     val dayEnabledFg = MaterialTheme.colorScheme.primary
 
     Surface(
@@ -773,11 +759,7 @@ private fun FloatingLeaderboardDateBar(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-        )
+        shadowElevation = 8.dp
     ) {
         Row(
             modifier = Modifier
@@ -793,7 +775,6 @@ private fun FloatingLeaderboardDateBar(
                 enabled = true,
                 width = 34.dp,
                 bgColor = monthEnabledBg,
-                borderColor = monthEnabledBorder,
                 iconTint = monthEnabledFg,
                 onClick = onPreviousMonth
             )
@@ -805,7 +786,6 @@ private fun FloatingLeaderboardDateBar(
                 enabled = true,
                 width = 38.dp,
                 bgColor = dayEnabledBg,
-                borderColor = dayEnabledBorder,
                 iconTint = dayEnabledFg,
                 onClick = onPreviousDay
             )
@@ -919,7 +899,6 @@ private fun FloatingLeaderboardDateBar(
                 enabled = canNextDay,
                 width = 38.dp,
                 bgColor = if (canNextDay) dayEnabledBg else disabledBg,
-                borderColor = if (canNextDay) dayEnabledBorder else disabledBorder,
                 iconTint = if (canNextDay) dayEnabledFg else disabledFg,
                 onClick = onNextDay
             )
@@ -931,7 +910,6 @@ private fun FloatingLeaderboardDateBar(
                 enabled = canNextMonth,
                 width = 34.dp,
                 bgColor = if (canNextMonth) monthEnabledBg else disabledBg,
-                borderColor = if (canNextMonth) monthEnabledBorder else disabledBorder,
                 iconTint = if (canNextMonth) monthEnabledFg else disabledFg,
                 onClick = onNextMonth
             )
@@ -946,7 +924,6 @@ private fun DateBarChevronButton(
     enabled: Boolean,
     width: Dp,
     bgColor: Color,
-    borderColor: Color,
     iconTint: Color,
     onClick: () -> Unit
 ) {
@@ -957,7 +934,6 @@ private fun DateBarChevronButton(
             .height(42.dp)
             .clip(buttonShape)
             .background(bgColor, buttonShape)
-            .border(1.dp, borderColor, buttonShape)
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -991,11 +967,7 @@ internal fun FloatingMonthSelector(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-        )
+        shadowElevation = 8.dp
     ) {
         Row(
             modifier = Modifier
@@ -1195,7 +1167,6 @@ private fun GroupSwitcherSheet(
                                 if (group.isSpectator) {
                                     Surface(
                                         color = extended.spectatorBg,
-                                        border = BorderStroke(1.dp, extended.spectatorBorder),
                                         shape = RoundedCornerShape(999.dp)
                                     ) {
                                         Row(
@@ -1332,8 +1303,7 @@ fun CreateGroupDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { showTimezoneSheet = true },
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Row(
@@ -1423,14 +1393,6 @@ private fun LeaderboardMemberCard(
                 MaterialTheme.colorScheme.surface
             },
             contentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        border = BorderStroke(
-            width = if (isGoldLeader) 1.25.dp else 1.dp,
-            color = if (isGoldLeader) {
-                extended.goldCardBorder
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-            }
         )
     ) {
         Column(
@@ -1467,9 +1429,7 @@ private fun LeaderboardMemberCard(
                     UserAvatar(
                         displayName = entry.displayName,
                         avatarUrl = entry.avatarUrl,
-                        size = 40.dp,
-                        borderColor = if (isGoldLeader) MaterialTheme.colorScheme.secondary else null,
-                        borderWidth = if (isGoldLeader) 2.25.dp else 1.5.dp
+                        size = 40.dp
                     )
                     Row(
                         modifier = Modifier.weight(1f),
@@ -1529,14 +1489,6 @@ private fun LeaderboardMemberCard(
                     } else {
                         MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
                     },
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isGoldLeader) {
-                            extended.goldStreakActiveBorder
-                        } else {
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                        }
-                    ),
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
@@ -1641,7 +1593,6 @@ private fun LeaderCardEyebrow(
     ) {
         Surface(
             color = extended.goldEyebrowBg,
-            border = BorderStroke(1.dp, extended.goldEyebrowBorder),
             shape = RoundedCornerShape(999.dp)
         ) {
             Row(
@@ -1700,7 +1651,6 @@ private fun RankBadge(
         Surface(
             modifier = Modifier.semantics { contentDescription = rankDescription },
             color = extended.goldRankBadgeBg,
-            border = BorderStroke(1.dp, extended.goldRankBadgeBorder),
             shape = RoundedCornerShape(8.dp)
         ) {
             Row(
@@ -1761,14 +1711,8 @@ private fun MultiplierBadge(
         isBoosted -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val border = if (isGoldLeader && isBoosted) {
-        BorderStroke(1.dp, extended.goldStreakActiveBorder)
-    } else {
-        null
-    }
     Surface(
         color = bg,
-        border = border,
         shape = RoundedCornerShape(999.dp)
     ) {
         Text(
@@ -1799,46 +1743,38 @@ private fun PrayerMatrixLegendStrip(
     ) {
         LegendSwatchItem(
             label = "On Time",
-            fillColor = MaterialTheme.colorScheme.primaryContainer,
-            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            fillColor = MaterialTheme.colorScheme.primaryContainer
         )
         LegendSwatchItem(
             label = "Late",
-            fillColor = extended.lateContainer,
-            borderColor = extended.lateBorder
+            fillColor = extended.lateContainer
         )
         LegendSwatchItem(
             label = "Later",
-            fillColor = MaterialTheme.colorScheme.errorContainer,
-            borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+            fillColor = MaterialTheme.colorScheme.errorContainer
         )
         if (isHistoricalSnapshot) {
             LegendSwatchItem(
                 label = "Missed",
-                fillColor = extended.tileMissedBg,
-                borderColor = extended.tileMissedBorder
+                fillColor = extended.tileMissedBg
             )
         } else if (hasLiveSlots) {
             LegendSwatchItem(
                 label = "Open",
-                fillColor = extended.tileOpenBg,
-                borderColor = extended.tileOpenBorder
+                fillColor = extended.tileOpenBg
             )
             LegendSwatchItem(
                 label = "Missed",
-                fillColor = extended.tileMissedBg,
-                borderColor = extended.tileMissedBorder
+                fillColor = extended.tileMissedBg
             )
             LegendSwatchItem(
                 label = "Upcoming",
-                fillColor = extended.tileUpcomingBg,
-                borderColor = extended.tileUpcomingBorder
+                fillColor = extended.tileUpcomingBg
             )
         } else {
             LegendSwatchItem(
                 label = "Not Logged",
-                fillColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                borderColor = MaterialTheme.colorScheme.outlineVariant
+                fillColor = MaterialTheme.colorScheme.surfaceContainerLow
             )
         }
     }
@@ -1847,8 +1783,7 @@ private fun PrayerMatrixLegendStrip(
 @Composable
 private fun LegendSwatchItem(
     label: String,
-    fillColor: Color,
-    borderColor: Color
+    fillColor: Color
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1859,13 +1794,6 @@ private fun LegendSwatchItem(
                 .size(9.dp)
                 .clip(CircleShape)
                 .background(fillColor)
-                .drawBehind {
-                    drawCircle(
-                        color = borderColor,
-                        radius = size.minDimension / 2f - 0.6.dp.toPx(),
-                        style = Stroke(width = 1.2.dp.toPx())
-                    )
-                }
         )
         Text(
             text = label,
@@ -1942,50 +1870,39 @@ private fun DailyMatrixTile(
     val tileState = remember(log, slot) { resolveMatrixTileState(log, slot) }
 
     val bgColor: Color
-    val borderColor: Color
     val textColor: Color
-    val isDashed = tileState == MatrixTileVisualState.EMPTY || tileState == MatrixTileVisualState.UPCOMING
-    val borderWidth = if (tileState == MatrixTileVisualState.OPEN) 1.5.dp else 1.dp
 
     when (tileState) {
         MatrixTileVisualState.ON_TIME_GRACE -> {
             bgColor = if (isGoldLeader) extended.goldTileGraceBg else MaterialTheme.colorScheme.primaryContainer
-            borderColor = if (isGoldLeader) extended.goldTileGraceBorder else MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
             textColor = if (isGoldLeader) extended.goldTileGraceInk else MaterialTheme.colorScheme.onPrimaryContainer
         }
         MatrixTileVisualState.ON_TIME_DECAY -> {
             bgColor = if (isGoldLeader) extended.goldTileDecayBg else extended.onTimeDecayBg
-            borderColor = if (isGoldLeader) extended.goldTileDecayBorder else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
             textColor = if (isGoldLeader) extended.goldTileDecayInk else MaterialTheme.colorScheme.onPrimaryContainer
         }
         MatrixTileVisualState.LATE -> {
             bgColor = extended.lateContainer
-            borderColor = extended.lateBorder
             textColor = extended.lateOnContainer
         }
         MatrixTileVisualState.LATER_DAY -> {
             bgColor = if (isGoldLeader) extended.goldTileLaterDayBg else MaterialTheme.colorScheme.errorContainer
-            borderColor = if (isGoldLeader) extended.goldTileLaterDayBorder else MaterialTheme.colorScheme.error.copy(alpha = 0.34f)
             textColor = MaterialTheme.colorScheme.onErrorContainer
         }
         MatrixTileVisualState.OPEN -> {
             bgColor = if (isGoldLeader) extended.goldTileOpenBg else extended.tileOpenBg
-            borderColor = if (isGoldLeader) extended.goldTileOpenBorder else extended.tileOpenBorder
             textColor = if (isGoldLeader) extended.goldTileOpenFg else extended.tileOpenFg
         }
         MatrixTileVisualState.MISSED -> {
             bgColor = if (isGoldLeader) extended.goldTileMissedBg else extended.tileMissedBg
-            borderColor = if (isGoldLeader) extended.goldTileMissedBorder else extended.tileMissedBorder
             textColor = if (isGoldLeader) extended.goldTileMissedFg else extended.tileMissedFg
         }
         MatrixTileVisualState.UPCOMING -> {
             bgColor = if (isGoldLeader) extended.goldTileUpcomingBg else extended.tileUpcomingBg
-            borderColor = if (isGoldLeader) extended.goldTileUpcomingBorder else extended.tileUpcomingBorder
             textColor = if (isGoldLeader) extended.goldTileUpcomingFg else extended.tileUpcomingFg
         }
         MatrixTileVisualState.EMPTY -> {
             bgColor = if (isGoldLeader) extended.goldTileEmptyBg else MaterialTheme.colorScheme.surfaceContainerLow
-            borderColor = if (isGoldLeader) extended.goldTileEmptyBorder else MaterialTheme.colorScheme.outlineVariant
             textColor = if (isGoldLeader) extended.goldTileEmptyInk else MaterialTheme.colorScheme.outline
         }
     }
@@ -2049,62 +1966,23 @@ private fun DailyMatrixTile(
         }
     }
 
-    if (onClick != null) {
-        Box(
-            modifier = modifier
-                .clip(tileShape)
-                .background(bgColor, tileShape)
-                .border(borderWidth, borderColor, tileShape)
-                .clickable(
-                    role = Role.Button,
-                    onClick = onClick
-                )
-                .semantics { contentDescription = tileDescription }
-        ) {
-            tileContent()
-        }
-    } else if (!isDashed) {
-        // Non-interactive solid state (Open Now / Missed)
-        Box(
-            modifier = modifier
-                .clip(tileShape)
-                .background(bgColor, tileShape)
-                .border(borderWidth, borderColor, tileShape)
-                .semantics { contentDescription = tileDescription }
-        ) {
-            tileContent()
-        }
-    } else {
-        // Unlogged/upcoming tile: static dashed box with no ripple
-        Box(
-            modifier = modifier
-                .clip(tileShape)
-                .background(bgColor)
-                .drawBehind {
-                    val strokePx = 1.dp.toPx()
-                    val half = strokePx / 2f
-                    val radiusPx = 8.dp.toPx()
-                    drawRoundRect(
-                        color = borderColor,
-                        topLeft = Offset(half, half),
-                        size = Size(
-                            width = (size.width - strokePx).coerceAtLeast(0f),
-                            height = (size.height - strokePx).coerceAtLeast(0f)
-                        ),
-                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                        style = Stroke(
-                            width = strokePx,
-                            pathEffect = PathEffect.dashPathEffect(
-                                floatArrayOf(4.dp.toPx(), 3.dp.toPx()),
-                                0f
-                            )
-                        )
+    Box(
+        modifier = modifier
+            .clip(tileShape)
+            .background(bgColor, tileShape)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        onClick = onClick
                     )
+                } else {
+                    Modifier
                 }
-                .semantics { contentDescription = tileDescription }
-        ) {
-            tileContent()
-        }
+            )
+            .semantics { contentDescription = tileDescription }
+    ) {
+        tileContent()
     }
 }
 
@@ -2129,11 +2007,6 @@ private fun CompletedMonthPointsStrip(
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow
             }
-            val tileBorder = if (isGoldLeader) {
-                extended.goldPastTileBorder
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-            }
             val tileInk = if (isGoldLeader) {
                 extended.goldPastTileInk
             } else {
@@ -2145,7 +2018,6 @@ private fun CompletedMonthPointsStrip(
                     .weight(1f)
                     .clip(tileShape)
                     .background(tileBg, tileShape)
-                    .border(1.dp, tileBorder, tileShape)
                     .semantics {
                         contentDescription = "${prayer.label}: $formattedPts points"
                     }
