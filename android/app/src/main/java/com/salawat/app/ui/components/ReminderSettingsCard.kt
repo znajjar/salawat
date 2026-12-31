@@ -1,6 +1,7 @@
 package com.salawat.app.ui.components
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -68,6 +69,9 @@ fun ReminderSettingsCard(
     var canScheduleExact by remember {
         mutableStateOf(PrayerReminderScheduler.canScheduleExactAlarms(context))
     }
+    var canPostPromoted by remember {
+        mutableStateOf(PrayerReminderNotifications.canPostPromotedNotifications(context))
+    }
     var permissionDeniedOnce by remember { mutableStateOf(false) }
 
     var customText by remember(minutesBeforeEnd) { mutableStateOf(minutesBeforeEnd.toString()) }
@@ -84,6 +88,7 @@ fun ReminderSettingsCard(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = PrayerReminderNotifications.hasNotificationPermission(context)
                 canScheduleExact = PrayerReminderScheduler.canScheduleExactAlarms(context)
+                canPostPromoted = PrayerReminderNotifications.canPostPromotedNotifications(context)
                 if (hasNotificationPermission) {
                     permissionDeniedOnce = false
                 }
@@ -190,6 +195,34 @@ fun ReminderSettingsCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Allow Exact Timing")
+                    }
+                }
+            }
+
+            if (enabled && hasNotificationPermission && !canPostPromoted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Allow Live Updates so active prayer countdowns can appear in the status bar and lock screen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val promoIntent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            }
+                            try {
+                                context.startActivity(promoIntent)
+                            } catch (_: ActivityNotFoundException) {
+                                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                                context.startActivity(fallback)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Allow Live Updates")
                     }
                 }
             }

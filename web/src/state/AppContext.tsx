@@ -49,6 +49,8 @@ import {
   NOTIFICATION_ACTION_EARLIER_TIME,
   NOTIFICATION_ACTION_PRAYED_NOW,
   clampReminderMinutes,
+  dismissLoggedPrayerReminderNotifications,
+  dismissPrayerReminderNotification,
   findDueForegroundReminders,
   getBrowserNotificationPermission,
   getCurrentPushSubscription,
@@ -640,6 +642,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cacheSet(cacheKey, data);
         setSchedule(data);
         setIsOfflineData(false);
+        const loggedPrayers = data.prayers.filter((p) => p.log !== null).map((p) => p.prayer);
+        if (loggedPrayers.length > 0) {
+          void dismissLoggedPrayerReminderNotifications(data.date, loggedPrayers);
+        }
         if (data.location) {
           setCurrentUser((prev) => {
             if (!prev) return prev;
@@ -1777,6 +1783,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
         setIsOfflineData(false);
         setIsLoading(false);
+        void dismissPrayerReminderNotification(selectedDate, prayer);
 
         const label = PRAYER_LABELS[prayer];
         const streakDays = res.streak?.active_streak ?? 0;
@@ -2281,6 +2288,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               prayer: targetPrayer,
               prayed_at: null,
             });
+            void dismissPrayerReminderNotification(targetDate, targetPrayer);
             void loadSchedule(targetDate, true);
             if (activeGroup) {
               void loadLeaderboard(activeGroup.id, selectedLeaderboardDate, true);

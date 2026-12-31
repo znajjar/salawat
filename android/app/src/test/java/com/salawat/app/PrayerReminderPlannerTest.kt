@@ -10,16 +10,26 @@ import com.salawat.app.data.UpcomingSchedule
 import com.salawat.app.data.UserLocation
 import com.salawat.app.notifications.MAX_REMINDER_MINUTES
 import com.salawat.app.notifications.MIN_REMINDER_MINUTES
+import com.salawat.app.notifications.REMINDER_PROGRESS_MAX
 import com.salawat.app.notifications.clampReminderMinutes
+import com.salawat.app.notifications.computeNextProgressUpdateDelayMillis
+import com.salawat.app.notifications.computePrayerWindowProgress
 import com.salawat.app.notifications.computeRemainingMinutes
 import com.salawat.app.notifications.computeReminderTriggerMillis
+import com.salawat.app.notifications.computeTestReminderWindow
+import com.salawat.app.notifications.dismissActionRequestCode
 import com.salawat.app.notifications.earlierTimeActionRequestCode
+import com.salawat.app.notifications.formatLiveReminderBody
+import com.salawat.app.notifications.formatLiveReminderTitle
 import com.salawat.app.notifications.formatLoggedNotificationBody
 import com.salawat.app.notifications.formatLoggedNotificationTitle
+import com.salawat.app.notifications.formatPrayerWindowRange
 import com.salawat.app.notifications.formatReminderBody
 import com.salawat.app.notifications.formatReminderTitle
+import com.salawat.app.notifications.isPrayerLoggedInUpcomingSchedule
 import com.salawat.app.notifications.planUpcomingReminders
 import com.salawat.app.notifications.prayedNowActionRequestCode
+import com.salawat.app.notifications.progressUpdateRequestCode
 import com.salawat.app.notifications.stableReminderRequestCode
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -303,5 +313,138 @@ class PrayerReminderPlannerTest {
             use24Hour = false
         )
         assertTrue(loggedBody12.contains("3:28 PM"))
+    }
+
+    @Test
+    fun computePrayerWindowProgressSpansEntirePrayerPeriodAndMarksReminderZone() {
+        val start = Instant.parse("2026-12-19T09:00:00Z").toEpochMilli()
+        val end = Instant.parse("2026-12-19T12:00:00Z").toEpochMilli() // 180 min window
+
+        // 15m before end = 165 / 180 elapsed across the entire prayer window
+        val atTrigger = Instant.parse("2026-12-19T11:45:00Z").toEpochMilli()
+        val progress = computePrayerWindowProgress(start, end, atTrigger, minutesBeforeEnd = 15)!!
+        assertEquals(REMINDER_PROGRESS_MAX, progress.max)
+        assertEquals(916, progress.elapsed) // 165 * 1000 / 180 = 916
+        assertEquals(91, progress.percentElapsed)
+        assertEquals(15 * 60_000L, progress.remainingMillis)
+        assertEquals(180 * 60_000L, progress.totalMillis)
+        assertEquals(916, progress.reminderZoneStart)
+
+        // 5m before end = 175 / 180 elapsed, still relative to full window start -> end
+        val nearEnd = Instant.parse("2026-12-19T11:55:00Z").toEpochMilli()
+        val nearEndProgress = computePrayerWindowProgress(start, end, nearEnd, minutesBeforeEnd = 15)!!
+        assertEquals(972, nearEndProgress.elapsed)
+        assertEquals(916, nearEndProgress.reminderZoneStart)
+
+        // Clamps cleanly before start & after end; returns null for invalid bounds
+        assertEquals(0, computePrayerWindowProgress(start, end, start - 60_000L)!!.elapsed)
+        val afterEnd = computePrayerWindowProgress(start, end, end + 60_000L)!!
+        assertEquals(REMINDER_PROGRESS_MAX, afterEnd.elapsed)
+        assertEquals(0L, afterEnd.remainingMillis)
+        assertNull(computePrayerWindowProgress(0L, end, atTrigger))
+        assertNull(computePrayerWindowProgress(end, start, atTrigger))
+
+        // Short window (50m) with 120m lead time clamps reminderZoneStart to 0
+        val shortEnd = start + 50 * 60_000L
+        val shortProgress = computePrayerWindowProgress(start, shortEnd, start + 25 * 60_000L, minutesBeforeEnd = 120)!!
+        assertEquals(500, shortProgress.elapsed)
+        assertEquals(0, shortProgress.reminderZoneStart)
+    }
+
+    @Test
+    fun computeNextProgressUpdateDelayAdaptsToWindowDurationAndStopsNearExpiry() {
+        val start = Instant.parse("2026-12-19T12:00:00Z").toEpochMilli()
+
+        // Short 30m window (1% = 18s -> clamped to 30s)
+        val shortEnd = start + 30 * 60_000L
+        assertEquals(30_000L, computeNextProgressUpdateDelayMillis(start, shortEnd, start + 20 * 60_000L))
+
+        // Medium 90m window (1% = 54s -> kept at 54s)
+        val medEnd = start + 90 * 60_000L
+        assertEquals(54_000L, computeNextProgressUpdateDelayMillis(start, medEnd, start + 80 * 60_000L))
+
+        // Long 3h window (1% = 108s -> clamped to 60s)
+        val longEnd = start + 180 * 60_000L
+        assertEquals(60_000L, computeNextProgressUpdateDelayMillis(start, longEnd, start + 165 * 60_000L))
+
+        // Stops scheduling when next tick would land within the final 10s
+        assertNull(computeNextProgressUpdateDelayMillis(start, longEnd, longEnd - 65_000L))
+        assertEquals(60_000L, computeNextProgressUpdateDelayMillis(start, longEnd, longEnd - 70_000L))
+        assertNull(computeNextProgressUpdateDelayMillis(start, longEnd, longEnd - 12_000L))
+    }
+
+    @Test
+    fun liveFormattingTestWindowAndRequestCodesAreDistinctAndAccurate() {
+        val start = Instant.parse("2026-12-19T09:30:00Z").toEpochMilli() // 12:30 in Asia/Amman
+        val end = Instant.parse("2026-12-19T12:42:00Z").toEpochMilli()   // 15:42 in Asia/Amman
+
+        assertEquals("Asr ends at 15:42", formatLiveReminderTitle(PrayerName.ASR, end, "Asia/Amman", use24Hour = true))
+        assertEquals("Asr ends at 3:42 PM", formatLiveReminderTitle(PrayerName.ASR, end, "Asia/Amman", use24Hour = false))
+        assertEquals("12:30 – 15:42", formatPrayerWindowRange(start, end, "Asia/Amman", use24Hour = true))
+        assertEquals("12:30 PM – 3:42 PM", formatPrayerWindowRange(start, end, "Asia/Amman", use24Hour = false))
+
+        val bodyWithRange = formatLiveReminderBody(PrayerName.ASR, start, end, "Asia/Amman", use24Hour = true, includeWindowRange = true)
+        assertTrue(bodyWithRange.startsWith("12:30 – 15:42 · "))
+        val bodyWithoutRange = formatLiveReminderBody(PrayerName.ASR, start, end, "Asia/Amman", use24Hour = true, includeWindowRange = false)
+        assertFalse(bodyWithoutRange.contains("12:30"))
+        assertTrue(bodyWithoutRange.contains("Pray and log"))
+
+        val now = Instant.parse("2026-12-19T12:00:00Z").toEpochMilli()
+        val (testStart, testEnd) = computeTestReminderWindow(now, minutesBeforeEnd = 15)
+        assertEquals(now + 15 * 60_000L, testEnd)
+        assertEquals(90 * 60_000L, testEnd - testStart)
+        val (testStartLong, testEndLong) = computeTestReminderWindow(now, minutesBeforeEnd = 30)
+        assertEquals(now + 30 * 60_000L, testEndLong)
+        assertEquals(120 * 60_000L, testEndLong - testStartLong)
+
+        val baseId = stableReminderRequestCode("2026-12-19", PrayerName.ASR)
+        val allCodes = setOf(
+            baseId,
+            prayedNowActionRequestCode(baseId),
+            earlierTimeActionRequestCode(baseId),
+            progressUpdateRequestCode(baseId),
+            dismissActionRequestCode(baseId)
+        )
+        assertEquals(5, allCodes.size)
+
+        val upcoming = UpcomingSchedule(
+            locationConfigured = true,
+            timezone = "Asia/Amman",
+            days = listOf(
+                DailySchedule(
+                    locationConfigured = true,
+                    date = "2026-12-19",
+                    timezone = "Asia/Amman",
+                    location = sampleLocation,
+                    prayers = listOf(
+                        PrayerScheduleItem(
+                            prayer = PrayerName.FAJR,
+                            windowStart = "2026-12-19T02:15:00Z",
+                            windowEnd = "2026-12-19T03:45:00Z",
+                            log = PrayerLog(
+                                id = "l1",
+                                userId = "u1",
+                                prayerDate = "2026-12-19",
+                                prayer = PrayerName.FAJR,
+                                prayedAt = "2026-12-19T02:20:00Z",
+                                loggedAt = "2026-12-19T02:20:00Z",
+                                windowStart = "2026-12-19T02:15:00Z",
+                                windowEnd = "2026-12-19T03:45:00Z",
+                                isLate = false
+                            )
+                        ),
+                        PrayerScheduleItem(
+                            prayer = PrayerName.ASR,
+                            windowStart = "2026-12-19T09:30:00Z",
+                            windowEnd = "2026-12-19T12:42:00Z",
+                            log = null
+                        )
+                    )
+                )
+            )
+        )
+        assertTrue(isPrayerLoggedInUpcomingSchedule(upcoming, "2026-12-19", PrayerName.FAJR))
+        assertFalse(isPrayerLoggedInUpcomingSchedule(upcoming, "2026-12-19", PrayerName.ASR))
+        assertFalse(isPrayerLoggedInUpcomingSchedule(upcoming, "2026-12-20", PrayerName.FAJR))
     }
 }

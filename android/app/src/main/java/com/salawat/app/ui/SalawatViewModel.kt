@@ -3,6 +3,7 @@ package com.salawat.app.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.text.format.DateFormat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.salawat.app.BuildConfig
@@ -489,9 +490,15 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun sendTestReminderNotification() {
         val appContext = getApplication<Application>()
+        val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
+        val timezone = _uiState.value.schedule?.timezone
+            ?: _uiState.value.userLocation?.timezone
+            ?: ZoneId.systemDefault().id
         val shown = PrayerReminderNotifications.showTestNotification(
             context = appContext,
-            minutesBeforeEnd = store.reminderMinutesBeforeEnd
+            minutesBeforeEnd = store.reminderMinutesBeforeEnd,
+            use24Hour = use24Hour,
+            timezone = timezone
         )
         _uiState.update {
             if (shown) {
@@ -2160,6 +2167,14 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     token,
                     date.format(DateTimeFormatter.ISO_LOCAL_DATE)
                 )
+                val loggedPrayers = sched.prayers.filter { it.log != null }.map { it.prayer }
+                if (loggedPrayers.isNotEmpty()) {
+                    PrayerReminderNotifications.dismissLoggedPrayers(
+                        getApplication(),
+                        sched.date,
+                        loggedPrayers
+                    )
+                }
                 _uiState.update { state ->
                     val nextLocation = if (sched.locationConfigured) {
                         sched.location ?: state.userLocation
@@ -2226,6 +2241,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     prayer,
                     prayedAtIso
                 )
+                PrayerReminderNotifications.dismissForPrayer(getApplication(), dateStr, prayer)
                 if (res.streak != null) {
                     _uiState.update { it.copy(streak = res.streak) }
                 }

@@ -446,6 +446,7 @@ class NotificationPrayerLogWorker(
         val prayer = PrayerName.fromApi(prayerKey)
 
         val appContext = applicationContext
+        PrayerReminderScheduler.cancelProgressUpdate(appContext, notificationId)
         val store = SessionStore(appContext)
         val token = store.authToken
         if (shouldSkipBackgroundWork(isPureSpectator = store.isPureSpectator, authToken = token)) {

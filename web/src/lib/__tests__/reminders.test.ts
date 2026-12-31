@@ -7,8 +7,11 @@ import {
   NOTIFICATION_ACTION_PRAYED_NOW,
   arrayBufferToBase64Url,
   buildReminderActionUrl,
+  buildReminderNotificationTag,
   clampReminderMinutes,
   computeReminderTriggerMs,
+  dismissLoggedPrayerReminderNotifications,
+  dismissPrayerReminderNotification,
   findDueForegroundReminders,
   getNotificationCapabilities,
   parseReminderNotificationQuery,
@@ -264,5 +267,45 @@ describe('notification action URLs and query parsing', () => {
       prayer: null,
       action: null,
     });
+  });
+});
+
+describe('reminder notification dismissal helpers', () => {
+  it('builds consistent reminder tags and closes matching active notifications', async () => {
+    expect(buildReminderNotificationTag('2026-12-19', 'asr')).toBe(
+      'salawat-reminder-2026-12-19-asr'
+    );
+
+    const closedTags: string[] = [];
+    const active = [
+      {
+        tag: 'salawat-reminder-2026-12-19-asr',
+        close: () => closedTags.push('asr'),
+      },
+      {
+        tag: 'salawat-reminder-2026-12-19-maghrib',
+        close: () => closedTags.push('maghrib'),
+      },
+    ];
+    const mockReg = {
+      getNotifications: async (filter?: { tag?: string }) =>
+        filter?.tag ? active.filter((n) => n.tag === filter.tag) : active,
+    };
+
+    const closedSingle = await dismissPrayerReminderNotification('2026-12-19', 'asr', mockReg);
+    expect(closedSingle).toBe(1);
+    expect(closedTags).toEqual(['asr']);
+
+    closedTags.length = 0;
+    const closedBatch = await dismissLoggedPrayerReminderNotifications(
+      '2026-12-19',
+      ['fajr', 'maghrib'],
+      mockReg
+    );
+    expect(closedBatch).toBe(1);
+    expect(closedTags).toEqual(['maghrib']);
+
+    expect(await dismissLoggedPrayerReminderNotifications('2026-12-19', [], mockReg)).toBe(0);
+    expect(await dismissPrayerReminderNotification('2026-12-19', 'asr', null)).toBe(0);
   });
 });

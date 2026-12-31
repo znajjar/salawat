@@ -25,6 +25,10 @@ export interface ParsedReminderNotificationAction {
   action: NotificationActionType | null;
 }
 
+export function buildReminderNotificationTag(prayerDate: string, prayer: PrayerName): string {
+  return `salawat-reminder-${prayerDate}-${prayer}`;
+}
+
 export function buildReminderActionUrl(params: {
   prayerDate?: string | null;
   prayer?: PrayerName | null;
@@ -183,7 +187,7 @@ export function findDueForegroundReminders(
       remainingMinutes,
       title: `${prayerLabel} ends in ${remainingMinutes} min`,
       body: `${prayerLabel} window ends at ${endFormatted}. Pray and log it before time runs out.`,
-      tag: `salawat-reminder-${schedule.date}-${item.prayer}`,
+      tag: buildReminderNotificationTag(schedule.date, item.prayer),
       url: buildReminderActionUrl({ prayerDate: schedule.date }),
     });
   }
@@ -403,5 +407,66 @@ export async function showLocalBrowserNotification(
     return true;
   } catch {
     return false;
+  }
+}
+
+type NotificationClosingRegistration = {
+  getNotifications?: (filter?: { tag?: string }) => Promise<Array<{ tag?: string; close(): void }>>;
+};
+
+export async function dismissPrayerReminderNotification(
+  prayerDate: string,
+  prayer: PrayerName,
+  registrationOverride?: NotificationClosingRegistration | null
+): Promise<number> {
+  const tag = buildReminderNotificationTag(prayerDate, prayer);
+  const reg: NotificationClosingRegistration | null =
+    registrationOverride !== undefined
+      ? registrationOverride
+      : await getActiveServiceWorkerRegistration();
+  if (!reg || typeof reg.getNotifications !== 'function') {
+    return 0;
+  }
+  try {
+    const notifications = await reg.getNotifications({ tag });
+    let closed = 0;
+    for (const notification of notifications) {
+      notification.close();
+      closed += 1;
+    }
+    return closed;
+  } catch {
+    return 0;
+  }
+}
+
+export async function dismissLoggedPrayerReminderNotifications(
+  prayerDate: string,
+  loggedPrayers: readonly PrayerName[],
+  registrationOverride?: NotificationClosingRegistration | null
+): Promise<number> {
+  if (loggedPrayers.length === 0) return 0;
+  const reg: NotificationClosingRegistration | null =
+    registrationOverride !== undefined
+      ? registrationOverride
+      : await getActiveServiceWorkerRegistration();
+  if (!reg || typeof reg.getNotifications !== 'function') {
+    return 0;
+  }
+  const targetTags = new Set(
+    loggedPrayers.map((prayer) => buildReminderNotificationTag(prayerDate, prayer))
+  );
+  try {
+    const notifications = await reg.getNotifications();
+    let closed = 0;
+    for (const notification of notifications) {
+      if (notification.tag && targetTags.has(notification.tag)) {
+        notification.close();
+        closed += 1;
+      }
+    }
+    return closed;
+  } catch {
+    return 0;
   }
 }

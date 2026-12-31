@@ -65,6 +65,7 @@ interface SwGlobalScope {
   location: Location;
   registration: ServiceWorkerRegistration & {
     showNotification(title: string, options?: SwNotificationOptions): Promise<void>;
+    getNotifications?(filter?: { tag?: string }): Promise<Notification[]>;
   };
   clients: SwClients;
   skipWaiting(): Promise<void>;
@@ -345,6 +346,17 @@ async function handlePrayedNowInBackground(params: {
     }
 
     const logged = (await resp.json()) as { is_late?: boolean };
+    if (typeof self.registration.getNotifications === 'function') {
+      try {
+        const reminderTag = `salawat-reminder-${params.prayerDate}-${params.prayer}`;
+        const active = await self.registration.getNotifications({ tag: reminderTag });
+        for (const notification of active) {
+          notification.close();
+        }
+      } catch {
+        // Best-effort cleanup
+      }
+    }
     const prayerLabel = PRAYER_LABELS[params.prayer.toLowerCase()] || 'Prayer';
     const title = logged.is_late ? `${prayerLabel} logged (late)` : `${prayerLabel} logged`;
 
