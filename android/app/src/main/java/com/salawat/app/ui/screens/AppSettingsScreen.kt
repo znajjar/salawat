@@ -44,7 +44,6 @@ import com.salawat.app.ui.components.AppSettingsCard
 import com.salawat.app.ui.components.AppUpdateSettingsCard
 import com.salawat.app.ui.components.LocationEditorFields
 import com.salawat.app.ui.components.ReminderSettingsCard
-import com.salawat.app.ui.components.SpectatorAlertsCard
 import com.salawat.app.ui.components.UserAvatar
 import com.salawat.app.ui.components.WidgetSettingsCard
 import com.salawat.app.ui.theme.LocalSalawatExtendedColors
@@ -61,15 +60,6 @@ fun AppSettingsScreen(
     onReminderMinutesChanged: (Int) -> Unit,
     onIshaBedtimeChanged: (enabled: Boolean?, bedtime: String?) -> Unit = { _, _ -> },
     onSendTestReminder: () -> Unit,
-    onUpdateSpectatorGroupAlert: (
-        groupId: String,
-        enabled: Boolean?,
-        minutesBeforeEnd: Int?,
-        mutedParticipantIds: List<String>?,
-        ishaBedtimeEnabled: Boolean?,
-        ishaBedtime: String?
-    ) -> Unit = { _, _, _, _, _, _ -> },
-    onSendTestSpectatorAlert: (String?) -> Unit = {},
     onSaveMyLocation: (
         lat: Double,
         lon: Double,
@@ -119,11 +109,7 @@ fun AppSettingsScreen(
             )
             if (state.isPureSpectator) {
                 Text(
-                    text = if (state.spectatorAlertGroups.isNotEmpty()) {
-                        "Participant alerts, account & display preferences"
-                    } else {
-                        "Account & display preferences"
-                    },
+                    text = "Account & display preferences",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -190,18 +176,8 @@ fun AppSettingsScreen(
                 onIshaBedtimeChanged = onIshaBedtimeChanged,
                 onSendTestNotification = onSendTestReminder
             )
-
-            if (state.spectatorAlertGroups.isNotEmpty()) {
-                SpectatorAlertsCard(
-                    groups = state.spectatorAlertGroups,
-                    use24Hour = use24Hour,
-                    isSaving = state.savingSpectatorAlerts,
-                    onUpdateGroup = onUpdateSpectatorGroupAlert,
-                    onSendTestAlert = onSendTestSpectatorAlert
-                )
-            }
         } else {
-            // Pure spectator: lead with Account card, followed immediately by Participant Prayer Alerts
+            // Pure spectator: lead with Account card
             AccountSettingsCard(
                 state = state,
                 showSpectatorBadge = true,
@@ -209,16 +185,6 @@ fun AppSettingsScreen(
                 onOpenAccountManagement = onOpenAccountManagement,
                 onSignOut = onSignOut
             )
-
-            if (state.spectatorAlertGroups.isNotEmpty()) {
-                SpectatorAlertsCard(
-                    groups = state.spectatorAlertGroups,
-                    use24Hour = use24Hour,
-                    isSaving = state.savingSpectatorAlerts,
-                    onUpdateGroup = onUpdateSpectatorGroupAlert,
-                    onSendTestAlert = onSendTestSpectatorAlert
-                )
-            }
         }
 
         AppSettingsCard(

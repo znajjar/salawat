@@ -18,6 +18,7 @@ import {
 import {
   SegmentedControl,
   SheetModal,
+  SpectatorAlertsCard,
   TimezonePickerField,
   UserAvatar,
 } from '../components/ui';
@@ -28,6 +29,7 @@ import {
   getRoleBadgeClass,
   isSpectatorRole,
   partitionGroupMembers,
+  resolveSpectatorAlertGroupForActiveGroup,
 } from '../lib/spectatorMode';
 import {
   CURVE_KINDS,
@@ -171,12 +173,23 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
     currentUser,
     latestInvite,
     isLoading,
+    resolvedTimeFormat,
+    platform,
+    devicePushSubscribed,
+    notificationPermission,
+    spectatorAlertGroups,
+    savingSpectatorAlerts,
+    sendingTestSpectatorAlert,
     generateInvite,
     saveGroupDetails,
     saveScoringConfig,
     leaveGroup,
     kickMember,
     updateMemberRole,
+    refreshSpectatorAlertSettings,
+    updateSpectatorGroupAlert,
+    sendTestSpectatorAlert,
+    openInstallGuide,
     showToast,
   } = useApp();
 
@@ -237,6 +250,18 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
     setRoleChangeTarget(null);
     setKickTarget(null);
   }, [activeGroup?.id]);
+
+  // Refresh spectator alert settings when opening Group Settings as a spectator
+  useEffect(() => {
+    if (isSpectator && activeGroup?.id) {
+      void refreshSpectatorAlertSettings();
+    }
+  }, [activeGroup?.id, isSpectator, refreshSpectatorAlertSettings]);
+
+  const activeSpectatorAlertGroup = useMemo(
+    () => resolveSpectatorAlertGroupForActiveGroup(activeGroup, spectatorAlertGroups),
+    [activeGroup, spectatorAlertGroups]
+  );
 
   const hasScoringChanges = useMemo(() => {
     if (!normalizedServerScoring || !scoringDraft) return false;
@@ -348,6 +373,22 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
 
   const groupSectionContent = (
     <>
+      {/* 0. Spectator Participant Prayer Alerts (spectators only) */}
+      {isSpectator && activeSpectatorAlertGroup && (
+        <SpectatorAlertsCard
+          group={activeSpectatorAlertGroup}
+          use24Hour={resolvedTimeFormat === '24h'}
+          devicePushSubscribed={devicePushSubscribed}
+          notificationPermission={notificationPermission}
+          platform={platform}
+          isSaving={savingSpectatorAlerts}
+          isSendingTest={sendingTestSpectatorAlert}
+          onUpdateGroup={updateSpectatorGroupAlert}
+          onSendTest={sendTestSpectatorAlert}
+          onOpenInstallGuide={openInstallGuide}
+        />
+      )}
+
       {/* 1. Competing Members List */}
       <section className="card settings-card-stack">
         <h2 className="ss-section-title">Competing Members ({competingMembers.length})</h2>
@@ -852,7 +893,7 @@ export const GroupSettingsView: React.FC<GroupSettingsViewProps> = ({ onBack }) 
 
       <header className="ss-header">
         <div style={{ minWidth: 0 }}>
-          <h1 className="ss-title">{isSpectator ? 'Group Info' : 'Group Settings'}</h1>
+          <h1 className="ss-title">Group Settings</h1>
           <p className="ss-subtitle truncate">{activeGroup.name}</p>
         </div>
         <span className={`badge ${getRoleBadgeClass(activeGroup.my_role)}`}>

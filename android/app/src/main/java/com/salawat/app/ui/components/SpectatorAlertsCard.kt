@@ -8,7 +8,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -27,7 +25,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,7 +56,7 @@ import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpectatorAlertsCard(
-    groups: List<SpectatorAlertGroup>,
+    group: SpectatorAlertGroup,
     use24Hour: Boolean = true,
     isSaving: Boolean,
     onUpdateGroup: (
@@ -73,10 +70,9 @@ fun SpectatorAlertsCard(
     onSendTestAlert: (groupId: String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (groups.isEmpty()) return
-
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val extended = LocalSalawatExtendedColors.current
 
     var hasNotificationPermission by remember {
         mutableStateOf(PrayerReminderNotifications.hasNotificationPermission(context))
@@ -87,8 +83,18 @@ fun SpectatorAlertsCard(
     var canPostPromoted by remember {
         mutableStateOf(PrayerReminderNotifications.canPostPromotedNotifications(context))
     }
-    var permissionDeniedOnce by remember { mutableStateOf(false) }
+    var permissionDeniedOnce by remember(group.groupId) { mutableStateOf(false) }
     var pendingEnableGroupId by remember { mutableStateOf<String?>(null) }
+
+    var customText by remember(group.groupId, group.minutesBeforeEnd) {
+        mutableStateOf(group.minutesBeforeEnd.toString())
+    }
+    var inputError by remember(group.groupId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(group.groupId, group.minutesBeforeEnd) {
+        customText = group.minutesBeforeEnd.toString()
+        inputError = null
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -121,27 +127,82 @@ fun SpectatorAlertsCard(
         }
     }
 
-    val enabledGroups = remember(groups) { groups.filter { it.enabled } }
-    val anyEnabled = enabledGroups.isNotEmpty()
+    val parsedCustom = customText.trim().toIntOrNull()
+    val customDirty = parsedCustom != null && parsedCustom != group.minutesBeforeEnd
+
+    val watchedCount = group.participants.count { it.watched }
+    val totalCount = group.participants.size
+    val participantSummary = when {
+        totalCount == 0 -> "No competing participants yet"
+        watchedCount == totalCount -> "Watching all $totalCount ${if (totalCount == 1) "participant" else "participants"}"
+        watchedCount == 0 -> "All participants muted"
+        else -> "Watching $watchedCount of $totalCount participants"
+    }
+    val bedtimeTag = if (group.ishaBedtimeEnabled) {
+        " · Isha ${formatBedtimeLabel(group.ishaBedtime, use24Hour)}"
+    } else {
+        ""
+    }
 
     Card(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Participant Prayer Alerts",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = "Get notified when a watched participant hasn't logged a prayer before its window ends. Multiple participants sharing a prayer window are combined into one alert.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Participant Prayer Alerts",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = if (group.enabled) {
+                            "${group.minutesBeforeEnd} min before end$bedtimeTag · $participantSummary"
+                        } else {
+                            "Off · $totalCount ${if (totalCount == 1) "participant" else "participants"}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = group.enabled && hasNotificationPermission,
+                    enabled = !isSaving,
+                    onCheckedChange = { wantEnable ->
+                        if (!wantEnable) {
+                            onUpdateGroup(group.groupId, false, null, null, null, null)
+                            return@Switch
+                        }
+                        if (PrayerReminderNotifications.hasNotificationPermission(context)) {
+                            hasNotificationPermission = true
+                            permissionDeniedOnce = false
+                            onUpdateGroup(group.groupId, true, null, null, null, null)
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            pendingEnableGroupId = group.groupId
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            permissionDeniedOnce = true
+                        }
+                    }
                 )
             }
 
-            if (permissionDeniedOnce || (anyEnabled && !hasNotificationPermission)) {
+            Text(
+                text = "Get notified when a watched participant hasn't logged a prayer before its window ends. Multiple participants sharing a prayer window are combined into one alert.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (permissionDeniedOnce || (group.enabled && !hasNotificationPermission)) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Notification permission is turned off for Salawat. Enable notifications in Android Settings to receive participant prayer alerts.",
@@ -162,7 +223,7 @@ fun SpectatorAlertsCard(
                 }
             }
 
-            if (anyEnabled && hasNotificationPermission && !canScheduleExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (group.enabled && hasNotificationPermission && !canScheduleExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Alerts are active, but Android may delay alarms slightly unless exact alarms are allowed.",
@@ -183,7 +244,7 @@ fun SpectatorAlertsCard(
                 }
             }
 
-            if (anyEnabled && hasNotificationPermission && !canPostPromoted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            if (group.enabled && hasNotificationPermission && !canPostPromoted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Allow Live Updates so active countdown alerts appear in the status bar and lock screen.",
@@ -211,137 +272,6 @@ fun SpectatorAlertsCard(
                 }
             }
 
-            groups.forEach { group ->
-                SpectatorAlertGroupItem(
-                    group = group,
-                    use24Hour = use24Hour,
-                    hasNotificationPermission = hasNotificationPermission,
-                    isSaving = isSaving,
-                    onToggleEnabled = { wantEnable ->
-                        if (!wantEnable) {
-                            onUpdateGroup(group.groupId, false, null, null, null, null)
-                            return@SpectatorAlertGroupItem
-                        }
-                        if (PrayerReminderNotifications.hasNotificationPermission(context)) {
-                            hasNotificationPermission = true
-                            permissionDeniedOnce = false
-                            onUpdateGroup(group.groupId, true, null, null, null, null)
-                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            pendingEnableGroupId = group.groupId
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            permissionDeniedOnce = true
-                        }
-                    },
-                    onChangeMinutes = { mins ->
-                        onUpdateGroup(group.groupId, null, mins, null, null, null)
-                    },
-                    onUpdateMutedIds = { mutedIds ->
-                        onUpdateGroup(group.groupId, null, null, mutedIds, null, null)
-                    },
-                    onIshaBedtimeChanged = { bedtimeEnabled, bedtime ->
-                        onUpdateGroup(group.groupId, null, null, null, bedtimeEnabled, bedtime)
-                    }
-                )
-            }
-
-            if (anyEnabled && hasNotificationPermission) {
-                FilledTonalButton(
-                    onClick = { onSendTestAlert(enabledGroups.firstOrNull()?.groupId) },
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Send Test Alert")
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SpectatorAlertGroupItem(
-    group: SpectatorAlertGroup,
-    use24Hour: Boolean,
-    hasNotificationPermission: Boolean,
-    isSaving: Boolean,
-    onToggleEnabled: (Boolean) -> Unit,
-    onChangeMinutes: (Int) -> Unit,
-    onUpdateMutedIds: (List<String>) -> Unit,
-    onIshaBedtimeChanged: (enabled: Boolean?, bedtime: String?) -> Unit
-) {
-    val extended = LocalSalawatExtendedColors.current
-    var customText by remember(group.groupId, group.minutesBeforeEnd) {
-        mutableStateOf(group.minutesBeforeEnd.toString())
-    }
-    var inputError by remember(group.groupId) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(group.minutesBeforeEnd) {
-        customText = group.minutesBeforeEnd.toString()
-        inputError = null
-    }
-
-    val parsedCustom = customText.trim().toIntOrNull()
-    val customDirty = parsedCustom != null && parsedCustom != group.minutesBeforeEnd
-
-    val watchedCount = group.participants.count { it.watched }
-    val totalCount = group.participants.size
-    val participantSummary = when {
-        totalCount == 0 -> "No competing participants yet"
-        watchedCount == totalCount -> "Watching all $totalCount ${if (totalCount == 1) "participant" else "participants"}"
-        watchedCount == 0 -> "All participants muted"
-        else -> "Watching $watchedCount of $totalCount participants"
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp)
-                ) {
-                    Text(
-                        text = group.groupName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val bedtimeTag = if (group.ishaBedtimeEnabled) {
-                        " · Isha ${formatBedtimeLabel(group.ishaBedtime, use24Hour)}"
-                    } else {
-                        ""
-                    }
-                    Text(
-                        text = if (group.enabled) {
-                            "${group.minutesBeforeEnd} min before end$bedtimeTag · $participantSummary"
-                        } else {
-                            "Off · $totalCount ${if (totalCount == 1) "participant" else "participants"}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = group.enabled && hasNotificationPermission,
-                    enabled = !isSaving,
-                    onCheckedChange = onToggleEnabled
-                )
-            }
-
             if (group.enabled) {
                 HorizontalDivider()
 
@@ -361,11 +291,11 @@ private fun SpectatorAlertGroupItem(
                             enabled = !isSaving,
                             onClick = {
                                 inputError = null
-                                onChangeMinutes(preset)
+                                onUpdateGroup(group.groupId, null, preset, null, null, null)
                             },
                             label = { Text("${preset}m") },
                             colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                containerColor = MaterialTheme.colorScheme.surface
                             ),
                             border = null
                         )
@@ -397,7 +327,7 @@ private fun SpectatorAlertGroupItem(
                                 inputError = "Enter $MIN_REMINDER_MINUTES–$MAX_REMINDER_MINUTES minutes"
                             } else {
                                 inputError = null
-                                onChangeMinutes(value)
+                                onUpdateGroup(group.groupId, null, value, null, null, null)
                             }
                         },
                         enabled = !isSaving && customDirty
@@ -422,10 +352,14 @@ private fun SpectatorAlertGroupItem(
                     minutesBeforeEnd = group.minutesBeforeEnd,
                     use24Hour = use24Hour,
                     isSaving = isSaving,
-                    chipContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    chipContainerColor = MaterialTheme.colorScheme.surface,
                     alertNoun = "Isha alerts",
-                    onToggleEnabled = { nextEnabled -> onIshaBedtimeChanged(nextEnabled, null) },
-                    onSelectBedtime = { nextTime -> onIshaBedtimeChanged(null, nextTime) }
+                    onToggleEnabled = { nextEnabled ->
+                        onUpdateGroup(group.groupId, null, null, null, nextEnabled, null)
+                    },
+                    onSelectBedtime = { nextTime ->
+                        onUpdateGroup(group.groupId, null, null, null, null, nextTime)
+                    }
                 )
 
                 HorizontalDivider()
@@ -500,11 +434,21 @@ private fun SpectatorAlertGroupItem(
                                                 }
                                             }
                                             .map { it.userId }
-                                        onUpdateMutedIds(nextMutedIds)
+                                        onUpdateGroup(group.groupId, null, null, nextMutedIds, null, null)
                                     }
                                 )
                             }
                         }
+                    }
+                }
+
+                if (hasNotificationPermission) {
+                    FilledTonalButton(
+                        onClick = { onSendTestAlert(group.groupId) },
+                        enabled = !isSaving,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Send Test Alert")
                     }
                 }
             }

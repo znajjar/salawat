@@ -11,7 +11,12 @@ import com.salawat.app.data.InvitePreview
 import com.salawat.app.data.InviteResponse
 import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerScoringRule
+import com.salawat.app.data.SpectatorAlertGroup
+import com.salawat.app.data.SpectatorAlertParticipant
 import com.salawat.app.data.UserLocation
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME_ENABLED
+import com.salawat.app.notifications.DEFAULT_REMINDER_MINUTES
 import com.salawat.app.ui.MainTab
 import com.salawat.app.util.canChangeMemberRole
 import com.salawat.app.util.coerceActiveTab
@@ -20,6 +25,7 @@ import com.salawat.app.util.formatGroupRoleLabel
 import com.salawat.app.util.isPureSpectator
 import com.salawat.app.util.nextToggleRole
 import com.salawat.app.util.partitionGroupMembers
+import com.salawat.app.util.resolveSpectatorAlertGroup
 import com.salawat.app.util.shouldShowPersonalTrackingSettings
 import com.salawat.app.util.syncGroupsWithDetail
 import com.salawat.app.util.visibleMainTabs
@@ -282,5 +288,116 @@ class SpectatorModePolicyTest {
         assertNull(detail.members[0].email)
         assertTrue(detail.members[1].isSpectator)
         assertEquals("mom@example.com", detail.members[1].email)
+    }
+
+    @Test
+    fun resolveSpectatorAlertGroupGatesByRolePrefersServerEntryAndSynthesizesSafeFallback() {
+        val adminMember = GroupMember(
+            userId = "u1",
+            displayName = "Omar",
+            email = "omar@example.com",
+            avatarUrl = "https://example.com/omar.png",
+            role = "admin",
+            joinedAt = "2026-12-01T08:00:00Z",
+            timezone = "Asia/Amman"
+        )
+        val noLocMember = GroupMember(
+            userId = "u2",
+            displayName = "Zaid",
+            email = null,
+            avatarUrl = null,
+            role = "member",
+            joinedAt = "2026-12-02T08:00:00Z",
+            timezone = null
+        )
+        val blankTzMember = GroupMember(
+            userId = "u3",
+            displayName = "Bilal",
+            email = null,
+            avatarUrl = null,
+            role = "member",
+            joinedAt = "2026-12-03T08:00:00Z",
+            timezone = "   "
+        )
+        val spectatorMember = GroupMember(
+            userId = "u4",
+            displayName = "Mom",
+            email = "mom@example.com",
+            avatarUrl = null,
+            role = "spectator",
+            joinedAt = "2026-12-04T08:00:00Z",
+            timezone = null
+        )
+        val members = listOf(adminMember, noLocMember, blankTzMember, spectatorMember)
+
+        val serverConfig = SpectatorAlertGroup(
+            groupId = "g1",
+            groupName = "Family",
+            groupTimezone = "Asia/Amman",
+            enabled = true,
+            minutesBeforeEnd = 25,
+            participants = listOf(
+                SpectatorAlertParticipant(
+                    userId = "u1",
+                    displayName = "Omar",
+                    avatarUrl = "https://example.com/omar.png",
+                    timezone = "Asia/Amman",
+                    locationConfigured = true,
+                    watched = false
+                )
+            ),
+            ishaBedtimeEnabled = false,
+            ishaBedtime = "23:00"
+        )
+        val otherGroupConfig = serverConfig.copy(groupId = "g-other", groupName = "Other")
+
+        // Admins and competing members never get a spectator alert config
+        val asAdmin = GroupDetail("g1", "Family", "Asia/Amman", sampleScoring, "admin", members)
+        val asMember = GroupDetail("g1", "Family", "Asia/Amman", sampleScoring, "member", members)
+        assertNull(resolveSpectatorAlertGroup(asAdmin, listOf(serverConfig)))
+        assertNull(resolveSpectatorAlertGroup(asMember, listOf(serverConfig)))
+
+        // Spectator prefers the server-backed config matching group.id
+        val asSpectator = GroupDetail("g1", "Family", "Asia/Amman", sampleScoring, "spectator", members)
+        val resolvedFromServer = resolveSpectatorAlertGroup(
+            asSpectator,
+            listOf(otherGroupConfig, serverConfig)
+        )
+        assertEquals(serverConfig, resolvedFromServer)
+
+        // Spectator falls back to synthesized disabled default when server list doesn't include group yet
+        val fallback = resolveSpectatorAlertGroup(asSpectator, listOf(otherGroupConfig))!!
+        assertEquals("g1", fallback.groupId)
+        assertEquals("Family", fallback.groupName)
+        assertEquals("Asia/Amman", fallback.groupTimezone)
+        assertFalse(fallback.enabled)
+        assertEquals(DEFAULT_REMINDER_MINUTES, fallback.minutesBeforeEnd)
+        assertEquals(DEFAULT_ISHA_BEDTIME_ENABLED, fallback.ishaBedtimeEnabled)
+        assertEquals(DEFAULT_ISHA_BEDTIME, fallback.ishaBedtime)
+        assertEquals(listOf("u1", "u2", "u3"), fallback.participants.map { it.userId })
+        assertTrue(fallback.participants.all { it.watched })
+
+        assertEquals("https://example.com/omar.png", fallback.participants[0].avatarUrl)
+        assertEquals("Asia/Amman", fallback.participants[0].timezone)
+        assertTrue(fallback.participants[0].locationConfigured)
+
+        assertNull(fallback.participants[1].timezone)
+        assertFalse(fallback.participants[1].locationConfigured)
+
+        assertEquals("   ", fallback.participants[2].timezone)
+        assertFalse(fallback.participants[2].locationConfigured)
+
+        // Spectator in a group with zero competing members gets empty participant list
+        val emptySpectatorGroup = GroupDetail(
+            id = "g-empty",
+            name = "Empty",
+            timezone = "UTC",
+            scoringConfig = sampleScoring,
+            myRole = "spectator",
+            members = listOf(spectatorMember)
+        )
+        val emptyFallback = resolveSpectatorAlertGroup(emptySpectatorGroup, emptyList())!!
+        assertTrue(emptyFallback.participants.isEmpty())
+        assertFalse(emptyFallback.enabled)
     }
 }

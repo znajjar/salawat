@@ -49,6 +49,7 @@ import com.salawat.app.data.UserLocation
 import com.salawat.app.data.UserStreakSummary
 import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME
 import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME_ENABLED
+import com.salawat.app.notifications.DEFAULT_REMINDER_MINUTES
 import com.salawat.app.notifications.MAX_REMINDER_MINUTES
 import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.PrayerReminderNotifications
@@ -736,17 +737,30 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun sendTestSpectatorAlert(groupId: String? = null) {
         val appContext = getApplication<Application>()
-        val targetGroup = _uiState.value.spectatorAlertGroups.firstOrNull { it.groupId == groupId }
-            ?: _uiState.value.spectatorAlertGroups.firstOrNull { it.enabled }
-            ?: _uiState.value.spectatorAlertGroups.firstOrNull()
-        val resolvedGroupId = targetGroup?.groupId ?: _uiState.value.activeGroup?.id.orEmpty()
-        val resolvedGroupName = targetGroup?.groupName ?: _uiState.value.activeGroup?.name ?: "Group"
+        val state = _uiState.value
+        val targetGroup = if (!groupId.isNullOrBlank()) {
+            state.spectatorAlertGroups.firstOrNull { it.groupId == groupId }
+        } else {
+            state.spectatorAlertGroups.firstOrNull { it.enabled }
+                ?: state.spectatorAlertGroups.firstOrNull()
+        }
+        val fallbackActiveGroup = state.activeGroup?.takeIf {
+            groupId.isNullOrBlank() || it.id == groupId
+        }
+        val resolvedGroupId = targetGroup?.groupId
+            ?: groupId?.takeIf { it.isNotBlank() }
+            ?: fallbackActiveGroup?.id.orEmpty()
+        val resolvedGroupName = targetGroup?.groupName ?: fallbackActiveGroup?.name ?: "Group"
         val sampleNames = targetGroup?.participants
             ?.filter { it.watched }
             ?.map { it.displayName }
             ?.take(3)
-            .orEmpty()
-        val leadMinutes = targetGroup?.minutesBeforeEnd ?: 15
+            ?: fallbackActiveGroup?.members
+                ?.filter { it.isParticipant }
+                ?.map { it.displayName }
+                ?.take(3)
+                .orEmpty()
+        val leadMinutes = targetGroup?.minutesBeforeEnd ?: DEFAULT_REMINDER_MINUTES
         val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
 
         val shown = SpectatorAlertNotifications.showTestSpectatorAlert(
@@ -798,9 +812,12 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openGroupSettings() {
-        if (_uiState.value.activeGroup == null) return
+        val group = _uiState.value.activeGroup ?: return
         _uiState.update { it.copy(showGroupSettings = true, showGroupPrayerLog = false, errorMessage = null) }
         refreshActiveGroup()
+        if (group.isSpectator || store.spectatorAlertsEnabledAny) {
+            refreshSpectatorAlertsFromServer()
+        }
     }
 
     fun closeGroupSettings() {
@@ -2401,7 +2418,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
-                if (_uiState.value.groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                if (group.isSpectator || _uiState.value.groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
                     refreshSpectatorAlertsFromServer()
                 }
                 loadLeaderboard(group.id, todayInGroup)
@@ -2423,7 +2440,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshActiveGroup() {
         val token = store.authToken ?: return
-        val groupId = _uiState.value.activeGroup?.id ?: return
+        val previousGroup = _uiState.value.activeGroup ?: return
+        val groupId = previousGroup.id
+        val wasSpectator = previousGroup.isSpectator
         viewModelScope.launch {
             try {
                 val group = api.getGroup(_uiState.value.serverUrl, token, groupId)
@@ -2445,6 +2464,13 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                     applySpectatorTransitionSideEffects(wasPure, nowPure)
+                    if (wasSpectator != group.isSpectator) {
+                        if (group.isSpectator || _uiState.value.groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                            refreshSpectatorAlertsFromServer()
+                        } else {
+                            _uiState.update { it.copy(spectatorAlertGroups = emptyList()) }
+                        }
+                    }
                     if (filterCleared && _uiState.value.showGroupPrayerLog) {
                         loadGroupPrayerLogs(reset = true)
                     }

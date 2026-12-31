@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildFallbackSpectatorAlertGroup,
   canChangeMemberRole,
   coerceTabForRole,
   formatMemberRoleLabel,
@@ -9,10 +10,16 @@ import {
   isPureSpectatorUser,
   isSpectatorRole,
   partitionGroupMembers,
+  resolveSpectatorAlertGroupForActiveGroup,
   resolveViewerTimezone,
   resolveVisibleNavTabs,
 } from '../spectatorMode';
-import type { GroupMemberDto, UserLocationDto } from '../../types/api';
+import type {
+  GroupDetailDto,
+  GroupMemberDto,
+  SpectatorAlertGroupDto,
+  UserLocationDto,
+} from '../../types/api';
 
 const SAMPLE_LOCATION: UserLocationDto = {
   latitude: 31.9539,
@@ -142,5 +149,159 @@ describe('spectatorMode policy & helpers', () => {
     expect(resolveViewerTimezone(null, null, 'Europe/London', 'Asia/Amman')).toBe('Europe/London');
     expect(resolveViewerTimezone(null, null, 'Invalid/Zone', 'Asia/Amman')).toBe('Asia/Amman');
     expect(resolveViewerTimezone(null, null, null, null)).toBe('UTC');
+  });
+
+  it('synthesizes a safe fallback SpectatorAlertGroupDto for active spectated groups', () => {
+    const group: Pick<GroupDetailDto, 'id' | 'name' | 'timezone' | 'members'> = {
+      id: 'grp-family',
+      name: 'Family',
+      timezone: 'Asia/Amman',
+      members: [
+        makeMember({
+          user_id: 'u1',
+          display_name: 'Omar',
+          role: 'admin',
+          timezone: 'Asia/Amman',
+          avatar_url: 'https://example.com/omar.png',
+        }),
+        makeMember({
+          user_id: 'u2',
+          display_name: 'Mama',
+          role: 'spectator',
+          timezone: null,
+        }),
+        makeMember({
+          user_id: 'u3',
+          display_name: 'Zaid',
+          role: 'member',
+          timezone: null,
+        }),
+        makeMember({
+          user_id: 'u4',
+          display_name: 'Nadia',
+          role: 'member',
+          timezone: '   ',
+        }),
+      ],
+    };
+
+    const fallback = buildFallbackSpectatorAlertGroup(group);
+    expect(fallback).toEqual({
+      group_id: 'grp-family',
+      group_name: 'Family',
+      group_timezone: 'Asia/Amman',
+      enabled: false,
+      minutes_before_end: 15,
+      isha_bedtime_enabled: true,
+      isha_bedtime: '22:00',
+      participants: [
+        {
+          user_id: 'u1',
+          display_name: 'Omar',
+          avatar_url: 'https://example.com/omar.png',
+          timezone: 'Asia/Amman',
+          location_configured: true,
+          watched: true,
+        },
+        {
+          user_id: 'u3',
+          display_name: 'Zaid',
+          avatar_url: null,
+          timezone: null,
+          location_configured: false,
+          watched: true,
+        },
+        {
+          user_id: 'u4',
+          display_name: 'Nadia',
+          avatar_url: null,
+          timezone: null,
+          location_configured: false,
+          watched: true,
+        },
+      ],
+    });
+
+    // Group with only spectators -> empty participants list
+    const emptyFallback = buildFallbackSpectatorAlertGroup({
+      id: 'grp-empty',
+      name: 'Empty',
+      timezone: 'UTC',
+      members: [makeMember({ user_id: 'u2', display_name: 'Mama', role: 'spectator' })],
+    });
+    expect(emptyFallback.participants).toEqual([]);
+  });
+
+  it('resolves spectator alert config only for spectators and falls back when server list is cold', () => {
+    const serverConfig: SpectatorAlertGroupDto = {
+      group_id: 'grp-family',
+      group_name: 'Family',
+      group_timezone: 'Asia/Amman',
+      enabled: true,
+      minutes_before_end: 30,
+      isha_bedtime_enabled: false,
+      isha_bedtime: '23:00',
+      participants: [
+        {
+          user_id: 'u1',
+          display_name: 'Omar',
+          avatar_url: null,
+          timezone: 'Asia/Amman',
+          location_configured: true,
+          watched: false,
+        },
+      ],
+    };
+
+    const baseGroup = {
+      id: 'grp-family',
+      name: 'Family',
+      timezone: 'Asia/Amman',
+      members: [makeMember({ user_id: 'u1', display_name: 'Omar', role: 'admin' })],
+    };
+
+    // Null/undefined group -> null
+    expect(resolveSpectatorAlertGroupForActiveGroup(null, [serverConfig])).toBeNull();
+    expect(resolveSpectatorAlertGroupForActiveGroup(undefined, [serverConfig])).toBeNull();
+
+    // Non-spectator roles -> NEVER receive spectator alerts even if server list has an entry
+    expect(
+      resolveSpectatorAlertGroupForActiveGroup({ ...baseGroup, my_role: 'admin' }, [serverConfig])
+    ).toBeNull();
+    expect(
+      resolveSpectatorAlertGroupForActiveGroup({ ...baseGroup, my_role: 'member' }, [serverConfig])
+    ).toBeNull();
+
+    // Spectator with server config present -> uses exact server config
+    expect(
+      resolveSpectatorAlertGroupForActiveGroup({ ...baseGroup, my_role: 'spectator' }, [
+        serverConfig,
+      ])
+    ).toBe(serverConfig);
+
+    // Spectator on cold load (missing from server list) -> synthesizes safe default
+    const coldFallback = resolveSpectatorAlertGroupForActiveGroup(
+      { ...baseGroup, my_role: 'spectator' },
+      []
+    );
+    expect(coldFallback).toEqual({
+      group_id: 'grp-family',
+      group_name: 'Family',
+      group_timezone: 'Asia/Amman',
+      enabled: false,
+      minutes_before_end: 15,
+      isha_bedtime_enabled: true,
+      isha_bedtime: '22:00',
+      participants: [
+        {
+          user_id: 'u1',
+          display_name: 'Omar',
+          avatar_url: null,
+          timezone: 'Asia/Amman',
+          location_configured: true,
+          watched: true,
+        },
+      ],
+    });
   });
 });

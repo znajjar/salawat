@@ -4,7 +4,12 @@ import com.salawat.app.data.GroupDetail
 import com.salawat.app.data.GroupMember
 import com.salawat.app.data.GroupRole
 import com.salawat.app.data.GroupSummary
+import com.salawat.app.data.SpectatorAlertGroup
+import com.salawat.app.data.SpectatorAlertParticipant
 import com.salawat.app.data.UserLocation
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME_ENABLED
+import com.salawat.app.notifications.DEFAULT_REMINDER_MINUTES
 import com.salawat.app.ui.MainTab
 
 data class PartitionedGroupMembers(
@@ -122,4 +127,42 @@ fun syncGroupsWithDetail(
         }
     }
     return if (matched) updated else groups
+}
+
+/**
+ * Resolves the [SpectatorAlertGroup] configuration for [group] in Group Settings.
+ *
+ * Returns `null` when [group] is not spectated (`!group.isSpectator`), so admins and
+ * competing members never render spectator alert controls.
+ *
+ * When [group.isSpectator] is true, prefers the server-backed entry in [spectatorAlertGroups]
+ * matching `group.id`; if absent (e.g. cold load or freshly changed role), synthesizes a safe
+ * disabled default from [group] and its competing members.
+ */
+fun resolveSpectatorAlertGroup(
+    group: GroupDetail,
+    spectatorAlertGroups: List<SpectatorAlertGroup>,
+    competingMembers: List<GroupMember> = filterCompetingMembers(group.members)
+): SpectatorAlertGroup? {
+    if (!group.isSpectator) return null
+    spectatorAlertGroups.firstOrNull { it.groupId == group.id }?.let { return it }
+    return SpectatorAlertGroup(
+        groupId = group.id,
+        groupName = group.name,
+        groupTimezone = group.timezone,
+        enabled = false,
+        minutesBeforeEnd = DEFAULT_REMINDER_MINUTES,
+        participants = competingMembers.map { member ->
+            SpectatorAlertParticipant(
+                userId = member.userId,
+                displayName = member.displayName,
+                avatarUrl = member.avatarUrl,
+                timezone = member.timezone,
+                locationConfigured = !member.timezone.isNullOrBlank(),
+                watched = true
+            )
+        },
+        ishaBedtimeEnabled = DEFAULT_ISHA_BEDTIME_ENABLED,
+        ishaBedtime = DEFAULT_ISHA_BEDTIME
+    )
 }

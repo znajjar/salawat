@@ -1,11 +1,18 @@
 import type {
   AssignableGroupRole,
+  GroupDetailDto,
   GroupMemberDto,
   GroupSummaryDto,
   MemberRole,
+  SpectatorAlertGroupDto,
   UserDto,
 } from '../types/api';
 import { resolveValidTimezone } from './prayerLogFormat';
+import {
+  DEFAULT_ISHA_BEDTIME,
+  DEFAULT_ISHA_BEDTIME_ENABLED,
+  DEFAULT_REMINDER_MINUTES,
+} from './reminders';
 
 export type MainTab = 'today' | 'leaderboard' | 'settings';
 
@@ -129,5 +136,56 @@ export function resolveViewerTimezone(
     userLocationTimezone,
     deviceTimezone,
     groupTimezone
+  );
+}
+
+/**
+ * Synthesizes a safe default SpectatorAlertGroupDto from an active group when
+ * server spectator-alert settings have not yet loaded or don't include this group yet.
+ */
+export function buildFallbackSpectatorAlertGroup(
+  group: Pick<GroupDetailDto, 'id' | 'name' | 'timezone' | 'members'>
+): SpectatorAlertGroupDto {
+  const { competing } = partitionGroupMembers(group.members);
+  return {
+    group_id: group.id,
+    group_name: group.name,
+    group_timezone: group.timezone,
+    enabled: false,
+    minutes_before_end: DEFAULT_REMINDER_MINUTES,
+    isha_bedtime_enabled: DEFAULT_ISHA_BEDTIME_ENABLED,
+    isha_bedtime: DEFAULT_ISHA_BEDTIME,
+    participants: competing.map((member) => {
+      const tz = member.timezone?.trim() || null;
+      return {
+        user_id: member.user_id,
+        display_name: member.display_name,
+        avatar_url: member.avatar_url,
+        timezone: tz,
+        location_configured: Boolean(tz),
+        watched: true,
+      };
+    }),
+  };
+}
+
+/**
+ * Resolves the active group's SpectatorAlertGroupDto for a spectator, returning null
+ * for admins and competing members and synthesizing safe defaults when the server
+ * list hasn't loaded this group yet.
+ */
+export function resolveSpectatorAlertGroupForActiveGroup(
+  group:
+    | Pick<GroupDetailDto, 'id' | 'name' | 'timezone' | 'my_role' | 'members'>
+    | null
+    | undefined,
+  spectatorAlertGroups: readonly SpectatorAlertGroupDto[]
+): SpectatorAlertGroupDto | null {
+  if (!group || !isSpectatorRole(group.my_role)) {
+    return null;
+  }
+  return (
+    spectatorAlertGroups.find((item) => item.group_id === group.id) ??
+    buildFallbackSpectatorAlertGroup(group)
   );
 }

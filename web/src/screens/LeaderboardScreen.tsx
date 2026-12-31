@@ -456,8 +456,8 @@ export const LeaderboardScreen: React.FC = () => {
             className="icon-btn"
             onClick={openGroupSettings}
             disabled={!activeGroup}
-            aria-label={isSpectatingActiveGroup ? 'Group info' : 'Group settings'}
-            title={isSpectatingActiveGroup ? 'Group info' : 'Group settings'}
+            aria-label="Group settings"
+            title="Group settings"
           >
             <Users size={20} />
           </button>

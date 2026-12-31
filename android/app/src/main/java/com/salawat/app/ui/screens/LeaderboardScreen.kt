@@ -449,7 +449,7 @@ private fun ActiveGroupLeaderboardContent(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_group_settings),
-                            contentDescription = if (isSpectatingActiveGroup) "Group info" else "Group settings"
+                            contentDescription = "Group settings"
                         )
                     }
                     IconButton(onClick = onRefresh) {

@@ -16,7 +16,6 @@ import {
 import {
   LocationEditor,
   ReminderSettingsCard,
-  SpectatorAlertsCard,
   ThemeModeSelector,
   TimeFormatSelector,
   UserAvatar,
@@ -66,17 +65,12 @@ export const AppSettingsScreen: React.FC = () => {
     notificationPermission,
     savingReminders,
     sendingTestReminder,
-    spectatorAlertGroups,
-    savingSpectatorAlerts,
-    sendingTestSpectatorAlert,
     setThemeMode,
     setTimeFormatMode,
     toggleReminders,
     updateReminderMinutes,
     updateIshaBedtime,
     sendTestReminder,
-    updateSpectatorGroupAlert,
-    sendTestSpectatorAlert,
     saveMyLocation,
     saveDisplayName,
     openAvatarStudio,
@@ -294,22 +288,6 @@ export const AppSettingsScreen: React.FC = () => {
         </button>
       </section>
 
-      {/* Spectator Participant Prayer Alerts (pure spectators see it prominently right below Account) */}
-      {isPureSpectator && spectatorAlertGroups.length > 0 && (
-        <SpectatorAlertsCard
-          groups={spectatorAlertGroups}
-          use24Hour={use24Hour}
-          devicePushSubscribed={devicePushSubscribed}
-          notificationPermission={notificationPermission}
-          platform={platform}
-          isSaving={savingSpectatorAlerts}
-          isSendingTest={sendingTestSpectatorAlert}
-          onUpdateGroup={updateSpectatorGroupAlert}
-          onSendTest={sendTestSpectatorAlert}
-          onOpenInstallGuide={openInstallGuide}
-        />
-      )}
-
       {/* Appearance & Time Format */}
       <section className="card settings-card-stack">
         <h2 className="ss-section-title">Appearance &amp; Time</h2>
@@ -408,9 +386,7 @@ export const AppSettingsScreen: React.FC = () => {
           <h1 className="ss-title">Settings</h1>
           <p className="ss-subtitle">
             {isPureSpectator
-              ? spectatorAlertGroups.length > 0
-                ? 'Participant alerts, account & display preferences'
-                : 'Account & display preferences'
+              ? 'Account & display preferences'
               : 'Prayer location, reminders, display & account'}
           </p>
         </div>
@@ -506,22 +482,6 @@ export const AppSettingsScreen: React.FC = () => {
               onSendTest={sendTestReminder}
               onOpenInstallGuide={openInstallGuide}
             />
-
-            {/* 3. Participant Prayer Alerts (shown when this user also spectates one or more groups) */}
-            {spectatorAlertGroups.length > 0 && (
-              <SpectatorAlertsCard
-                groups={spectatorAlertGroups}
-                use24Hour={use24Hour}
-                devicePushSubscribed={devicePushSubscribed}
-                notificationPermission={notificationPermission}
-                platform={platform}
-                isSaving={savingSpectatorAlerts}
-                isSendingTest={sendingTestSpectatorAlert}
-                onUpdateGroup={updateSpectatorGroupAlert}
-                onSendTest={sendTestSpectatorAlert}
-                onOpenInstallGuide={openInstallGuide}
-              />
-            )}
           </div>
 
           {/* Column 2: Account, Appearance & Install */}

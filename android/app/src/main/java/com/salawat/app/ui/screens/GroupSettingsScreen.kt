@@ -96,6 +96,7 @@ import com.salawat.app.data.parseMultiplierToPct
 import com.salawat.app.data.previewPoints
 import com.salawat.app.data.weeklyMultiplierSchedulePct
 import com.salawat.app.ui.SalawatUiState
+import com.salawat.app.ui.components.SpectatorAlertsCard
 import com.salawat.app.ui.components.TimezonePickerSheet
 import com.salawat.app.ui.components.UserAvatar
 import com.salawat.app.ui.theme.LocalSalawatExtendedColors
@@ -105,6 +106,7 @@ import com.salawat.app.util.canKickMember
 import com.salawat.app.util.formatGroupRoleLabel
 import com.salawat.app.util.nextToggleRole
 import com.salawat.app.util.partitionGroupMembers
+import com.salawat.app.util.resolveSpectatorAlertGroup
 
 internal enum class GroupSettingsTab(val label: String) {
     GROUP("Group"),
@@ -131,13 +133,23 @@ private enum class CurveKind(val label: String) {
 @Composable
 fun GroupSettingsScreen(
     state: SalawatUiState,
+    use24Hour: Boolean = true,
     onClose: () -> Unit,
     onGenerateInvite: (role: String) -> Unit,
     onSaveScoring: (GroupScoringConfig) -> Unit,
     onSaveGroupDetails: (name: String, timezone: String) -> Unit,
     onLeaveGroup: () -> Unit,
     onKickMember: (userId: String, displayName: String) -> Unit,
-    onUpdateMemberRole: (userId: String, role: String, displayName: String) -> Unit = { _, _, _ -> }
+    onUpdateMemberRole: (userId: String, role: String, displayName: String) -> Unit = { _, _, _ -> },
+    onUpdateSpectatorGroupAlert: (
+        groupId: String,
+        enabled: Boolean?,
+        minutesBeforeEnd: Int?,
+        mutedParticipantIds: List<String>?,
+        ishaBedtimeEnabled: Boolean?,
+        ishaBedtime: String?
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onSendTestSpectatorAlert: (String?) -> Unit = {}
 ) {
     val group = state.activeGroup ?: return
     val context = LocalContext.current
@@ -185,6 +197,13 @@ fun GroupSettingsScreen(
     var inviteRole by remember(group.id) { mutableStateOf(GroupRole.MEMBER) }
     var scoringExpandedForSpectator by remember(group.id) { mutableStateOf(false) }
     val partitioned = remember(group.members) { partitionGroupMembers(group.members) }
+    val spectatorAlertGroup = remember(group, state.spectatorAlertGroups, partitioned.competing) {
+        resolveSpectatorAlertGroup(
+            group = group,
+            spectatorAlertGroups = state.spectatorAlertGroups,
+            competingMembers = partitioned.competing
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -192,7 +211,7 @@ fun GroupSettingsScreen(
             title = {
                 Column {
                     Text(
-                        text = if (group.isSpectator) "Group Info" else "Group Settings",
+                        text = "Group Settings",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -237,6 +256,17 @@ fun GroupSettingsScreen(
         ) {
             when (activeTab) {
                 GroupSettingsTab.GROUP -> {
+                    // 0. Participant Prayer Alerts (spectators only)
+                    if (group.isSpectator && spectatorAlertGroup != null) {
+                        SpectatorAlertsCard(
+                            group = spectatorAlertGroup,
+                            use24Hour = use24Hour,
+                            isSaving = state.savingSpectatorAlerts,
+                            onUpdateGroup = onUpdateSpectatorGroupAlert,
+                            onSendTestAlert = onSendTestSpectatorAlert
+                        )
+                    }
+
                     // 1. Competing Members list
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(

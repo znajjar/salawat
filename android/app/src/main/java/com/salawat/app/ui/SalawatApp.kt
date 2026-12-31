@@ -144,6 +144,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                     showingGroupSettings -> {
                         GroupSettingsScreen(
                             state = state,
+                            use24Hour = use24Hour,
                             onClose = viewModel::closeGroupSettings,
                             onGenerateInvite = viewModel::generateInvite,
                             onSaveScoring = viewModel::saveScoringConfig,
@@ -154,7 +155,9 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 state.activeGroup?.id?.let { groupId ->
                                     viewModel.updateMemberRole(groupId, userId, role, displayName)
                                 }
-                            }
+                            },
+                            onUpdateSpectatorGroupAlert = viewModel::updateSpectatorGroupAlert,
+                            onSendTestSpectatorAlert = viewModel::sendTestSpectatorAlert
                         )
                     }
                     showingGroupPrayerLog -> {
@@ -213,8 +216,6 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 onReminderMinutesChanged = viewModel::setReminderMinutesBeforeEnd,
                                 onIshaBedtimeChanged = viewModel::setIshaBedtime,
                                 onSendTestReminder = viewModel::sendTestReminderNotification,
-                                onUpdateSpectatorGroupAlert = viewModel::updateSpectatorGroupAlert,
-                                onSendTestSpectatorAlert = viewModel::sendTestSpectatorAlert,
                                 onSaveMyLocation = viewModel::saveMyLocation,
                                 onCustomizeAvatar = viewModel::openAvatarCreator,
                                 onEnablePersonalTracking = viewModel::enablePersonalTracking,

@@ -434,6 +434,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toastCounterRef = useRef(0);
   const groupsRef = useRef<GroupSummaryDto[]>(groups);
   groupsRef.current = groups;
+  const activeGroupRef = useRef<GroupDetailDto | null>(activeGroup);
+  activeGroupRef.current = activeGroup;
   const spectatorAlertGroupsRef = useRef<SpectatorAlertGroupDto[]>(spectatorAlertGroups);
   spectatorAlertGroupsRef.current = spectatorAlertGroups;
   const remindersEnabledRef = useRef<boolean>(remindersEnabled);
@@ -2217,9 +2219,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .join(','),
     [groups]
   );
+  const spectatorGroupKeyRef = useRef<string>(spectatorGroupKey);
+  spectatorGroupKeyRef.current = spectatorGroupKey;
 
   const refreshSpectatorAlertSettings = useCallback(async () => {
-    if (!currentUserRef.current || !spectatorGroupKey) {
+    if (
+      !currentUserRef.current ||
+      (!spectatorGroupKeyRef.current && activeGroupRef.current?.my_role !== 'spectator')
+    ) {
       setSpectatorAlertGroups([]);
       return;
     }
@@ -2229,7 +2236,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // Offline or transient error: preserve existing state
     }
-  }, [api, spectatorGroupKey]);
+  }, [api]);
 
   // Sync spectator alert groups whenever signed-in user's spectated groups change
   useEffect(() => {
@@ -2321,13 +2328,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cancelled = true;
     };
   }, [api, currentUser, isPureSpectator]);
-
-  // Refresh spectator alert settings when navigating to Settings so participant lists stay fresh
-  useEffect(() => {
-    if (effectiveActiveTab === 'settings' && currentUser && spectatorGroupKey) {
-      void refreshSpectatorAlertSettings();
-    }
-  }, [currentUser, effectiveActiveTab, refreshSpectatorAlertSettings, spectatorGroupKey]);
 
   // Listen for Service Worker token refresh, notification click & background log messages
   useEffect(() => {
@@ -2938,8 +2938,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return false;
         }
 
-        const fallbackGroupId = targetGroup?.group_id ?? '';
-        const groupName = targetGroup?.group_name ?? 'Your group';
+        const fallbackGroupId = targetGroup?.group_id ?? groupId ?? '';
+        const groupName =
+          targetGroup?.group_name ??
+          (activeGroupRef.current?.id === fallbackGroupId ? activeGroupRef.current.name : null) ??
+          'Your group';
         const leadMins = targetGroup?.minutes_before_end ?? 15;
         const shown = await showLocalBrowserNotification(
           'Participant Prayer Alerts Active',
