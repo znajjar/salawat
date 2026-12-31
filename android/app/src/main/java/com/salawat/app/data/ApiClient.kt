@@ -72,17 +72,16 @@ class ApiClient(
 
     suspend fun getReminderSettings(baseUrl: String, token: String): ReminderSettings {
         val json = executeJson("GET", baseUrl, "/api/me/reminders", token = token, body = null)
-        return ReminderSettings(
-            enabled = json.optBoolean("enabled", false),
-            minutesBeforeEnd = json.optInt("minutes_before_end", 15).coerceIn(1, 120)
-        )
+        return ReminderSettings.fromJson(json)
     }
 
     suspend fun updateReminderSettings(
         baseUrl: String,
         token: String,
         enabled: Boolean? = null,
-        minutesBeforeEnd: Int? = null
+        minutesBeforeEnd: Int? = null,
+        ishaBedtimeEnabled: Boolean? = null,
+        ishaBedtime: String? = null
     ): ReminderSettings {
         val payload = JSONObject()
         if (enabled != null) {
@@ -91,11 +90,14 @@ class ApiClient(
         if (minutesBeforeEnd != null) {
             payload.put("minutes_before_end", minutesBeforeEnd.coerceIn(1, 120))
         }
+        if (ishaBedtimeEnabled != null) {
+            payload.put("isha_bedtime_enabled", ishaBedtimeEnabled)
+        }
+        if (ishaBedtime != null) {
+            payload.put("isha_bedtime", ishaBedtime)
+        }
         val json = executeJson("PATCH", baseUrl, "/api/me/reminders", token = token, body = payload)
-        return ReminderSettings(
-            enabled = json.optBoolean("enabled", false),
-            minutesBeforeEnd = json.optInt("minutes_before_end", 15).coerceIn(1, 120)
-        )
+        return ReminderSettings.fromJson(json)
     }
 
     suspend fun logout(baseUrl: String, token: String) {
@@ -357,7 +359,9 @@ class ApiClient(
         groupId: String,
         enabled: Boolean? = null,
         minutesBeforeEnd: Int? = null,
-        mutedParticipantIds: List<String>? = null
+        mutedParticipantIds: List<String>? = null,
+        ishaBedtimeEnabled: Boolean? = null,
+        ishaBedtime: String? = null
     ): SpectatorAlertGroup {
         val encodedGroupId = URLEncoder.encode(groupId.trim(), StandardCharsets.UTF_8.name())
         val payload = JSONObject()
@@ -371,6 +375,12 @@ class ApiClient(
             val arr = JSONArray()
             mutedParticipantIds.forEach { arr.put(it) }
             payload.put("muted_participant_ids", arr)
+        }
+        if (ishaBedtimeEnabled != null) {
+            payload.put("isha_bedtime_enabled", ishaBedtimeEnabled)
+        }
+        if (ishaBedtime != null) {
+            payload.put("isha_bedtime", ishaBedtime)
         }
         val json = executeJson(
             "PATCH",

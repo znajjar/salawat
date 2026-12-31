@@ -29,6 +29,10 @@ class PrayerReminderReceiver : BroadcastReceiver() {
             PrayerReminderScheduler.EXTRA_REMINDER_MINUTES,
             store.reminderMinutesBeforeEnd
         )
+        val ishaBedtime = intent.getStringExtra(PrayerReminderScheduler.EXTRA_ISHA_BEDTIME)
+            ?.takeIf { it.isNotBlank() }
+        val customTriggerMillis = intent.getLongExtra(PrayerReminderScheduler.EXTRA_TRIGGER_AT_MILLIS, 0L)
+            .takeIf { it > 0L }
 
         if (isTestPreview) {
             handleTestPreviewUpdate(
@@ -74,6 +78,8 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 windowEndMillis = windowEndMillis,
                 timezone = timezone,
                 minutesBeforeEnd = minutesBeforeEnd,
+                ishaBedtime = ishaBedtime,
+                customTriggerMillis = customTriggerMillis,
                 nowMillis = nowMillis
             )
             return
@@ -101,8 +107,14 @@ class PrayerReminderReceiver : BroadcastReceiver() {
 
                 val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
                 val hasValidWindow = windowStartMillis > 0L && windowEndMillis > windowStartMillis
-                val title = if (hasValidWindow) {
-                    formatLiveReminderTitle(prayer, windowEndMillis, timezone, use24Hour = use24Hour)
+                val title = if (hasValidWindow || (prayer == PrayerName.ISHA && !ishaBedtime.isNullOrBlank())) {
+                    formatLiveReminderTitle(
+                        prayer = prayer,
+                        windowEndMillis = windowEndMillis,
+                        timezone = timezone,
+                        use24Hour = use24Hour,
+                        ishaBedtime = ishaBedtime
+                    )
                 } else {
                     formatReminderTitle(prayer, computeRemainingMinutes(windowEndMillis, currentNow))
                 }
@@ -112,7 +124,8 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                     windowEndMillis = windowEndMillis,
                     timezone = timezone,
                     use24Hour = use24Hour,
-                    includeWindowRange = Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA
+                    includeWindowRange = Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA,
+                    ishaBedtime = ishaBedtime
                 )
 
                 val shown = PrayerReminderNotifications.showPrayerReminder(
@@ -129,7 +142,8 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                     minutesBeforeEnd = minutesBeforeEnd,
                     nowMillis = currentNow,
                     use24Hour = use24Hour,
-                    isProgressUpdate = false
+                    isProgressUpdate = false,
+                    customTriggerMillis = customTriggerMillis
                 )
 
                 if (shown && hasValidWindow) {
@@ -148,7 +162,9 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                             windowEndMillis = windowEndMillis,
                             timezone = timezone,
                             minutesBeforeEnd = minutesBeforeEnd,
-                            triggerAtMillis = currentNow + nextDelay
+                            triggerAtMillis = currentNow + nextDelay,
+                            ishaBedtime = ishaBedtime,
+                            initialTriggerAtMillis = customTriggerMillis ?: 0L
                         )
                     }
                 }
@@ -168,6 +184,8 @@ class PrayerReminderReceiver : BroadcastReceiver() {
         windowEndMillis: Long,
         timezone: String,
         minutesBeforeEnd: Int,
+        ishaBedtime: String?,
+        customTriggerMillis: Long?,
         nowMillis: Long
     ) {
         // Never re-post a notification that the user already swiped away or cleared.
@@ -191,14 +209,21 @@ class PrayerReminderReceiver : BroadcastReceiver() {
         }
 
         val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
-        val title = formatLiveReminderTitle(prayer, windowEndMillis, timezone, use24Hour = use24Hour)
+        val title = formatLiveReminderTitle(
+            prayer = prayer,
+            windowEndMillis = windowEndMillis,
+            timezone = timezone,
+            use24Hour = use24Hour,
+            ishaBedtime = ishaBedtime
+        )
         val body = formatLiveReminderBody(
             prayer = prayer,
             windowStartMillis = windowStartMillis,
             windowEndMillis = windowEndMillis,
             timezone = timezone,
             use24Hour = use24Hour,
-            includeWindowRange = Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA
+            includeWindowRange = Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA,
+            ishaBedtime = ishaBedtime
         )
 
         val shown = PrayerReminderNotifications.showPrayerReminder(
@@ -215,7 +240,8 @@ class PrayerReminderReceiver : BroadcastReceiver() {
             minutesBeforeEnd = minutesBeforeEnd,
             nowMillis = nowMillis,
             use24Hour = use24Hour,
-            isProgressUpdate = true
+            isProgressUpdate = true,
+            customTriggerMillis = customTriggerMillis
         )
 
         val nextDelay = if (shown) {
@@ -237,7 +263,9 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 windowEndMillis = windowEndMillis,
                 timezone = timezone,
                 minutesBeforeEnd = minutesBeforeEnd,
-                triggerAtMillis = nowMillis + nextDelay
+                triggerAtMillis = nowMillis + nextDelay,
+                ishaBedtime = ishaBedtime,
+                initialTriggerAtMillis = customTriggerMillis ?: 0L
             )
         } else {
             PrayerReminderScheduler.cancelProgressUpdate(appContext, notificationId)

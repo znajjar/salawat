@@ -59,13 +59,16 @@ fun AppSettingsScreen(
     onTimeFormatModeChanged: (TimeFormatMode) -> Unit = {},
     onRemindersEnabledChanged: (Boolean) -> Unit,
     onReminderMinutesChanged: (Int) -> Unit,
+    onIshaBedtimeChanged: (enabled: Boolean?, bedtime: String?) -> Unit = { _, _ -> },
     onSendTestReminder: () -> Unit,
     onUpdateSpectatorGroupAlert: (
         groupId: String,
         enabled: Boolean?,
         minutesBeforeEnd: Int?,
-        mutedParticipantIds: List<String>?
-    ) -> Unit = { _, _, _, _ -> },
+        mutedParticipantIds: List<String>?,
+        ishaBedtimeEnabled: Boolean?,
+        ishaBedtime: String?
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onSendTestSpectatorAlert: (String?) -> Unit = {},
     onSaveMyLocation: (
         lat: Double,
@@ -178,15 +181,20 @@ fun AppSettingsScreen(
             ReminderSettingsCard(
                 enabled = state.remindersEnabled,
                 minutesBeforeEnd = state.reminderMinutesBeforeEnd,
+                ishaBedtimeEnabled = state.ishaBedtimeEnabled,
+                ishaBedtime = state.ishaBedtime,
+                use24Hour = use24Hour,
                 isSaving = state.savingReminders,
                 onToggleEnabled = onRemindersEnabledChanged,
                 onChangeMinutes = onReminderMinutesChanged,
+                onIshaBedtimeChanged = onIshaBedtimeChanged,
                 onSendTestNotification = onSendTestReminder
             )
 
             if (state.spectatorAlertGroups.isNotEmpty()) {
                 SpectatorAlertsCard(
                     groups = state.spectatorAlertGroups,
+                    use24Hour = use24Hour,
                     isSaving = state.savingSpectatorAlerts,
                     onUpdateGroup = onUpdateSpectatorGroupAlert,
                     onSendTestAlert = onSendTestSpectatorAlert
@@ -205,6 +213,7 @@ fun AppSettingsScreen(
             if (state.spectatorAlertGroups.isNotEmpty()) {
                 SpectatorAlertsCard(
                     groups = state.spectatorAlertGroups,
+                    use24Hour = use24Hour,
                     isSaving = state.savingSpectatorAlerts,
                     onUpdateGroup = onUpdateSpectatorGroupAlert,
                     onSendTestAlert = onSendTestSpectatorAlert

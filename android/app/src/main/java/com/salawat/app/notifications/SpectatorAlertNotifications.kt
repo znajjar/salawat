@@ -58,7 +58,9 @@ object SpectatorAlertNotifications {
         viewerTimezone: String = ZoneId.systemDefault().id,
         nowMillis: Long = System.currentTimeMillis(),
         use24Hour: Boolean = true,
-        isProgressUpdate: Boolean = false
+        isProgressUpdate: Boolean = false,
+        ishaBedtime: String? = null,
+        customTriggerMillis: Long? = null
     ): Boolean {
         if (!PrayerReminderNotifications.hasNotificationPermission(context)) return false
         ensureChannel(context)
@@ -67,13 +69,19 @@ object SpectatorAlertNotifications {
             windowStartMillis = windowStartMillis,
             windowEndMillis = windowEndMillis,
             nowMillis = nowMillis,
-            minutesBeforeEnd = minutesBeforeEnd
+            minutesBeforeEnd = minutesBeforeEnd,
+            customTriggerMillis = customTriggerMillis
         )
         if (progress != null && progress.remainingMillis < MIN_REMAINING_MILLIS_TO_NOTIFY) {
             dismiss(context, notificationId)
             return false
         }
 
+        val activeIshaBedtime = if (prayer == PrayerName.ISHA) {
+            ishaBedtime?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val title = formatSpectatorAlertTitle(participantNames, prayer)
         val body = formatSpectatorAlertBody(
             groupName = groupName,
@@ -81,7 +89,8 @@ object SpectatorAlertNotifications {
             windowEndMillis = windowEndMillis,
             viewerTimezone = viewerTimezone,
             use24Hour = use24Hour,
-            includeWindowRange = Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA
+            includeWindowRange = Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA,
+            ishaBedtime = activeIshaBedtime
         )
 
         val contentIntent = buildOpenLeaderboardPendingIntent(

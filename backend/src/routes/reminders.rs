@@ -15,12 +15,14 @@ use crate::models::{
     CalculationMethodDto, GroupRole, MadhabDto, PrayerName, ReminderSettingsDto,
     SpectatorAlertCheckResponse, SpectatorAlertGroupDto, SpectatorAlertParticipantDto,
     SpectatorAlertSettingsResponse, SpectatorAlertTargetDto, TestReminderResponse,
-    UpcomingSpectatorAlertWindowDto, UpcomingSpectatorAlertsResponse, DEFAULT_REMINDER_MINUTES,
-    MAX_REMINDER_MINUTES, MIN_REMINDER_MINUTES,
+    UpcomingSpectatorAlertWindowDto, UpcomingSpectatorAlertsResponse, DEFAULT_ISHA_BEDTIME,
+    DEFAULT_ISHA_BEDTIME_ENABLED, DEFAULT_REMINDER_MINUTES, MAX_REMINDER_MINUTES,
+    MIN_REMINDER_MINUTES,
 };
 use crate::prayer_times::compute_day_windows;
 use crate::reminders::{
-    load_user_push_subscriptions, load_user_reminder_settings, MIN_REMAINING_SECS_TO_NOTIFY,
+    format_hhmm, load_user_push_subscriptions, load_user_reminder_settings,
+    normalize_isha_bedtime, parse_hhmm, MIN_REMAINING_SECS_TO_NOTIFY,
 };
 use crate::routes::groups::{require_member_role, url_encode};
 use crate::routes::AppState;
@@ -33,6 +35,8 @@ use crate::web_push::{
 pub struct UpdateReminderSettingsRequest {
     pub enabled: Option<bool>,
     pub minutes_before_end: Option<u32>,
+    pub isha_bedtime_enabled: Option<bool>,
+    pub isha_bedtime: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +67,8 @@ pub struct TestReminderRequest {
 pub struct UpdateSpectatorGroupAlertRequest {
     pub enabled: Option<bool>,
     pub minutes_before_end: Option<u32>,
+    pub isha_bedtime_enabled: Option<bool>,
+    pub isha_bedtime: Option<String>,
     pub muted_participant_ids: Option<Vec<String>>,
 }
 
@@ -89,13 +95,10 @@ pub async fn get_reminder_settings(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<Json<ReminderSettingsDto>, AppError> {
-    let (enabled, minutes_before_end) = state
+    let settings = state
         .db
         .with_conn(|conn| load_user_reminder_settings(conn, &auth.user.id))?;
-    Ok(Json(ReminderSettingsDto {
-        enabled,
-        minutes_before_end,
-    }))
+    Ok(Json(settings))
 }
 
 pub async fn update_reminder_settings(
@@ -110,23 +113,50 @@ pub async fn update_reminder_settings(
             )));
         }
     }
+    let validated_bedtime = match body.isha_bedtime.as_deref() {
+        Some(raw) => {
+            let (h, m) = parse_hhmm(raw).ok_or_else(|| {
+                AppError::BadRequest(
+                    "isha_bedtime must be in HH:MM 24-hour format (00:00 to 23:59)".to_string(),
+                )
+            })?;
+            Some(format_hhmm(h, m))
+        }
+        None => None,
+    };
 
     let updated = state.db.with_conn(|conn| {
-        let (curr_enabled, curr_mins) = load_user_reminder_settings(conn, &auth.user.id)?;
-        let next_enabled = body.enabled.unwrap_or(curr_enabled);
-        let next_mins = body.minutes_before_end.unwrap_or(curr_mins);
+        let curr = load_user_reminder_settings(conn, &auth.user.id)?;
+        let next_enabled = body.enabled.unwrap_or(curr.enabled);
+        let next_mins = body.minutes_before_end.unwrap_or(curr.minutes_before_end);
+        let next_bedtime_enabled = body
+            .isha_bedtime_enabled
+            .unwrap_or(curr.isha_bedtime_enabled);
+        let next_bedtime = validated_bedtime.unwrap_or(curr.isha_bedtime);
         let enabled_int: i64 = if next_enabled { 1 } else { 0 };
+        let bedtime_enabled_int: i64 = if next_bedtime_enabled { 1 } else { 0 };
 
         conn.execute(
             "UPDATE users
-             SET reminder_enabled = ?1, reminder_minutes_before_end = ?2
-             WHERE id = ?3",
-            rusqlite::params![enabled_int, i64::from(next_mins), auth.user.id],
+             SET reminder_enabled = ?1,
+                 reminder_minutes_before_end = ?2,
+                 isha_bedtime_enabled = ?3,
+                 isha_bedtime = ?4
+             WHERE id = ?5",
+            rusqlite::params![
+                enabled_int,
+                i64::from(next_mins),
+                bedtime_enabled_int,
+                next_bedtime,
+                auth.user.id
+            ],
         )?;
 
         Ok(ReminderSettingsDto {
             enabled: next_enabled,
             minutes_before_end: next_mins,
+            isha_bedtime_enabled: next_bedtime_enabled,
+            isha_bedtime: next_bedtime,
         })
     })?;
 
@@ -219,12 +249,12 @@ pub async fn send_test_reminder(
         .filter(|s| !s.is_empty());
 
     let (minutes_before_end, subs) = state.db.with_conn(|conn| {
-        let (_, mins) = load_user_reminder_settings(conn, &auth.user.id)?;
+        let settings = load_user_reminder_settings(conn, &auth.user.id)?;
         let mut all_subs = load_user_push_subscriptions(conn, &auth.user.id)?;
         if let Some(ref ep) = target_endpoint {
             all_subs.retain(|s| s.endpoint == *ep);
         }
-        Ok((mins, all_subs))
+        Ok((settings.minutes_before_end, all_subs))
     })?;
 
     if subs.is_empty() {
@@ -250,6 +280,7 @@ pub async fn send_test_reminder(
         group_name: None,
         participants: None,
         remaining_minutes: None,
+        isha_bedtime: None,
     };
 
     let mut sent = 0usize;
@@ -305,21 +336,27 @@ fn load_spectator_alert_group(
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
 
-    let setting_row: Option<(i64, i64)> = conn
+    let setting_row: Option<(i64, i64, i64, String)> = conn
         .query_row(
-            "SELECT enabled, minutes_before_end
+            "SELECT enabled, minutes_before_end, isha_bedtime_enabled, isha_bedtime
              FROM spectator_alert_settings
              WHERE user_id = ?1 AND group_id = ?2",
             rusqlite::params![user_id, group_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let (enabled_int, raw_mins) =
-        setting_row.unwrap_or((0, i64::from(DEFAULT_REMINDER_MINUTES)));
+    let (enabled_int, raw_mins, bedtime_enabled_int, raw_bedtime) = setting_row.unwrap_or((
+        0,
+        i64::from(DEFAULT_REMINDER_MINUTES),
+        if DEFAULT_ISHA_BEDTIME_ENABLED { 1 } else { 0 },
+        DEFAULT_ISHA_BEDTIME.to_string(),
+    ));
     let minutes_before_end = raw_mins.clamp(
         i64::from(MIN_REMINDER_MINUTES),
         i64::from(MAX_REMINDER_MINUTES),
     ) as u32;
+    let isha_bedtime_enabled = bedtime_enabled_int != 0;
+    let isha_bedtime = normalize_isha_bedtime(&raw_bedtime);
 
     let muted_ids: HashSet<String> = {
         let mut stmt = conn.prepare(
@@ -365,6 +402,8 @@ fn load_spectator_alert_group(
         group_timezone,
         enabled: enabled_int != 0,
         minutes_before_end,
+        isha_bedtime_enabled,
+        isha_bedtime,
         participants,
     })
 }
@@ -415,6 +454,17 @@ pub async fn update_spectator_group_alert(
             )));
         }
     }
+    let validated_bedtime = match body.isha_bedtime.as_deref() {
+        Some(raw) => {
+            let (h, m) = parse_hhmm(raw).ok_or_else(|| {
+                AppError::BadRequest(
+                    "isha_bedtime must be in HH:MM 24-hour format (00:00 to 23:59)".to_string(),
+                )
+            })?;
+            Some(format_hhmm(h, m))
+        }
+        None => None,
+    };
 
     let now = Utc::now().to_rfc3339();
     let updated = state.db.with_conn(|conn| {
@@ -426,34 +476,57 @@ pub async fn update_spectator_group_alert(
             ));
         }
 
-        let current: Option<(i64, i64)> = tx
+        let current: Option<(i64, i64, i64, String)> = tx
             .query_row(
-                "SELECT enabled, minutes_before_end
+                "SELECT enabled, minutes_before_end, isha_bedtime_enabled, isha_bedtime
                  FROM spectator_alert_settings
                  WHERE user_id = ?1 AND group_id = ?2",
                 rusqlite::params![auth.user.id, group_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let (curr_enabled_int, curr_raw_mins) =
-            current.unwrap_or((0, i64::from(DEFAULT_REMINDER_MINUTES)));
+        let (curr_enabled_int, curr_raw_mins, curr_bedtime_enabled_int, curr_raw_bedtime) =
+            current.unwrap_or((
+                0,
+                i64::from(DEFAULT_REMINDER_MINUTES),
+                if DEFAULT_ISHA_BEDTIME_ENABLED { 1 } else { 0 },
+                DEFAULT_ISHA_BEDTIME.to_string(),
+            ));
         let curr_mins = curr_raw_mins.clamp(
             i64::from(MIN_REMINDER_MINUTES),
             i64::from(MAX_REMINDER_MINUTES),
         ) as u32;
+        let curr_bedtime = normalize_isha_bedtime(&curr_raw_bedtime);
 
         let next_enabled = body.enabled.unwrap_or(curr_enabled_int != 0);
         let next_mins = body.minutes_before_end.unwrap_or(curr_mins);
+        let next_bedtime_enabled = body
+            .isha_bedtime_enabled
+            .unwrap_or(curr_bedtime_enabled_int != 0);
+        let next_bedtime = validated_bedtime.unwrap_or(curr_bedtime);
         let enabled_int: i64 = if next_enabled { 1 } else { 0 };
+        let bedtime_enabled_int: i64 = if next_bedtime_enabled { 1 } else { 0 };
 
         tx.execute(
-            "INSERT INTO spectator_alert_settings (user_id, group_id, enabled, minutes_before_end, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO spectator_alert_settings (
+                user_id, group_id, enabled, minutes_before_end, isha_bedtime_enabled, isha_bedtime, updated_at
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(user_id, group_id) DO UPDATE SET
                 enabled = excluded.enabled,
                 minutes_before_end = excluded.minutes_before_end,
+                isha_bedtime_enabled = excluded.isha_bedtime_enabled,
+                isha_bedtime = excluded.isha_bedtime,
                 updated_at = excluded.updated_at",
-            rusqlite::params![auth.user.id, group_id, enabled_int, i64::from(next_mins), now],
+            rusqlite::params![
+                auth.user.id,
+                group_id,
+                enabled_int,
+                i64::from(next_mins),
+                bedtime_enabled_int,
+                next_bedtime,
+                now
+            ],
         )?;
 
         if let Some(raw_muted_ids) = body.muted_participant_ids {
@@ -565,6 +638,7 @@ pub async fn send_test_spectator_alert(
         group_name: Some(group.group_name.clone()),
         participants: None,
         remaining_minutes: Some(group.minutes_before_end),
+        isha_bedtime: None,
     };
 
     let mut sent = 0usize;
@@ -611,6 +685,8 @@ struct UpcomingMemberRow {
     group_id: String,
     group_name: String,
     minutes_before_end: u32,
+    isha_bedtime_enabled: bool,
+    isha_bedtime: String,
     participant_user_id: String,
     display_name: String,
     latitude: f64,
@@ -628,6 +704,8 @@ struct UpcomingBucket {
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
     minutes_before_end: u32,
+    isha_bedtime_enabled: bool,
+    isha_bedtime: String,
     timezone: String,
     participants: Vec<SpectatorAlertTargetDto>,
 }
@@ -647,6 +725,8 @@ pub async fn get_upcoming_spectator_alerts(
                 "SELECT sas.group_id,
                         g.name,
                         sas.minutes_before_end,
+                        sas.isha_bedtime_enabled,
+                        sas.isha_bedtime,
                         pm.user_id,
                         pu.display_name,
                         pu.latitude,
@@ -685,17 +765,21 @@ pub async fn get_upcoming_spectator_alerts(
                     i64::from(MIN_REMINDER_MINUTES),
                     i64::from(MAX_REMINDER_MINUTES),
                 ) as u32;
+                let bedtime_enabled_int: i64 = row.get(3)?;
+                let raw_bedtime: String = row.get(4)?;
                 Ok(UpcomingMemberRow {
                     group_id: row.get(0)?,
                     group_name: row.get(1)?,
                     minutes_before_end: clamped,
-                    participant_user_id: row.get(3)?,
-                    display_name: row.get(4)?,
-                    latitude: row.get(5)?,
-                    longitude: row.get(6)?,
-                    timezone: row.get(7)?,
-                    method: row.get(8)?,
-                    madhab: row.get(9)?,
+                    isha_bedtime_enabled: bedtime_enabled_int != 0,
+                    isha_bedtime: normalize_isha_bedtime(&raw_bedtime),
+                    participant_user_id: row.get(5)?,
+                    display_name: row.get(6)?,
+                    latitude: row.get(7)?,
+                    longitude: row.get(8)?,
+                    timezone: row.get(9)?,
+                    method: row.get(10)?,
+                    madhab: row.get(11)?,
                 })
             })?;
             mapped.collect::<Result<Vec<_>, _>>()?
@@ -772,6 +856,8 @@ pub async fn get_upcoming_spectator_alerts(
                             window_start: w.window_start,
                             window_end: w.window_end,
                             minutes_before_end: item.minutes_before_end,
+                            isha_bedtime_enabled: item.isha_bedtime_enabled,
+                            isha_bedtime: item.isha_bedtime.clone(),
                             timezone: tz.name().to_string(),
                             participants: Vec::new(),
                         });
@@ -826,6 +912,8 @@ pub async fn get_upcoming_spectator_alerts(
                 window_start: b.window_start.to_rfc3339(),
                 window_end: b.window_end.to_rfc3339(),
                 minutes_before_end: b.minutes_before_end,
+                isha_bedtime_enabled: b.isha_bedtime_enabled,
+                isha_bedtime: b.isha_bedtime,
                 timezone: b.timezone,
                 participants: b.participants,
             })

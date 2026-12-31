@@ -653,8 +653,10 @@ class WidgetScheduleSyncWorker(
                     api.getReminderSettings(store.serverUrl, activeToken)
                 }
                 store.reminderMinutesBeforeEnd = settings.minutesBeforeEnd
+                store.ishaBedtimeEnabled = settings.ishaBedtimeEnabled
+                store.ishaBedtime = settings.ishaBedtime
             } catch (_: Exception) {
-                // Keep cached reminder minutes if temporarily unavailable
+                // Keep cached reminder settings if temporarily unavailable
             }
         }
 
@@ -764,6 +766,8 @@ class SpectatorAlertCheckWorker(
         val windowStartMillis = inputData.getLong(KEY_WINDOW_START_MILLIS, 0L)
         val windowEndMillis = inputData.getLong(KEY_WINDOW_END_MILLIS, 0L)
         val minutesBeforeEnd = inputData.getInt(KEY_MINUTES_BEFORE_END, DEFAULT_REMINDER_MINUTES)
+        val ishaBedtime = inputData.getString(KEY_ISHA_BEDTIME)?.takeIf { it.isNotBlank() }
+        val customTriggerMillis = inputData.getLong(KEY_TRIGGER_AT_MILLIS, 0L).takeIf { it > 0L }
         val prayer = PrayerName.fromApi(prayerKey)
 
         val appContext = applicationContext
@@ -827,7 +831,9 @@ class SpectatorAlertCheckWorker(
                 viewerTimezone = viewerTz,
                 nowMillis = currentNow,
                 use24Hour = use24Hour,
-                isProgressUpdate = false
+                isProgressUpdate = false,
+                ishaBedtime = ishaBedtime,
+                customTriggerMillis = customTriggerMillis
             )
 
             if (shown && windowStartMillis > 0L && windowEndMillis > windowStartMillis) {
@@ -848,7 +854,9 @@ class SpectatorAlertCheckWorker(
                         windowStartMillis = windowStartMillis,
                         windowEndMillis = windowEndMillis,
                         minutesBeforeEnd = minutesBeforeEnd,
-                        triggerAtMillis = currentNow + nextDelay
+                        triggerAtMillis = currentNow + nextDelay,
+                        ishaBedtime = ishaBedtime,
+                        initialTriggerAtMillis = customTriggerMillis ?: 0L
                     )
                 }
             }
@@ -876,6 +884,8 @@ class SpectatorAlertCheckWorker(
         private const val KEY_WINDOW_START_MILLIS = "window_start_millis"
         private const val KEY_WINDOW_END_MILLIS = "window_end_millis"
         private const val KEY_MINUTES_BEFORE_END = "minutes_before_end"
+        private const val KEY_ISHA_BEDTIME = "isha_bedtime"
+        private const val KEY_TRIGGER_AT_MILLIS = "trigger_at_millis"
 
         fun enqueue(
             context: Context,
@@ -887,7 +897,9 @@ class SpectatorAlertCheckWorker(
             participantIds: List<String>,
             windowStartMillis: Long,
             windowEndMillis: Long,
-            minutesBeforeEnd: Int
+            minutesBeforeEnd: Int,
+            ishaBedtime: String? = null,
+            triggerAtMillis: Long = 0L
         ) {
             val appContext = context.applicationContext
             val store = SessionStore(appContext)
@@ -905,6 +917,14 @@ class SpectatorAlertCheckWorker(
                 .putLong(KEY_WINDOW_START_MILLIS, windowStartMillis)
                 .putLong(KEY_WINDOW_END_MILLIS, windowEndMillis)
                 .putInt(KEY_MINUTES_BEFORE_END, minutesBeforeEnd)
+                .apply {
+                    if (!ishaBedtime.isNullOrBlank()) {
+                        putString(KEY_ISHA_BEDTIME, ishaBedtime)
+                    }
+                    if (triggerAtMillis > 0L) {
+                        putLong(KEY_TRIGGER_AT_MILLIS, triggerAtMillis)
+                    }
+                }
                 .build()
 
             val constraints = Constraints.Builder()

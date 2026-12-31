@@ -211,6 +211,7 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 onTimeFormatModeChanged = viewModel::setTimeFormatMode,
                                 onRemindersEnabledChanged = viewModel::setRemindersEnabled,
                                 onReminderMinutesChanged = viewModel::setReminderMinutesBeforeEnd,
+                                onIshaBedtimeChanged = viewModel::setIshaBedtime,
                                 onSendTestReminder = viewModel::sendTestReminderNotification,
                                 onUpdateSpectatorGroupAlert = viewModel::updateSpectatorGroupAlert,
                                 onSendTestSpectatorAlert = viewModel::sendTestSpectatorAlert,

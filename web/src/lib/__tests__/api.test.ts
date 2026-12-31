@@ -429,4 +429,107 @@ describe('ApiClient transport & response validation', () => {
     expect(snapshot.as_of_date).toBe('2026-12-24');
     expect(snapshot.is_historical_snapshot).toBe(true);
   });
+
+  it('parses and sends Isha bedtime fields on reminder and spectator alert endpoints with defensive defaults', async () => {
+    const calls: Array<{ url: string; method?: string; body?: string | null }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({
+        url,
+        method: init?.method,
+        body: typeof init?.body === 'string' ? init.body : null,
+      });
+
+      if (url.endsWith('/api/me/reminders') && init?.method === 'GET') {
+        // Legacy payload missing bedtime fields -> must default to true / "22:00"
+        return new Response(JSON.stringify({ enabled: true, minutes_before_end: 15 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.endsWith('/api/me/reminders') && init?.method === 'PATCH') {
+        return new Response(
+          JSON.stringify({
+            enabled: true,
+            minutes_before_end: 15,
+            isha_bedtime_enabled: false,
+            isha_bedtime: '23:15',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('/api/me/spectator-alerts') && init?.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            groups: [
+              {
+                group_id: 'grp-1',
+                group_name: 'Family',
+                group_timezone: 'Asia/Amman',
+                enabled: true,
+                minutes_before_end: 20,
+                participants: [],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          group_id: 'grp-1',
+          group_name: 'Family',
+          group_timezone: 'Asia/Amman',
+          enabled: true,
+          minutes_before_end: 20,
+          isha_bedtime_enabled: true,
+          isha_bedtime: '21:30',
+          participants: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const api = new ApiClient({
+      baseUrl: 'https://api.example.com',
+      getToken: () => 'tok-rem',
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const legacyReminder = await api.getReminderSettings();
+    expect(legacyReminder).toEqual({
+      enabled: true,
+      minutes_before_end: 15,
+      isha_bedtime_enabled: true,
+      isha_bedtime: '22:00',
+    });
+
+    const patchedReminder = await api.updateReminderSettings({
+      isha_bedtime_enabled: false,
+      isha_bedtime: '23:15',
+    });
+    expect(patchedReminder.isha_bedtime_enabled).toBe(false);
+    expect(patchedReminder.isha_bedtime).toBe('23:15');
+
+    const legacySpectator = await api.getSpectatorAlertSettings();
+    expect(legacySpectator.groups[0].isha_bedtime_enabled).toBe(true);
+    expect(legacySpectator.groups[0].isha_bedtime).toBe('22:00');
+
+    const patchedGroup = await api.updateSpectatorGroupAlert('grp-1', {
+      isha_bedtime_enabled: true,
+      isha_bedtime: '21:30',
+    });
+    expect(patchedGroup.isha_bedtime_enabled).toBe(true);
+    expect(patchedGroup.isha_bedtime).toBe('21:30');
+
+    expect(calls[1].body).toBe(
+      JSON.stringify({ isha_bedtime_enabled: false, isha_bedtime: '23:15' })
+    );
+    expect(calls[3].body).toBe(
+      JSON.stringify({ isha_bedtime_enabled: true, isha_bedtime: '21:30' })
+    );
+  });
 });

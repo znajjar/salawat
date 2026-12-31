@@ -1,4 +1,5 @@
 import { AuthRefreshError } from './auth/types';
+import { DEFAULT_ISHA_BEDTIME_ENABLED, normalizeBedtimeHHMM } from './reminders';
 import type {
   AssignableGroupRole,
   AuthResponse,
@@ -39,6 +40,36 @@ import type {
   UserLocationResponse,
   UserStreakResponse,
 } from '../types/api';
+
+function normalizeReminderSettingsDto(
+  raw: Partial<ReminderSettingsDto> & Pick<ReminderSettingsDto, 'enabled' | 'minutes_before_end'>
+): ReminderSettingsDto {
+  return {
+    ...raw,
+    isha_bedtime_enabled:
+      typeof raw.isha_bedtime_enabled === 'boolean'
+        ? raw.isha_bedtime_enabled
+        : DEFAULT_ISHA_BEDTIME_ENABLED,
+    isha_bedtime: normalizeBedtimeHHMM(raw.isha_bedtime),
+  };
+}
+
+function normalizeSpectatorAlertGroupDto(
+  raw: Partial<SpectatorAlertGroupDto> &
+    Pick<
+      SpectatorAlertGroupDto,
+      'group_id' | 'group_name' | 'group_timezone' | 'enabled' | 'minutes_before_end' | 'participants'
+    >
+): SpectatorAlertGroupDto {
+  return {
+    ...raw,
+    isha_bedtime_enabled:
+      typeof raw.isha_bedtime_enabled === 'boolean'
+        ? raw.isha_bedtime_enabled
+        : DEFAULT_ISHA_BEDTIME_ENABLED,
+    isha_bedtime: normalizeBedtimeHHMM(raw.isha_bedtime),
+  };
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -208,11 +239,16 @@ export class ApiClient {
   }
 
   getReminderSettings(): Promise<ReminderSettingsDto> {
-    return this.request('GET', '/api/me/reminders', { auth: true });
+    return this.request<ReminderSettingsDto>('GET', '/api/me/reminders', { auth: true }).then(
+      normalizeReminderSettingsDto
+    );
   }
 
   updateReminderSettings(payload: UpdateReminderSettingsRequest): Promise<ReminderSettingsDto> {
-    return this.request('PATCH', '/api/me/reminders', { auth: true, body: payload });
+    return this.request<ReminderSettingsDto>('PATCH', '/api/me/reminders', {
+      auth: true,
+      body: payload,
+    }).then(normalizeReminderSettingsDto);
   }
 
   upsertPushSubscription(payload: PushSubscriptionPayload): Promise<{ ok: boolean }> {
@@ -236,18 +272,23 @@ export class ApiClient {
   }
 
   getSpectatorAlertSettings(): Promise<SpectatorAlertSettingsResponse> {
-    return this.request('GET', '/api/me/spectator-alerts', { auth: true });
+    return this.request<SpectatorAlertSettingsResponse>('GET', '/api/me/spectator-alerts', {
+      auth: true,
+    }).then((res) => ({
+      ...res,
+      groups: Array.isArray(res.groups) ? res.groups.map(normalizeSpectatorAlertGroupDto) : [],
+    }));
   }
 
   updateSpectatorGroupAlert(
     groupId: string,
     payload: UpdateSpectatorGroupAlertRequest
   ): Promise<SpectatorAlertGroupDto> {
-    return this.request(
+    return this.request<SpectatorAlertGroupDto>(
       'PATCH',
       `/api/me/spectator-alerts/groups/${encodeURIComponent(groupId)}`,
       { auth: true, body: payload }
-    );
+    ).then(normalizeSpectatorAlertGroupDto);
   }
 
   sendTestSpectatorAlert(params?: {

@@ -2,6 +2,9 @@ package com.salawat.app.data
 
 import com.salawat.app.auth.AuthConfig
 import com.salawat.app.auth.optNullableString
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME_ENABLED
+import com.salawat.app.notifications.normalizeBedtimeHHMM
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.pow
@@ -864,8 +867,19 @@ data class UpcomingSchedule(
 
 data class ReminderSettings(
     val enabled: Boolean,
-    val minutesBeforeEnd: Int
-)
+    val minutesBeforeEnd: Int,
+    val ishaBedtimeEnabled: Boolean = DEFAULT_ISHA_BEDTIME_ENABLED,
+    val ishaBedtime: String = DEFAULT_ISHA_BEDTIME
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): ReminderSettings = ReminderSettings(
+            enabled = obj.optBoolean("enabled", false),
+            minutesBeforeEnd = obj.optInt("minutes_before_end", 15).coerceIn(1, 120),
+            ishaBedtimeEnabled = obj.optBoolean("isha_bedtime_enabled", DEFAULT_ISHA_BEDTIME_ENABLED),
+            ishaBedtime = normalizeBedtimeHHMM(optJsonString(obj, "isha_bedtime"))
+        )
+    }
+}
 
 data class SpectatorAlertParticipant(
     val userId: String,
@@ -875,6 +889,14 @@ data class SpectatorAlertParticipant(
     val locationConfigured: Boolean = false,
     val watched: Boolean = true
 ) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("user_id", userId)
+        .put("display_name", displayName)
+        .put("avatar_url", avatarUrl ?: JSONObject.NULL)
+        .put("timezone", timezone ?: JSONObject.NULL)
+        .put("location_configured", locationConfigured)
+        .put("watched", watched)
+
     companion object {
         fun fromJson(obj: JSONObject): SpectatorAlertParticipant = SpectatorAlertParticipant(
             userId = obj.getString("user_id"),
@@ -893,8 +915,25 @@ data class SpectatorAlertGroup(
     val groupTimezone: String,
     val enabled: Boolean,
     val minutesBeforeEnd: Int,
-    val participants: List<SpectatorAlertParticipant>
+    val participants: List<SpectatorAlertParticipant>,
+    val ishaBedtimeEnabled: Boolean = DEFAULT_ISHA_BEDTIME_ENABLED,
+    val ishaBedtime: String = DEFAULT_ISHA_BEDTIME
 ) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("group_id", groupId)
+        .put("group_name", groupName)
+        .put("group_timezone", groupTimezone)
+        .put("enabled", enabled)
+        .put("minutes_before_end", minutesBeforeEnd)
+        .put("isha_bedtime_enabled", ishaBedtimeEnabled)
+        .put("isha_bedtime", ishaBedtime)
+        .put(
+            "participants",
+            JSONArray().apply {
+                participants.forEach { put(it.toJson()) }
+            }
+        )
+
     companion object {
         fun fromJson(obj: JSONObject): SpectatorAlertGroup {
             val arr = obj.optJSONArray("participants") ?: JSONArray()
@@ -909,7 +948,9 @@ data class SpectatorAlertGroup(
                 groupTimezone = obj.optString("group_timezone", "UTC"),
                 enabled = obj.optBoolean("enabled", false),
                 minutesBeforeEnd = obj.optInt("minutes_before_end", 15).coerceIn(1, 120),
-                participants = participants
+                participants = participants,
+                ishaBedtimeEnabled = obj.optBoolean("isha_bedtime_enabled", DEFAULT_ISHA_BEDTIME_ENABLED),
+                ishaBedtime = normalizeBedtimeHHMM(optJsonString(obj, "isha_bedtime"))
             )
         }
     }
@@ -956,7 +997,9 @@ data class UpcomingSpectatorAlertWindow(
     val windowEnd: String,
     val minutesBeforeEnd: Int,
     val timezone: String,
-    val participants: List<SpectatorAlertTarget>
+    val participants: List<SpectatorAlertTarget>,
+    val ishaBedtimeEnabled: Boolean = DEFAULT_ISHA_BEDTIME_ENABLED,
+    val ishaBedtime: String = DEFAULT_ISHA_BEDTIME
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("group_id", groupId)
@@ -966,6 +1009,8 @@ data class UpcomingSpectatorAlertWindow(
         .put("window_start", windowStart)
         .put("window_end", windowEnd)
         .put("minutes_before_end", minutesBeforeEnd)
+        .put("isha_bedtime_enabled", ishaBedtimeEnabled)
+        .put("isha_bedtime", ishaBedtime)
         .put("timezone", timezone)
         .put(
             "participants",
@@ -991,7 +1036,9 @@ data class UpcomingSpectatorAlertWindow(
                 windowEnd = obj.getString("window_end"),
                 minutesBeforeEnd = obj.optInt("minutes_before_end", 15).coerceIn(1, 120),
                 timezone = obj.optString("timezone", "UTC"),
-                participants = participants
+                participants = participants,
+                ishaBedtimeEnabled = obj.optBoolean("isha_bedtime_enabled", DEFAULT_ISHA_BEDTIME_ENABLED),
+                ishaBedtime = normalizeBedtimeHHMM(optJsonString(obj, "isha_bedtime"))
             )
         }
     }

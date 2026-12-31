@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, BellOff, BellRing, Download, Info, MapPinOff, Users } from 'lucide-react';
 import type { PlatformInfo } from '../../lib/platform';
 import {
+  DEFAULT_ISHA_BEDTIME_ENABLED,
   MAX_REMINDER_MINUTES,
   MIN_REMINDER_MINUTES,
   REMINDER_PRESET_MINUTES,
+  formatBedtimeLabel,
   getNotificationCapabilities,
+  normalizeBedtimeHHMM,
   validateReminderMinutes,
   type BrowserNotificationPermission,
 } from '../../lib/reminders';
@@ -14,10 +17,12 @@ import type {
   SpectatorAlertParticipantDto,
   UpdateSpectatorGroupAlertRequest,
 } from '../../types/api';
+import { IshaBedtimeSection } from './IshaBedtimeSection';
 import { UserAvatar } from './UserAvatar';
 
 export interface SpectatorAlertsCardProps {
   groups: SpectatorAlertGroupDto[];
+  use24Hour: boolean;
   devicePushSubscribed: boolean;
   notificationPermission: BrowserNotificationPermission;
   platform: PlatformInfo;
@@ -33,6 +38,7 @@ export interface SpectatorAlertsCardProps {
 
 interface SpectatorAlertGroupRowProps {
   group: SpectatorAlertGroupDto;
+  use24Hour: boolean;
   disabled: boolean;
   isSaving: boolean;
   onUpdateGroup: (
@@ -43,6 +49,7 @@ interface SpectatorAlertGroupRowProps {
 
 const SpectatorAlertGroupRow: React.FC<SpectatorAlertGroupRowProps> = ({
   group,
+  use24Hour,
   disabled,
   isSaving,
   onUpdateGroup,
@@ -60,6 +67,12 @@ const SpectatorAlertGroupRow: React.FC<SpectatorAlertGroupRowProps> = ({
 
   const watchedCount = group.participants.filter((p) => p.watched).length;
   const totalCount = group.participants.length;
+  const ishaBedtimeEnabled =
+    typeof group.isha_bedtime_enabled === 'boolean'
+      ? group.isha_bedtime_enabled
+      : DEFAULT_ISHA_BEDTIME_ENABLED;
+  const ishaBedtime = normalizeBedtimeHHMM(group.isha_bedtime);
+  const ishaBedtimeLabel = formatBedtimeLabel(ishaBedtime, use24Hour);
   const participantSummary =
     totalCount === 0
       ? 'No competing participants yet'
@@ -102,7 +115,9 @@ const SpectatorAlertGroupRow: React.FC<SpectatorAlertGroupRowProps> = ({
           <span className="reminder-switch-title truncate">{group.group_name}</span>
           <span className="field-hint">
             {group.enabled
-              ? `${group.minutes_before_end} min before end · ${participantSummary}`
+              ? `${group.minutes_before_end} min before end${
+                  ishaBedtimeEnabled ? ` · Isha ${ishaBedtimeLabel}` : ''
+                } · ${participantSummary}`
               : `Off · ${totalCount} ${totalCount === 1 ? 'participant' : 'participants'}`}
           </span>
         </div>
@@ -182,6 +197,26 @@ const SpectatorAlertGroupRow: React.FC<SpectatorAlertGroupRowProps> = ({
             )}
           </div>
 
+          <hr className="ss-divider" />
+
+          {/* Per-group Isha Bedtime */}
+          <IshaBedtimeSection
+            enabled={ishaBedtimeEnabled}
+            bedtime={ishaBedtime}
+            minutesBeforeEnd={group.minutes_before_end}
+            use24Hour={use24Hour}
+            isSaving={isSaving}
+            scopeLabel={group.group_name}
+            onToggle={(nextEnabled) =>
+              onUpdateGroup(group.group_id, { isha_bedtime_enabled: nextEnabled })
+            }
+            onChangeBedtime={(nextBedtime) =>
+              onUpdateGroup(group.group_id, { isha_bedtime: nextBedtime })
+            }
+          />
+
+          <hr className="ss-divider" />
+
           {/* Per-participant mute/unmute switches */}
           <div className="field" style={{ gap: 6 }}>
             <span className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -243,6 +278,7 @@ const SpectatorAlertGroupRow: React.FC<SpectatorAlertGroupRowProps> = ({
 
 export const SpectatorAlertsCard: React.FC<SpectatorAlertsCardProps> = ({
   groups,
+  use24Hour,
   devicePushSubscribed,
   notificationPermission,
   platform,
@@ -370,6 +406,7 @@ export const SpectatorAlertsCard: React.FC<SpectatorAlertsCardProps> = ({
           <SpectatorAlertGroupRow
             key={group.group_id}
             group={group}
+            use24Hour={use24Hour}
             disabled={toggleDisabled}
             isSaving={isSaving}
             onUpdateGroup={onUpdateGroup}

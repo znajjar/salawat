@@ -22,7 +22,9 @@ data class PlannedSpectatorAlert(
     val triggerAtMillis: Long,
     val minutesBeforeEnd: Int,
     val timezone: String,
-    val participants: List<SpectatorAlertTarget>
+    val participants: List<SpectatorAlertTarget>,
+    val usedBedtime: Boolean = false,
+    val ishaBedtimeLabel: String? = null
 )
 
 /**
@@ -55,10 +57,26 @@ fun planUpcomingSpectatorAlerts(
         val startMillis = parseSpectatorIsoMillis(item.windowStart) ?: continue
         val endMillis = parseSpectatorIsoMillis(item.windowEnd) ?: continue
         val clampedMins = clampReminderMinutes(item.minutesBeforeEnd)
-        val triggerMillis = computeReminderTriggerMillis(startMillis, endMillis, clampedMins) ?: continue
+        val resolvedTz = item.timezone.ifBlank { ZoneId.systemDefault().id }
+        val (triggerMillis, usedBedtime) = computeIshaAwareTriggerMillis(
+            prayer = item.prayer,
+            prayerDate = item.prayerDate,
+            windowStartMillis = startMillis,
+            windowEndMillis = endMillis,
+            timezone = resolvedTz,
+            minutesBeforeEnd = clampedMins,
+            ishaBedtimeEnabled = item.ishaBedtimeEnabled,
+            ishaBedtime = item.ishaBedtime
+        ) ?: continue
 
         if (endMillis - nowMillis < MIN_REMAINING_MILLIS_TO_NOTIFY) continue
         if (triggerMillis <= nowMillis) continue
+
+        val normalizedBedtime = if (usedBedtime) {
+            parseBedtimeHHMM(item.ishaBedtime)?.let { formatBedtimeHHMM(it.first, it.second) }
+        } else {
+            null
+        }
 
         planned.add(
             PlannedSpectatorAlert(
@@ -76,8 +94,10 @@ fun planUpcomingSpectatorAlerts(
                 windowEndMillis = endMillis,
                 triggerAtMillis = triggerMillis,
                 minutesBeforeEnd = clampedMins,
-                timezone = item.timezone.ifBlank { ZoneId.systemDefault().id },
-                participants = item.participants
+                timezone = resolvedTz,
+                participants = item.participants,
+                usedBedtime = usedBedtime,
+                ishaBedtimeLabel = normalizedBedtime
             )
         )
     }
@@ -110,7 +130,8 @@ fun formatSpectatorAlertBody(
     windowEndMillis: Long,
     viewerTimezone: String = ZoneId.systemDefault().id,
     use24Hour: Boolean = true,
-    includeWindowRange: Boolean = true
+    includeWindowRange: Boolean = true,
+    ishaBedtime: String? = null
 ): String {
     val zone = try {
         ZoneId.of(viewerTimezone)
@@ -119,6 +140,22 @@ fun formatSpectatorAlertBody(
     }
     val endFormatted = formatEpochMillisTime(windowEndMillis, zone, use24Hour)
     val prefix = groupName.trim().takeIf { it.isNotEmpty() }
+    val bedtimeFormatted = ishaBedtime?.takeIf { it.isNotBlank() }?.let {
+        formatBedtimeLabel(it, use24Hour)
+    }
+    if (bedtimeFormatted != null) {
+        if (windowStartMillis <= 0L || windowEndMillis <= windowStartMillis) {
+            return listOfNotNull(prefix, "Bedtime $bedtimeFormatted", "Ends at $endFormatted")
+                .joinToString(" · ")
+        }
+        return if (includeWindowRange) {
+            val range = formatPrayerWindowRange(windowStartMillis, windowEndMillis, zone.id, use24Hour)
+            listOfNotNull(prefix, "Bedtime $bedtimeFormatted", range).joinToString(" · ")
+        } else {
+            listOfNotNull(prefix, "Bedtime $bedtimeFormatted", "Ends at $endFormatted")
+                .joinToString(" · ")
+        }
+    }
     if (windowStartMillis <= 0L || windowEndMillis <= windowStartMillis) {
         return if (prefix != null) "$prefix · Ends at $endFormatted" else "Ends at $endFormatted"
     }

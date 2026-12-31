@@ -23,6 +23,8 @@ object PrayerReminderScheduler {
     const val EXTRA_TIMEZONE = "extra_timezone"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_REMINDER_MINUTES = "extra_reminder_minutes"
+    const val EXTRA_ISHA_BEDTIME = "extra_isha_bedtime"
+    const val EXTRA_TRIGGER_AT_MILLIS = "extra_trigger_at_millis"
     const val EXTRA_IS_PROGRESS_UPDATE = "extra_is_progress_update"
     const val EXTRA_IS_TEST_PREVIEW = "extra_is_test_preview"
 
@@ -81,7 +83,9 @@ object PrayerReminderScheduler {
         windowEndMillis: Long,
         timezone: String,
         minutesBeforeEnd: Int,
-        triggerAtMillis: Long
+        triggerAtMillis: Long,
+        ishaBedtime: String? = null,
+        initialTriggerAtMillis: Long = 0L
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
@@ -92,6 +96,12 @@ object PrayerReminderScheduler {
             putExtra(EXTRA_TIMEZONE, timezone)
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(EXTRA_REMINDER_MINUTES, clampReminderMinutes(minutesBeforeEnd))
+            if (!ishaBedtime.isNullOrBlank()) {
+                putExtra(EXTRA_ISHA_BEDTIME, ishaBedtime)
+            }
+            if (initialTriggerAtMillis > 0L) {
+                putExtra(EXTRA_TRIGGER_AT_MILLIS, initialTriggerAtMillis)
+            }
             putExtra(EXTRA_IS_PROGRESS_UPDATE, true)
             putExtra(EXTRA_IS_TEST_PREVIEW, false)
         }
@@ -236,7 +246,9 @@ object PrayerReminderScheduler {
             upcoming = upcoming,
             minutesBeforeEnd = minutesBeforeEnd,
             nowMillis = nowMillis,
-            isPureSpectator = store.isPureSpectator
+            isPureSpectator = store.isPureSpectator,
+            ishaBedtimeEnabled = store.ishaBedtimeEnabled,
+            ishaBedtime = store.ishaBedtime
         )
 
         val exactAllowed = canScheduleExactAlarms(context)
@@ -251,6 +263,10 @@ object PrayerReminderScheduler {
                 putExtra(EXTRA_TIMEZONE, reminder.timezone)
                 putExtra(EXTRA_NOTIFICATION_ID, reminder.requestCode)
                 putExtra(EXTRA_REMINDER_MINUTES, minutesBeforeEnd)
+                putExtra(EXTRA_TRIGGER_AT_MILLIS, reminder.triggerAtMillis)
+                if (reminder.usedBedtime && !reminder.bedtimeLabel.isNullOrBlank()) {
+                    putExtra(EXTRA_ISHA_BEDTIME, reminder.bedtimeLabel)
+                }
                 putExtra(EXTRA_IS_PROGRESS_UPDATE, false)
             }
             val pi = buildReminderPendingIntent(

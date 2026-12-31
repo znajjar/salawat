@@ -13,6 +13,12 @@ import {
   resolveTimeFormat,
 } from './lib/prayerTime';
 import {
+  formatBedtimeLabel,
+  formatPersonalIshaBedtimeCopy,
+  formatSpectatorIshaBedtimeBody,
+  isValidBedtimeHHMM,
+} from './lib/reminders';
+import {
   loadSwAuthContext,
   loadSwTimeFormatMode,
   saveSwAuthContext,
@@ -162,6 +168,7 @@ interface PushPayload {
   group_name?: string;
   participants?: string[];
   remaining_minutes?: number;
+  isha_bedtime?: string;
 }
 
 const KIND_SPECTATOR_ALERT = 'spectator_alert';
@@ -461,7 +468,7 @@ self.addEventListener('push', (event) => {
   }
 
   const isSpectatorAlert = payload.kind === KIND_SPECTATOR_ALERT;
-  const title =
+  const fallbackTitle =
     payload.title?.trim() ||
     (isSpectatorAlert ? 'Participant Prayer Alert' : 'Salawat Prayer Reminder');
   const fallbackBody =
@@ -479,31 +486,68 @@ self.addEventListener('push', (event) => {
       ? buildSpectatorTargetUrl('/?tab=leaderboard', groupId)
       : '/?tab=today');
   const hasPersonalPrayerActions = !isSpectatorAlert && Boolean(payload.prayer && payload.prayer_date);
+  const rawBedtime = payload.isha_bedtime?.trim() || null;
+  const hasValidBedtime = Boolean(rawBedtime && isValidBedtimeHHMM(rawBedtime));
 
   event.waitUntil(
     (async () => {
+      let title = fallbackTitle;
       let body = fallbackBody;
-      if (isSpectatorAlert && payload.prayer && payload.window_end) {
+      if (isSpectatorAlert && payload.window_end && (hasValidBedtime || payload.prayer)) {
         try {
           const mode = await loadSwTimeFormatMode();
           const use24Hour = resolveTimeFormat(mode, getSystemPrefers24Hour()) === '24h';
-          const prayerLabel = PRAYER_LABELS[payload.prayer.toLowerCase()] || 'Prayer';
           const viewerTz = getViewerTimezone(payload.timezone);
-          const endFormatted = formatTimeInTimezone(payload.window_end, viewerTz, use24Hour);
-          if (endFormatted && endFormatted !== payload.window_end) {
-            const endMs = Date.parse(payload.window_end);
-            const liveMins = Number.isNaN(endMs)
-              ? null
-              : Math.max(1, Math.ceil((endMs - Date.now()) / 60_000));
-            const mins =
-              typeof payload.remaining_minutes === 'number' && payload.remaining_minutes > 0
-                ? payload.remaining_minutes
-                : liveMins ?? 1;
-            const prefix = payload.group_name?.trim() ? `${payload.group_name.trim()} · ` : '';
-            body = `${prefix}${prayerLabel} ends in ${mins} min (at ${endFormatted}).`;
+          if (hasValidBedtime && rawBedtime) {
+            const bedtimeBody = formatSpectatorIshaBedtimeBody({
+              bedtimeHHMM: rawBedtime,
+              windowEndIso: payload.window_end,
+              timezone: viewerTz,
+              use24Hour,
+              groupName: payload.group_name,
+            });
+            if (bedtimeBody) {
+              body = bedtimeBody;
+            }
+          } else if (payload.prayer) {
+            const prayerLabel = PRAYER_LABELS[payload.prayer.toLowerCase()] || 'Prayer';
+            const endFormatted = formatTimeInTimezone(payload.window_end, viewerTz, use24Hour);
+            if (endFormatted && endFormatted !== payload.window_end) {
+              const endMs = Date.parse(payload.window_end);
+              const liveMins = Number.isNaN(endMs)
+                ? null
+                : Math.max(1, Math.ceil((endMs - Date.now()) / 60_000));
+              const mins =
+                typeof payload.remaining_minutes === 'number' && payload.remaining_minutes > 0
+                  ? payload.remaining_minutes
+                  : liveMins ?? 1;
+              const prefix = payload.group_name?.trim() ? `${payload.group_name.trim()} · ` : '';
+              body = `${prefix}${prayerLabel} ends in ${mins} min (at ${endFormatted}).`;
+            }
           }
         } catch {
           // Keep server-rendered fallback body
+        }
+      } else if (!isSpectatorAlert && hasValidBedtime && rawBedtime) {
+        try {
+          const mode = await loadSwTimeFormatMode();
+          const use24Hour = resolveTimeFormat(mode, getSystemPrefers24Hour()) === '24h';
+          const bedtimeFormatted = formatBedtimeLabel(rawBedtime, use24Hour);
+          title = `Isha before bedtime (${bedtimeFormatted})`;
+          if (payload.window_end && payload.timezone) {
+            const bedtimeCopy = formatPersonalIshaBedtimeCopy({
+              bedtimeHHMM: rawBedtime,
+              windowEndIso: payload.window_end,
+              timezone: payload.timezone,
+              use24Hour,
+            });
+            if (bedtimeCopy) {
+              title = bedtimeCopy.title;
+              body = bedtimeCopy.body;
+            }
+          }
+        } catch {
+          // Keep server-rendered fallback title & body
         }
       } else if (!isSpectatorAlert && payload.prayer && payload.window_end && payload.timezone) {
         try {

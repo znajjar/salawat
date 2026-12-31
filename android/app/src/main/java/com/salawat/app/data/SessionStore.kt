@@ -8,6 +8,9 @@ import com.salawat.app.auth.AuthTokens
 import com.salawat.app.auth.PendingPkceAuth
 import com.salawat.app.auth.decodeScopedCachedAuthConfig
 import com.salawat.app.auth.normalizeServerUrl
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME_ENABLED
+import com.salawat.app.notifications.normalizeBedtimeHHMM
 
 class SessionStore(context: Context) : AuthTokenStore {
     private val prefs = context.getSharedPreferences("salawat_prefs", Context.MODE_PRIVATE)
@@ -177,6 +180,18 @@ class SessionStore(context: Context) : AuthTokenStore {
             prefs.edit().putInt(KEY_REMINDER_MINUTES, value.coerceIn(1, 120)).apply()
         }
 
+    var ishaBedtimeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ISHA_BEDTIME_ENABLED, DEFAULT_ISHA_BEDTIME_ENABLED)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ISHA_BEDTIME_ENABLED, value).apply()
+        }
+
+    var ishaBedtime: String
+        get() = normalizeBedtimeHHMM(prefs.getString(KEY_ISHA_BEDTIME, DEFAULT_ISHA_BEDTIME))
+        set(value) {
+            prefs.edit().putString(KEY_ISHA_BEDTIME, normalizeBedtimeHHMM(value)).apply()
+        }
+
     var cachedUpcomingScheduleJson: String?
         get() = prefs.getString(KEY_CACHED_UPCOMING_SCHEDULE, null)
         set(value) {
@@ -300,6 +315,8 @@ class SessionStore(context: Context) : AuthTokenStore {
         private const val KEY_TIME_FORMAT_MODE = "time_format_mode"
         private const val KEY_REMINDERS_ENABLED = "reminders_enabled"
         private const val KEY_REMINDER_MINUTES = "reminder_minutes_before_end"
+        private const val KEY_ISHA_BEDTIME_ENABLED = "isha_bedtime_enabled"
+        private const val KEY_ISHA_BEDTIME = "isha_bedtime"
         private const val KEY_CACHED_UPCOMING_SCHEDULE = "cached_upcoming_schedule_json"
         private const val KEY_SCHEDULED_ALARM_CODES = "scheduled_alarm_codes"
         private const val KEY_ACTIVE_PROGRESS_ALARM_CODES = "active_progress_alarm_codes"

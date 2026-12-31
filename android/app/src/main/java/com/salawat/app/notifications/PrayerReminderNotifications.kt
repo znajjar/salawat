@@ -113,7 +113,8 @@ object PrayerReminderNotifications {
         minutesBeforeEnd: Int = DEFAULT_REMINDER_MINUTES,
         nowMillis: Long = System.currentTimeMillis(),
         use24Hour: Boolean = true,
-        isProgressUpdate: Boolean = false
+        isProgressUpdate: Boolean = false,
+        customTriggerMillis: Long? = null
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
         ensureChannel(context)
@@ -161,7 +162,8 @@ object PrayerReminderNotifications {
             windowStartMillis = windowStartMillis,
             windowEndMillis = windowEndMillis,
             nowMillis = nowMillis,
-            minutesBeforeEnd = minutesBeforeEnd
+            minutesBeforeEnd = minutesBeforeEnd,
+            customTriggerMillis = customTriggerMillis
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)

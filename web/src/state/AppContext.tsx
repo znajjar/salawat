@@ -46,6 +46,8 @@ import {
 } from '../lib/prayerTime';
 import { getApiBaseUrl } from '../lib/runtimeConfig';
 import {
+  DEFAULT_ISHA_BEDTIME,
+  DEFAULT_ISHA_BEDTIME_ENABLED,
   NOTIFICATION_ACTION_EARLIER_TIME,
   NOTIFICATION_ACTION_PRAYED_NOW,
   buildSpectatorAlertUrl,
@@ -53,9 +55,12 @@ import {
   dismissLoggedPrayerReminderNotifications,
   dismissPrayerReminderNotification,
   findDueForegroundReminders,
+  formatBedtimeLabel,
   getBrowserNotificationPermission,
   getCurrentPushSubscription,
   getNotificationCapabilities,
+  isValidBedtimeHHMM,
+  normalizeBedtimeHHMM,
   parsePrayerNameParam,
   parseReminderNotificationQuery,
   requestBrowserNotificationPermission,
@@ -76,6 +81,8 @@ import {
   getActiveGroupId,
   getAuthSsoBound,
   getAuthToken,
+  getCachedIshaBedtime,
+  getCachedIshaBedtimeEnabled,
   getCachedReminderMinutes,
   getDeviceRemindersEnabled,
   getForegroundNotifiedKeys,
@@ -90,6 +97,8 @@ import {
   setAuthRefreshToken,
   setAuthToken,
   setAutoSsoSuppressed,
+  setCachedIshaBedtime,
+  setCachedIshaBedtimeEnabled,
   setCachedReminderMinutes,
   setDeviceRemindersEnabled,
   setPendingInviteCode as storePendingInviteCode,
@@ -123,6 +132,7 @@ import {
   type TimeFormatMode,
   type UpdateGroupRequest,
   type UpdateMyLocationRequest,
+  type UpdateReminderSettingsRequest,
   type UpdateSpectatorGroupAlertRequest,
   type UserDto,
   type UserLocationDto,
@@ -182,6 +192,8 @@ export interface AppContextValue {
   pendingTimePickerRequest: PendingTimePickerRequest | null;
   remindersEnabled: boolean;
   reminderMinutesBeforeEnd: number;
+  ishaBedtimeEnabled: boolean;
+  ishaBedtime: string;
   devicePushSubscribed: boolean;
   notificationPermission: BrowserNotificationPermission;
   savingReminders: boolean;
@@ -264,6 +276,7 @@ export interface AppContextValue {
   saveDisplayName: (displayName: string) => Promise<boolean>;
   toggleReminders: (enabled: boolean) => Promise<boolean>;
   updateReminderMinutes: (minutes: number) => Promise<boolean>;
+  updateIshaBedtime: (opts: { enabled?: boolean; bedtime?: string }) => Promise<boolean>;
   sendTestReminder: () => Promise<boolean>;
   refreshSpectatorAlertSettings: () => Promise<void>;
   updateSpectatorGroupAlert: (
@@ -404,6 +417,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [reminderMinutesBeforeEnd, setReminderMinutesBeforeEnd] = useState<number>(() =>
     getCachedReminderMinutes()
   );
+  const [ishaBedtimeEnabled, setIshaBedtimeEnabled] = useState<boolean>(() =>
+    getCachedIshaBedtimeEnabled()
+  );
+  const [ishaBedtime, setIshaBedtime] = useState<string>(() => getCachedIshaBedtime());
   const [devicePushSubscribed, setDevicePushSubscribed] = useState<boolean>(false);
   const [notificationPermission, setNotificationPermission] =
     useState<BrowserNotificationPermission>(() => getBrowserNotificationPermission());
@@ -498,6 +515,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPendingTimePickerRequest(null);
     setHasOptedIntoTracking(false);
     setRemindersEnabled(false);
+    setIshaBedtimeEnabled(DEFAULT_ISHA_BEDTIME_ENABLED);
+    setIshaBedtime(DEFAULT_ISHA_BEDTIME);
     setDevicePushSubscribed(false);
     setSpectatorAlertGroups([]);
   }, []);
@@ -2253,6 +2272,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const clamped = clampReminderMinutes(serverSettings.minutes_before_end);
           setReminderMinutesBeforeEnd(clamped);
           setCachedReminderMinutes(clamped);
+          const nextBedtimeEnabled =
+            typeof serverSettings.isha_bedtime_enabled === 'boolean'
+              ? serverSettings.isha_bedtime_enabled
+              : DEFAULT_ISHA_BEDTIME_ENABLED;
+          const nextBedtime = normalizeBedtimeHHMM(serverSettings.isha_bedtime);
+          setIshaBedtimeEnabled(nextBedtimeEnabled);
+          setCachedIshaBedtimeEnabled(nextBedtimeEnabled);
+          setIshaBedtime(nextBedtime);
+          setCachedIshaBedtime(nextBedtime);
         } catch {
           // Offline or transient error: keep locally cached value
         }
@@ -2457,7 +2485,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reminderMinutesBeforeEnd,
         Date.now(),
         notifiedSet,
-        resolvedTimeFormat === '24h'
+        resolvedTimeFormat === '24h',
+        ishaBedtimeEnabled,
+        ishaBedtime
       );
       for (const item of due) {
         markForegroundNotifiedKey(item.key);
@@ -2475,6 +2505,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     currentUser,
     devicePushSubscribed,
     isPureSpectator,
+    ishaBedtime,
+    ishaBedtimeEnabled,
     notificationPermission,
     reminderMinutesBeforeEnd,
     remindersEnabled,
@@ -2559,6 +2591,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const clamped = clampReminderMinutes(saved.minutes_before_end);
         setReminderMinutesBeforeEnd(clamped);
         setCachedReminderMinutes(clamped);
+        const nextBedtimeEnabled =
+          typeof saved.isha_bedtime_enabled === 'boolean'
+            ? saved.isha_bedtime_enabled
+            : DEFAULT_ISHA_BEDTIME_ENABLED;
+        const nextBedtime = normalizeBedtimeHHMM(saved.isha_bedtime);
+        setIshaBedtimeEnabled(nextBedtimeEnabled);
+        setCachedIshaBedtimeEnabled(nextBedtimeEnabled);
+        setIshaBedtime(nextBedtime);
+        setCachedIshaBedtime(nextBedtime);
         setDevicePushSubscribed(subscribedPush);
         setRemindersEnabled(true);
         setDeviceRemindersEnabled(true);
@@ -2595,6 +2636,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const clamped = clampReminderMinutes(updated.minutes_before_end);
         setReminderMinutesBeforeEnd(clamped);
         setCachedReminderMinutes(clamped);
+        const nextBedtimeEnabled =
+          typeof updated.isha_bedtime_enabled === 'boolean'
+            ? updated.isha_bedtime_enabled
+            : DEFAULT_ISHA_BEDTIME_ENABLED;
+        const nextBedtime = normalizeBedtimeHHMM(updated.isha_bedtime);
+        setIshaBedtimeEnabled(nextBedtimeEnabled);
+        setCachedIshaBedtimeEnabled(nextBedtimeEnabled);
+        setIshaBedtime(nextBedtime);
+        setCachedIshaBedtime(nextBedtime);
         showToast(`Reminder timing set to ${clamped} min before prayer ends`);
         return true;
       } catch (err) {
@@ -2608,6 +2658,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [api, showToast]
+  );
+
+  const updateIshaBedtime = useCallback(
+    async (opts: { enabled?: boolean; bedtime?: string }): Promise<boolean> => {
+      const payload: UpdateReminderSettingsRequest = {};
+      if (opts.enabled !== undefined) {
+        payload.isha_bedtime_enabled = opts.enabled;
+      }
+      if (opts.bedtime !== undefined) {
+        const trimmed = opts.bedtime.trim();
+        if (!isValidBedtimeHHMM(trimmed)) {
+          showToast('Please enter a valid bedtime (HH:MM).', 'error');
+          return false;
+        }
+        payload.isha_bedtime = trimmed;
+      }
+      if (payload.isha_bedtime_enabled === undefined && payload.isha_bedtime === undefined) {
+        return true;
+      }
+
+      setSavingReminders(true);
+      try {
+        const updated = await api.updateReminderSettings(payload);
+        const nextEnabled =
+          typeof updated.isha_bedtime_enabled === 'boolean'
+            ? updated.isha_bedtime_enabled
+            : DEFAULT_ISHA_BEDTIME_ENABLED;
+        const nextBedtime = normalizeBedtimeHHMM(updated.isha_bedtime);
+        setIshaBedtimeEnabled(nextEnabled);
+        setCachedIshaBedtimeEnabled(nextEnabled);
+        setIshaBedtime(nextBedtime);
+        setCachedIshaBedtime(nextBedtime);
+
+        const label = formatBedtimeLabel(nextBedtime, resolvedTimeFormat === '24h');
+        if (opts.enabled === false) {
+          showToast('Isha bedtime turned off — alerts will follow Fajr');
+        } else if (opts.enabled === true && opts.bedtime === undefined) {
+          showToast(`Isha bedtime enabled (${label})`);
+        } else if (opts.bedtime !== undefined) {
+          showToast(`Isha bedtime set to ${label}`);
+        }
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to save Isha bedtime',
+          'error'
+        );
+        return false;
+      } finally {
+        setSavingReminders(false);
+      }
+    },
+    [api, resolvedTimeFormat, showToast]
   );
 
   const sendTestReminder = useCallback(async (): Promise<boolean> => {
@@ -2658,12 +2761,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return false;
         }
       }
+      let requestPayload: UpdateSpectatorGroupAlertRequest = payload;
+      if (payload.isha_bedtime !== undefined) {
+        const trimmedBedtime = payload.isha_bedtime.trim();
+        if (!isValidBedtimeHHMM(trimmedBedtime)) {
+          showToast('Please enter a valid bedtime (HH:MM).', 'error');
+          return false;
+        }
+        requestPayload = { ...payload, isha_bedtime: trimmedBedtime };
+      }
 
       setSavingSpectatorAlerts(true);
       try {
         let subscribedPush = devicePushSubscribed;
 
-        if (payload.enabled === true) {
+        if (requestPayload.enabled === true) {
           const caps = getNotificationCapabilities(platform);
           if (caps.needsIOSHomeScreenInstall) {
             showToast(
@@ -2716,7 +2828,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
-        const updated = await api.updateSpectatorGroupAlert(groupId, payload);
+        const updated = await api.updateSpectatorGroupAlert(groupId, requestPayload);
         const nextGroups = spectatorAlertGroupsRef.current.some(
           (g) => g.group_id === updated.group_id
         )
@@ -2727,7 +2839,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         spectatorAlertGroupsRef.current = nextGroups;
         setSpectatorAlertGroups(nextGroups);
 
-        if (payload.enabled === false) {
+        if (requestPayload.enabled === false) {
           const anyStillEnabled = nextGroups.some((g) => g.enabled);
           if (!anyStillEnabled && !remindersEnabledRef.current) {
             const oldEndpoint = await unsubscribeBrowserPush();
@@ -2737,17 +2849,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
           }
           showToast(`Participant alerts turned off for ${updated.group_name}`);
-        } else if (payload.enabled === true) {
+        } else if (requestPayload.enabled === true) {
           showToast(
             subscribedPush
               ? `Participant alerts enabled for ${updated.group_name} (${updated.minutes_before_end} min before end)`
               : `Participant alerts saved for ${updated.group_name}`
           );
-        } else if (payload.minutes_before_end !== undefined) {
+        } else if (requestPayload.minutes_before_end !== undefined) {
           showToast(
             `${updated.group_name} alerts set to ${updated.minutes_before_end} min before prayer ends`
           );
-        } else if (payload.muted_participant_ids !== undefined) {
+        } else if (requestPayload.isha_bedtime_enabled === false) {
+          showToast(`Isha bedtime turned off for ${updated.group_name}`);
+        } else if (
+          requestPayload.isha_bedtime_enabled === true &&
+          requestPayload.isha_bedtime === undefined
+        ) {
+          const label = formatBedtimeLabel(
+            normalizeBedtimeHHMM(updated.isha_bedtime),
+            resolvedTimeFormat === '24h'
+          );
+          showToast(`Isha bedtime enabled for ${updated.group_name} (${label})`);
+        } else if (requestPayload.isha_bedtime !== undefined) {
+          const label = formatBedtimeLabel(
+            normalizeBedtimeHHMM(updated.isha_bedtime),
+            resolvedTimeFormat === '24h'
+          );
+          showToast(`${updated.group_name} Isha bedtime set to ${label}`);
+        } else if (requestPayload.muted_participant_ids !== undefined) {
           const watchedCount = updated.participants.filter((p) => p.watched).length;
           showToast(
             watchedCount === updated.participants.length
@@ -2767,7 +2896,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSavingSpectatorAlerts(false);
       }
     },
-    [api, devicePushSubscribed, platform, serverConfig?.vapid_public_key, showToast]
+    [
+      api,
+      devicePushSubscribed,
+      platform,
+      resolvedTimeFormat,
+      serverConfig?.vapid_public_key,
+      showToast,
+    ]
   );
 
   const sendTestSpectatorAlert = useCallback(
@@ -2894,6 +3030,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingTimePickerRequest,
       remindersEnabled,
       reminderMinutesBeforeEnd,
+      ishaBedtimeEnabled,
+      ishaBedtime,
       devicePushSubscribed,
       notificationPermission,
       savingReminders,
@@ -2966,6 +3104,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveDisplayName,
       toggleReminders,
       updateReminderMinutes,
+      updateIshaBedtime,
       sendTestReminder,
       refreshSpectatorAlertSettings,
       updateSpectatorGroupAlert,
@@ -3007,6 +3146,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isOfflineData,
       isOnline,
       isPureSpectator,
+      ishaBedtime,
+      ishaBedtimeEnabled,
       joinInviteInput,
       jumpLeaderboardToLatest,
       kickMember,
@@ -3075,6 +3216,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toast,
       toggleReminders,
       triggerInstallApp,
+      updateIshaBedtime,
       updateMemberRole,
       updateReminderMinutes,
       updateSpectatorGroupAlert,

@@ -63,6 +63,8 @@ pub struct PushNotificationPayload {
     pub participants: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remaining_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isha_bedtime: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -533,6 +535,7 @@ mod tests {
             group_name: None,
             participants: None,
             remaining_minutes: None,
+            isha_bedtime: None,
         };
         let raw = serde_json::to_vec(&payload).unwrap();
 

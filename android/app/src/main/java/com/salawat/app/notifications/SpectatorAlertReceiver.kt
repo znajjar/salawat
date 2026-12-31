@@ -47,6 +47,12 @@ class SpectatorAlertReceiver : BroadcastReceiver() {
             SpectatorAlertScheduler.EXTRA_MINUTES_BEFORE_END,
             DEFAULT_REMINDER_MINUTES
         )
+        val ishaBedtime = intent.getStringExtra(SpectatorAlertScheduler.EXTRA_ISHA_BEDTIME)
+            ?.takeIf { it.isNotBlank() }
+        val customTriggerMillis = intent.getLongExtra(
+            SpectatorAlertScheduler.EXTRA_TRIGGER_AT_MILLIS,
+            0L
+        ).takeIf { it > 0L }
         val participantNames = intent.getStringArrayListExtra(
             SpectatorAlertScheduler.EXTRA_PARTICIPANT_NAMES
         )?.toList() ?: emptyList()
@@ -99,6 +105,8 @@ class SpectatorAlertReceiver : BroadcastReceiver() {
                 windowStartMillis = windowStartMillis,
                 windowEndMillis = windowEndMillis,
                 minutesBeforeEnd = minutesBeforeEnd,
+                ishaBedtime = ishaBedtime,
+                customTriggerMillis = customTriggerMillis,
                 nowMillis = nowMillis
             )
             return
@@ -121,7 +129,9 @@ class SpectatorAlertReceiver : BroadcastReceiver() {
             participantIds = participantIds,
             windowStartMillis = windowStartMillis,
             windowEndMillis = windowEndMillis,
-            minutesBeforeEnd = minutesBeforeEnd
+            minutesBeforeEnd = minutesBeforeEnd,
+            ishaBedtime = ishaBedtime,
+            triggerAtMillis = customTriggerMillis ?: 0L
         )
     }
 
@@ -137,6 +147,8 @@ class SpectatorAlertReceiver : BroadcastReceiver() {
         windowStartMillis: Long,
         windowEndMillis: Long,
         minutesBeforeEnd: Int,
+        ishaBedtime: String?,
+        customTriggerMillis: Long?,
         nowMillis: Long
     ) {
         if (!PrayerReminderNotifications.isNotificationActive(appContext, notificationId)) {
@@ -158,7 +170,9 @@ class SpectatorAlertReceiver : BroadcastReceiver() {
             viewerTimezone = ZoneId.systemDefault().id,
             nowMillis = nowMillis,
             use24Hour = use24Hour,
-            isProgressUpdate = true
+            isProgressUpdate = true,
+            ishaBedtime = ishaBedtime,
+            customTriggerMillis = customTriggerMillis
         )
 
         val nextDelay = if (shown) {
@@ -178,7 +192,9 @@ class SpectatorAlertReceiver : BroadcastReceiver() {
                 windowStartMillis = windowStartMillis,
                 windowEndMillis = windowEndMillis,
                 minutesBeforeEnd = minutesBeforeEnd,
-                triggerAtMillis = nowMillis + nextDelay
+                triggerAtMillis = nowMillis + nextDelay,
+                ishaBedtime = ishaBedtime,
+                initialTriggerAtMillis = customTriggerMillis ?: 0L
             )
         } else {
             SpectatorAlertScheduler.cancelProgressUpdate(appContext, notificationId)

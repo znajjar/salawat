@@ -53,18 +53,22 @@ import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.PrayerReminderNotifications
 import com.salawat.app.notifications.PrayerReminderScheduler
 import com.salawat.app.notifications.REMINDER_PRESET_MINUTES
+import com.salawat.app.notifications.formatBedtimeLabel
 import com.salawat.app.ui.theme.LocalSalawatExtendedColors
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpectatorAlertsCard(
     groups: List<SpectatorAlertGroup>,
+    use24Hour: Boolean = true,
     isSaving: Boolean,
     onUpdateGroup: (
         groupId: String,
         enabled: Boolean?,
         minutesBeforeEnd: Int?,
-        mutedParticipantIds: List<String>?
+        mutedParticipantIds: List<String>?,
+        ishaBedtimeEnabled: Boolean?,
+        ishaBedtime: String?
     ) -> Unit,
     onSendTestAlert: (groupId: String?) -> Unit,
     modifier: Modifier = Modifier
@@ -110,7 +114,7 @@ fun SpectatorAlertsCard(
         if (hasNotificationPermission) {
             permissionDeniedOnce = false
             if (pendingGroup != null) {
-                onUpdateGroup(pendingGroup, true, null, null)
+                onUpdateGroup(pendingGroup, true, null, null, null, null)
             }
         } else {
             permissionDeniedOnce = true
@@ -210,17 +214,18 @@ fun SpectatorAlertsCard(
             groups.forEach { group ->
                 SpectatorAlertGroupItem(
                     group = group,
+                    use24Hour = use24Hour,
                     hasNotificationPermission = hasNotificationPermission,
                     isSaving = isSaving,
                     onToggleEnabled = { wantEnable ->
                         if (!wantEnable) {
-                            onUpdateGroup(group.groupId, false, null, null)
+                            onUpdateGroup(group.groupId, false, null, null, null, null)
                             return@SpectatorAlertGroupItem
                         }
                         if (PrayerReminderNotifications.hasNotificationPermission(context)) {
                             hasNotificationPermission = true
                             permissionDeniedOnce = false
-                            onUpdateGroup(group.groupId, true, null, null)
+                            onUpdateGroup(group.groupId, true, null, null, null, null)
                         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             pendingEnableGroupId = group.groupId
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -229,10 +234,13 @@ fun SpectatorAlertsCard(
                         }
                     },
                     onChangeMinutes = { mins ->
-                        onUpdateGroup(group.groupId, null, mins, null)
+                        onUpdateGroup(group.groupId, null, mins, null, null, null)
                     },
                     onUpdateMutedIds = { mutedIds ->
-                        onUpdateGroup(group.groupId, null, null, mutedIds)
+                        onUpdateGroup(group.groupId, null, null, mutedIds, null, null)
+                    },
+                    onIshaBedtimeChanged = { bedtimeEnabled, bedtime ->
+                        onUpdateGroup(group.groupId, null, null, null, bedtimeEnabled, bedtime)
                     }
                 )
             }
@@ -254,11 +262,13 @@ fun SpectatorAlertsCard(
 @Composable
 private fun SpectatorAlertGroupItem(
     group: SpectatorAlertGroup,
+    use24Hour: Boolean,
     hasNotificationPermission: Boolean,
     isSaving: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onChangeMinutes: (Int) -> Unit,
-    onUpdateMutedIds: (List<String>) -> Unit
+    onUpdateMutedIds: (List<String>) -> Unit,
+    onIshaBedtimeChanged: (enabled: Boolean?, bedtime: String?) -> Unit
 ) {
     val extended = LocalSalawatExtendedColors.current
     var customText by remember(group.groupId, group.minutesBeforeEnd) {
@@ -310,9 +320,14 @@ private fun SpectatorAlertGroupItem(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val bedtimeTag = if (group.ishaBedtimeEnabled) {
+                        " · Isha ${formatBedtimeLabel(group.ishaBedtime, use24Hour)}"
+                    } else {
+                        ""
+                    }
                     Text(
                         text = if (group.enabled) {
-                            "${group.minutesBeforeEnd} min before end · $participantSummary"
+                            "${group.minutesBeforeEnd} min before end$bedtimeTag · $participantSummary"
                         } else {
                             "Off · $totalCount ${if (totalCount == 1) "participant" else "participants"}"
                         },
@@ -398,6 +413,20 @@ private fun SpectatorAlertGroupItem(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
+
+                HorizontalDivider()
+
+                IshaBedtimeSection(
+                    bedtimeEnabled = group.ishaBedtimeEnabled,
+                    bedtimeHHMM = group.ishaBedtime,
+                    minutesBeforeEnd = group.minutesBeforeEnd,
+                    use24Hour = use24Hour,
+                    isSaving = isSaving,
+                    chipContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    alertNoun = "Isha alerts",
+                    onToggleEnabled = { nextEnabled -> onIshaBedtimeChanged(nextEnabled, null) },
+                    onSelectBedtime = { nextTime -> onIshaBedtimeChanged(null, nextTime) }
+                )
 
                 HorizontalDivider()
 

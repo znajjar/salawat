@@ -70,6 +70,8 @@ impl Db {
                     avatar_url TEXT,
                     reminder_enabled INTEGER NOT NULL DEFAULT 0,
                     reminder_minutes_before_end INTEGER NOT NULL DEFAULT 15,
+                    isha_bedtime_enabled INTEGER NOT NULL DEFAULT 1,
+                    isha_bedtime TEXT NOT NULL DEFAULT '22:00',
                     latitude REAL,
                     longitude REAL,
                     timezone TEXT,
@@ -171,6 +173,8 @@ impl Db {
                     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
                     enabled INTEGER NOT NULL DEFAULT 0,
                     minutes_before_end INTEGER NOT NULL DEFAULT 15,
+                    isha_bedtime_enabled INTEGER NOT NULL DEFAULT 1,
+                    isha_bedtime TEXT NOT NULL DEFAULT '22:00',
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (user_id, group_id)
                 );
@@ -236,6 +240,30 @@ impl Db {
                 "users",
                 "reminder_minutes_before_end",
                 "INTEGER NOT NULL DEFAULT 15",
+            )?;
+            Self::ensure_column(
+                conn,
+                "users",
+                "isha_bedtime_enabled",
+                "INTEGER NOT NULL DEFAULT 1",
+            )?;
+            Self::ensure_column(
+                conn,
+                "users",
+                "isha_bedtime",
+                "TEXT NOT NULL DEFAULT '22:00'",
+            )?;
+            Self::ensure_column(
+                conn,
+                "spectator_alert_settings",
+                "isha_bedtime_enabled",
+                "INTEGER NOT NULL DEFAULT 1",
+            )?;
+            Self::ensure_column(
+                conn,
+                "spectator_alert_settings",
+                "isha_bedtime",
+                "TEXT NOT NULL DEFAULT '22:00'",
             )?;
 
             // Backwards-compatible migration for external auth subject linking.

@@ -70,8 +70,49 @@ function getOffsetMsAtInstant(epochMs: number, zone: string): number {
 
 /**
  * Converts a wall-clock local time in `zone` to a UTC epoch timestamp (ms),
- * performing a two-pass offset lookup to stay accurate across DST transitions.
+ * staying accurate across DST fall-back overlaps (earliest occurrence) and
+ * spring-forward gaps (stepping forward past the gap, matching ZonedDateTime.of).
  */
+export function zonedLocalToUtcMs(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+  zone: string
+): number {
+  const tz = safeTimezone(zone);
+  const guessUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+  const offset1 = getOffsetMsAtInstant(guessUtc, tz);
+  const epoch1 = guessUtc - offset1;
+  const offset2 = getOffsetMsAtInstant(epoch1, tz);
+  const epoch2 = guessUtc - offset2;
+  if (offset2 === offset1) {
+    const offsetEarlier = getOffsetMsAtInstant(epoch1 - 3_600_000, tz);
+    if (offsetEarlier > offset1) {
+      const earlier = guessUtc - offsetEarlier;
+      const p = extractZonedParts(earlier, tz);
+      if (
+        p.year === year &&
+        p.month === month &&
+        p.day === day &&
+        p.hour === hour &&
+        p.minute === minute &&
+        p.second === second
+      ) {
+        return earlier;
+      }
+    }
+    return epoch2;
+  }
+  const offset3 = getOffsetMsAtInstant(epoch2, tz);
+  if (offset3 === offset2) {
+    return epoch2;
+  }
+  return Math.max(epoch1, epoch2);
+}
+
 function zonedWallClockToEpochMs(
   year: number,
   month: number,
@@ -81,11 +122,7 @@ function zonedWallClockToEpochMs(
   second: number,
   zone: string
 ): number {
-  const guessUtc = Date.UTC(year, month - 1, day, hour, minute, second);
-  const offset1 = getOffsetMsAtInstant(guessUtc, zone);
-  const epoch1 = guessUtc - offset1;
-  const offset2 = getOffsetMsAtInstant(epoch1, zone);
-  return guessUtc - offset2;
+  return zonedLocalToUtcMs(year, month, day, hour, minute, second, zone);
 }
 
 /**

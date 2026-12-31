@@ -22,6 +22,8 @@ object SpectatorAlertScheduler {
     const val EXTRA_WINDOW_START_MILLIS = "extra_spectator_window_start_millis"
     const val EXTRA_WINDOW_END_MILLIS = "extra_spectator_window_end_millis"
     const val EXTRA_MINUTES_BEFORE_END = "extra_spectator_minutes_before_end"
+    const val EXTRA_ISHA_BEDTIME = "extra_spectator_isha_bedtime"
+    const val EXTRA_TRIGGER_AT_MILLIS = "extra_spectator_trigger_at_millis"
     const val EXTRA_TIMEZONE = "extra_spectator_timezone"
     const val EXTRA_PARTICIPANT_IDS = "extra_spectator_participant_ids"
     const val EXTRA_PARTICIPANT_NAMES = "extra_spectator_participant_names"
@@ -78,7 +80,9 @@ object SpectatorAlertScheduler {
         windowStartMillis: Long,
         windowEndMillis: Long,
         minutesBeforeEnd: Int,
-        triggerAtMillis: Long
+        triggerAtMillis: Long,
+        ishaBedtime: String? = null,
+        initialTriggerAtMillis: Long = 0L
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(context, SpectatorAlertReceiver::class.java).apply {
@@ -90,6 +94,12 @@ object SpectatorAlertScheduler {
             putExtra(EXTRA_WINDOW_START_MILLIS, windowStartMillis)
             putExtra(EXTRA_WINDOW_END_MILLIS, windowEndMillis)
             putExtra(EXTRA_MINUTES_BEFORE_END, clampReminderMinutes(minutesBeforeEnd))
+            if (!ishaBedtime.isNullOrBlank()) {
+                putExtra(EXTRA_ISHA_BEDTIME, ishaBedtime)
+            }
+            if (initialTriggerAtMillis > 0L) {
+                putExtra(EXTRA_TRIGGER_AT_MILLIS, initialTriggerAtMillis)
+            }
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(EXTRA_IS_PROGRESS_UPDATE, true)
             putExtra(EXTRA_IS_TEST_PREVIEW, false)
@@ -254,6 +264,10 @@ object SpectatorAlertScheduler {
                 putExtra(EXTRA_WINDOW_START_MILLIS, alert.windowStartMillis)
                 putExtra(EXTRA_WINDOW_END_MILLIS, alert.windowEndMillis)
                 putExtra(EXTRA_MINUTES_BEFORE_END, alert.minutesBeforeEnd)
+                putExtra(EXTRA_TRIGGER_AT_MILLIS, alert.triggerAtMillis)
+                if (alert.usedBedtime && !alert.ishaBedtimeLabel.isNullOrBlank()) {
+                    putExtra(EXTRA_ISHA_BEDTIME, alert.ishaBedtimeLabel)
+                }
                 putExtra(EXTRA_TIMEZONE, alert.timezone)
                 putStringArrayListExtra(
                     EXTRA_PARTICIPANT_IDS,

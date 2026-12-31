@@ -47,6 +47,8 @@ import com.salawat.app.data.TimingStatus
 import com.salawat.app.data.User
 import com.salawat.app.data.UserLocation
 import com.salawat.app.data.UserStreakSummary
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME_ENABLED
 import com.salawat.app.notifications.MAX_REMINDER_MINUTES
 import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.PrayerReminderNotifications
@@ -54,6 +56,10 @@ import com.salawat.app.notifications.PrayerReminderScheduler
 import com.salawat.app.notifications.SpectatorAlertNotifications
 import com.salawat.app.notifications.SpectatorAlertScheduler
 import com.salawat.app.notifications.clampReminderMinutes
+import com.salawat.app.notifications.formatBedtimeHHMM
+import com.salawat.app.notifications.formatBedtimeLabel
+import com.salawat.app.notifications.normalizeBedtimeHHMM
+import com.salawat.app.notifications.parseBedtimeHHMM
 import com.salawat.app.ui.components.AppUpdateUiState
 import com.salawat.app.update.AppUpdateLogic
 import com.salawat.app.update.AppUpdater
@@ -221,6 +227,8 @@ data class SalawatUiState(
     val timeFormatMode: TimeFormatMode = TimeFormatMode.SYSTEM,
     val remindersEnabled: Boolean = false,
     val reminderMinutesBeforeEnd: Int = 15,
+    val ishaBedtimeEnabled: Boolean = DEFAULT_ISHA_BEDTIME_ENABLED,
+    val ishaBedtime: String = DEFAULT_ISHA_BEDTIME,
     val savingReminders: Boolean = false,
     val spectatorAlertGroups: List<SpectatorAlertGroup> = emptyList(),
     val savingSpectatorAlerts: Boolean = false,
@@ -266,7 +274,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             themeMode = store.themeMode,
             timeFormatMode = store.timeFormatMode,
             remindersEnabled = store.remindersEnabled,
-            reminderMinutesBeforeEnd = store.reminderMinutesBeforeEnd
+            reminderMinutesBeforeEnd = store.reminderMinutesBeforeEnd,
+            ishaBedtimeEnabled = store.ishaBedtimeEnabled,
+            ishaBedtime = store.ishaBedtime
         )
     )
     val uiState: StateFlow<SalawatUiState> = _uiState.asStateFlow()
@@ -419,10 +429,21 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                             baseUrl = _uiState.value.serverUrl,
                             token = token,
                             enabled = true,
-                            minutesBeforeEnd = minutes
+                            minutesBeforeEnd = minutes,
+                            ishaBedtimeEnabled = store.ishaBedtimeEnabled,
+                            ishaBedtime = store.ishaBedtime
                         )
+                        val syncedBedtime = normalizeBedtimeHHMM(synced.ishaBedtime)
                         store.reminderMinutesBeforeEnd = synced.minutesBeforeEnd
-                        _uiState.update { it.copy(reminderMinutesBeforeEnd = synced.minutesBeforeEnd) }
+                        store.ishaBedtimeEnabled = synced.ishaBedtimeEnabled
+                        store.ishaBedtime = syncedBedtime
+                        _uiState.update {
+                            it.copy(
+                                reminderMinutesBeforeEnd = synced.minutesBeforeEnd,
+                                ishaBedtimeEnabled = synced.ishaBedtimeEnabled,
+                                ishaBedtime = syncedBedtime
+                            )
+                        }
                     } catch (_: Exception) {
                         // Offline fallback: keep local preference and schedule from cache
                     }
@@ -476,8 +497,17 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         token = token,
                         minutesBeforeEnd = clamped
                     )
+                    val syncedBedtime = normalizeBedtimeHHMM(synced.ishaBedtime)
                     store.reminderMinutesBeforeEnd = synced.minutesBeforeEnd
-                    _uiState.update { it.copy(reminderMinutesBeforeEnd = synced.minutesBeforeEnd) }
+                    store.ishaBedtimeEnabled = synced.ishaBedtimeEnabled
+                    store.ishaBedtime = syncedBedtime
+                    _uiState.update {
+                        it.copy(
+                            reminderMinutesBeforeEnd = synced.minutesBeforeEnd,
+                            ishaBedtimeEnabled = synced.ishaBedtimeEnabled,
+                            ishaBedtime = syncedBedtime
+                        )
+                    }
                     if (store.remindersEnabled) {
                         PrayerReminderScheduler.rescheduleFromCache(appContext)
                     }
@@ -489,6 +519,90 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     savingReminders = false,
                     statusMessage = "Reminder timing set to $clamped min before prayer ends"
+                )
+            }
+        }
+    }
+
+    fun setIshaBedtime(
+        enabled: Boolean? = null,
+        bedtime: String? = null
+    ) {
+        val normalizedBedtime = if (bedtime != null) {
+            val parsed = parseBedtimeHHMM(bedtime)
+            if (parsed == null) {
+                _uiState.update {
+                    it.copy(errorMessage = "Please choose a valid bedtime (HH:MM)")
+                }
+                return
+            }
+            formatBedtimeHHMM(parsed.first, parsed.second)
+        } else {
+            null
+        }
+        if (enabled == null && normalizedBedtime == null) return
+
+        val appContext = getApplication<Application>()
+        val nextEnabled = enabled ?: store.ishaBedtimeEnabled
+        val nextBedtime = normalizedBedtime ?: store.ishaBedtime
+
+        store.ishaBedtimeEnabled = nextEnabled
+        store.ishaBedtime = nextBedtime
+        _uiState.update {
+            it.copy(
+                ishaBedtimeEnabled = nextEnabled,
+                ishaBedtime = nextBedtime,
+                savingReminders = true,
+                errorMessage = null
+            )
+        }
+
+        if (store.remindersEnabled) {
+            PrayerReminderScheduler.rescheduleFromCache(appContext)
+        }
+
+        viewModelScope.launch {
+            val token = store.authToken
+            if (!token.isNullOrBlank()) {
+                try {
+                    val synced = api.updateReminderSettings(
+                        baseUrl = _uiState.value.serverUrl,
+                        token = token,
+                        ishaBedtimeEnabled = enabled,
+                        ishaBedtime = normalizedBedtime
+                    )
+                    val syncedBedtime = normalizeBedtimeHHMM(synced.ishaBedtime)
+                    store.reminderMinutesBeforeEnd = synced.minutesBeforeEnd
+                    store.ishaBedtimeEnabled = synced.ishaBedtimeEnabled
+                    store.ishaBedtime = syncedBedtime
+                    _uiState.update {
+                        it.copy(
+                            reminderMinutesBeforeEnd = synced.minutesBeforeEnd,
+                            ishaBedtimeEnabled = synced.ishaBedtimeEnabled,
+                            ishaBedtime = syncedBedtime
+                        )
+                    }
+                    if (store.remindersEnabled) {
+                        PrayerReminderScheduler.rescheduleFromCache(appContext)
+                    }
+                } catch (_: Exception) {
+                    // Local alarm schedule is already updated even if offline
+                }
+            }
+
+            val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
+            val finalLabel = formatBedtimeLabel(store.ishaBedtime, use24Hour)
+            val leadMins = store.reminderMinutesBeforeEnd
+            val statusMsg = when {
+                enabled == false -> "Isha bedtime disabled (reminding $leadMins min before Fajr)"
+                enabled == true && normalizedBedtime == null -> "Isha bedtime enabled ($finalLabel)"
+                normalizedBedtime != null -> "Isha bedtime set to $finalLabel"
+                else -> "Isha bedtime updated"
+            }
+            _uiState.update {
+                it.copy(
+                    savingReminders = false,
+                    statusMessage = statusMsg
                 )
             }
         }
@@ -519,7 +633,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         groupId: String,
         enabled: Boolean? = null,
         minutesBeforeEnd: Int? = null,
-        mutedParticipantIds: List<String>? = null
+        mutedParticipantIds: List<String>? = null,
+        ishaBedtimeEnabled: Boolean? = null,
+        ishaBedtime: String? = null
     ) {
         if (minutesBeforeEnd != null && minutesBeforeEnd !in MIN_REMINDER_MINUTES..MAX_REMINDER_MINUTES) {
             _uiState.update {
@@ -528,6 +644,18 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             return
+        }
+        val normalizedBedtime = if (ishaBedtime != null) {
+            val parsed = parseBedtimeHHMM(ishaBedtime)
+            if (parsed == null) {
+                _uiState.update {
+                    it.copy(errorMessage = "Please choose a valid bedtime (HH:MM)")
+                }
+                return
+            }
+            formatBedtimeHHMM(parsed.first, parsed.second)
+        } else {
+            null
         }
         val token = store.authToken ?: return
         val appContext = getApplication<Application>()
@@ -540,7 +668,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     groupId = groupId,
                     enabled = enabled,
                     minutesBeforeEnd = minutesBeforeEnd,
-                    mutedParticipantIds = mutedParticipantIds
+                    mutedParticipantIds = mutedParticipantIds,
+                    ishaBedtimeEnabled = ishaBedtimeEnabled,
+                    ishaBedtime = normalizedBedtime
                 )
                 val updatedGroups = _uiState.value.spectatorAlertGroups.let { current ->
                     if (current.any { it.groupId == updated.groupId }) {
@@ -560,6 +690,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     BackgroundWorkCoordinator.cancelSpectatorAlertWork(appContext)
                 }
 
+                val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
+                val bedtimeLabel = formatBedtimeLabel(updated.ishaBedtime, use24Hour)
                 val statusMsg = when {
                     enabled == true ->
                         "Participant alerts enabled for ${updated.groupName} (${updated.minutesBeforeEnd} min before end)"
@@ -567,6 +699,12 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                         "Participant alerts turned off for ${updated.groupName}"
                     minutesBeforeEnd != null ->
                         "${updated.groupName} alerts set to ${updated.minutesBeforeEnd} min before prayer ends"
+                    ishaBedtimeEnabled == false ->
+                        "Isha bedtime disabled for ${updated.groupName} (alerting before Fajr)"
+                    ishaBedtimeEnabled == true && normalizedBedtime == null ->
+                        "Isha bedtime enabled for ${updated.groupName} ($bedtimeLabel)"
+                    normalizedBedtime != null ->
+                        "${updated.groupName} Isha bedtime set to $bedtimeLabel"
                     mutedParticipantIds != null -> {
                         val watchedCount = updated.participants.count { it.watched }
                         if (watchedCount == updated.participants.size) {
@@ -949,8 +1087,17 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val remote = api.getReminderSettings(_uiState.value.serverUrl, token)
                 val clamped = clampReminderMinutes(remote.minutesBeforeEnd)
+                val normalizedBedtime = normalizeBedtimeHHMM(remote.ishaBedtime)
                 store.reminderMinutesBeforeEnd = clamped
-                _uiState.update { it.copy(reminderMinutesBeforeEnd = clamped) }
+                store.ishaBedtimeEnabled = remote.ishaBedtimeEnabled
+                store.ishaBedtime = normalizedBedtime
+                _uiState.update {
+                    it.copy(
+                        reminderMinutesBeforeEnd = clamped,
+                        ishaBedtimeEnabled = remote.ishaBedtimeEnabled,
+                        ishaBedtime = normalizedBedtime
+                    )
+                }
                 if (store.remindersEnabled) {
                     PrayerReminderScheduler.rescheduleFromCache(getApplication())
                 }
@@ -1351,7 +1498,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 themeMode = state.themeMode,
                 timeFormatMode = state.timeFormatMode,
                 remindersEnabled = state.remindersEnabled,
-                reminderMinutesBeforeEnd = state.reminderMinutesBeforeEnd
+                reminderMinutesBeforeEnd = state.reminderMinutesBeforeEnd,
+                ishaBedtimeEnabled = state.ishaBedtimeEnabled,
+                ishaBedtime = state.ishaBedtime
             )
         }
         PrayerRowWidgetUpdater.updateAll(appContext)
@@ -1802,7 +1951,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 themeMode = it.themeMode,
                 timeFormatMode = it.timeFormatMode,
                 remindersEnabled = it.remindersEnabled,
-                reminderMinutesBeforeEnd = it.reminderMinutesBeforeEnd
+                reminderMinutesBeforeEnd = it.reminderMinutesBeforeEnd,
+                ishaBedtimeEnabled = it.ishaBedtimeEnabled,
+                ishaBedtime = it.ishaBedtime
             )
         }
         viewModelScope.launch {

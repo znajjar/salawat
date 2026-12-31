@@ -8287,3 +8287,367 @@ async fn spectator_prayer_alerts_crud_combining_upcoming_check_and_role_cleanup(
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+async fn isha_bedtime_personal_and_spectator_settings_validation_and_upcoming_flow() {
+    let (_state, app) = test_app_with_config(base_config());
+
+    // 1. Personal reminder defaults include isha_bedtime_enabled=true and isha_bedtime="22:00"
+    let (st, ahmad_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Ahmad", "email": "ahmad-bed@example.com" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let ahmad_token = ahmad_auth["token"].as_str().unwrap().to_string();
+
+    let (st, parent_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Parent", "email": "parent-bed@example.com" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let parent_token = parent_auth["token"].as_str().unwrap().to_string();
+
+    let (st, defaults) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/reminders",
+        Some(&ahmad_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(defaults["enabled"], false);
+    assert_eq!(defaults["minutes_before_end"], 15);
+    assert_eq!(defaults["isha_bedtime_enabled"], true);
+    assert_eq!(defaults["isha_bedtime"], "22:00");
+
+    // 2. Reject invalid isha_bedtime values with 400 BAD_REQUEST
+    for bad in ["", "24:00", "23:60", "9:30", "22:5", "22:00:00", "not-a-time"] {
+        let (st, _) = send_json(
+            &app,
+            Method::PATCH,
+            "/api/me/reminders",
+            Some(&ahmad_token),
+            Some(json!({ "isha_bedtime": bad })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "expected 400 for {bad:?}");
+    }
+
+    // 3. Update personal isha_bedtime -> persists while keeping isha_bedtime_enabled=true
+    let (st, updated) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/reminders",
+        Some(&ahmad_token),
+        Some(json!({ "isha_bedtime": "23:15" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["isha_bedtime_enabled"], true);
+    assert_eq!(updated["isha_bedtime"], "23:15");
+
+    // 4. Toggle personal isha_bedtime_enabled off -> preserves configured time "23:15"
+    let (st, toggled_off) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/reminders",
+        Some(&ahmad_token),
+        Some(json!({ "isha_bedtime_enabled": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(toggled_off["isha_bedtime_enabled"], false);
+    assert_eq!(toggled_off["isha_bedtime"], "23:15");
+
+    let (st, fetched) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/reminders",
+        Some(&ahmad_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(fetched["isha_bedtime_enabled"], false);
+    assert_eq!(fetched["isha_bedtime"], "23:15");
+
+    // 5. Re-enable with post-midnight bedtime "00:30"
+    let (st, post_midnight) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/reminders",
+        Some(&ahmad_token),
+        Some(json!({ "isha_bedtime_enabled": true, "isha_bedtime": "00:30" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(post_midnight["isha_bedtime_enabled"], true);
+    assert_eq!(post_midnight["isha_bedtime"], "00:30");
+
+    // 6. Set up group + spectator to verify spectator Isha bedtime settings and /upcoming
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/location",
+        Some(&ahmad_token),
+        Some(json!({
+            "latitude": 31.95,
+            "longitude": 35.945,
+            "timezone": "Asia/Amman",
+            "calculation_method": "jordan_awqaf",
+            "madhab": "shafi"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, grp) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&ahmad_token),
+        Some(json!({ "name": "Household", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let group_id = grp["id"].as_str().unwrap().to_string();
+
+    let (st, spec_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&ahmad_token),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let spec_code = spec_inv["code"].as_str().unwrap().to_string();
+
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{spec_code}/join"),
+        Some(&parent_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Default spectator group settings include isha_bedtime_enabled=true and isha_bedtime="22:00"
+    let (st, spec_initial) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/spectator-alerts",
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(spec_initial["groups"][0]["isha_bedtime_enabled"], true);
+    assert_eq!(spec_initial["groups"][0]["isha_bedtime"], "22:00");
+
+    // Reject invalid spectator isha_bedtime with 400 BAD_REQUEST
+    for bad in ["", "24:00", "22:60", "8:00", "2200"] {
+        let (st, _) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/me/spectator-alerts/groups/{group_id}"),
+            Some(&parent_token),
+            Some(json!({ "isha_bedtime": bad })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "expected 400 for {bad:?}");
+    }
+
+    // Enable spectator group alerts with custom bedtime "21:30"
+    let (st, spec_updated) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/spectator-alerts/groups/{group_id}"),
+        Some(&parent_token),
+        Some(json!({
+            "enabled": true,
+            "minutes_before_end": 20,
+            "isha_bedtime": "21:30"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(spec_updated["enabled"], true);
+    assert_eq!(spec_updated["minutes_before_end"], 20);
+    assert_eq!(spec_updated["isha_bedtime_enabled"], true);
+    assert_eq!(spec_updated["isha_bedtime"], "21:30");
+
+    // GET /api/me/spectator-alerts/upcoming exposes isha_bedtime_enabled & isha_bedtime
+    let (st, upcoming) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/spectator-alerts/upcoming?days=3",
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alerts_arr = upcoming["alerts"].as_array().unwrap();
+    assert!(!alerts_arr.is_empty());
+    assert!(alerts_arr.iter().all(|a| {
+        a["isha_bedtime_enabled"] == true && a["isha_bedtime"] == "21:30"
+    }));
+
+    // Toggle spectator isha_bedtime_enabled off -> preserves "21:30" in both GET & /upcoming
+    let (st, spec_off) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/spectator-alerts/groups/{group_id}"),
+        Some(&parent_token),
+        Some(json!({ "isha_bedtime_enabled": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(spec_off["isha_bedtime_enabled"], false);
+    assert_eq!(spec_off["isha_bedtime"], "21:30");
+
+    let (st, upcoming_off) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/spectator-alerts/upcoming?days=3",
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alerts_off = upcoming_off["alerts"].as_array().unwrap();
+    assert!(!alerts_off.is_empty());
+    assert!(alerts_off.iter().all(|a| {
+        a["isha_bedtime_enabled"] == false && a["isha_bedtime"] == "21:30"
+    }));
+}
+
+#[test]
+fn db_migration_adds_isha_bedtime_columns_idempotently() {
+    struct TempFileGuard(PathBuf);
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(format!("{}-wal", self.0.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", self.0.display()));
+        }
+    }
+
+    let db_file = TempFileGuard(
+        std::env::temp_dir().join(format!("salawat-migrate-bedtime-{}.db", Uuid::new_v4())),
+    );
+    let db_path = db_file.0.to_string_lossy().to_string();
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let scoring_json =
+            serde_json::to_string(&salawat_backend::models::GroupScoringConfig::default()).unwrap();
+        conn.execute_batch(
+            "
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY,
+                auth_user_id TEXT,
+                google_sub TEXT UNIQUE NOT NULL,
+                email TEXT,
+                display_name TEXT NOT NULL,
+                avatar_url TEXT,
+                reminder_enabled INTEGER NOT NULL DEFAULT 0,
+                reminder_minutes_before_end INTEGER NOT NULL DEFAULT 15,
+                latitude REAL,
+                longitude REAL,
+                timezone TEXT,
+                calculation_method TEXT,
+                madhab TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE groups (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_by TEXT NOT NULL REFERENCES users(id),
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                timezone TEXT NOT NULL,
+                calculation_method TEXT NOT NULL,
+                madhab TEXT NOT NULL,
+                scoring_config_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE group_members (
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('admin', 'member', 'spectator')),
+                joined_at TEXT NOT NULL,
+                latitude REAL,
+                longitude REAL,
+                timezone TEXT,
+                calculation_method TEXT,
+                madhab TEXT,
+                PRIMARY KEY (group_id, user_id)
+            );
+            CREATE TABLE spectator_alert_settings (
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                enabled INTEGER NOT NULL DEFAULT 0,
+                minutes_before_end INTEGER NOT NULL DEFAULT 15,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, group_id)
+            );
+            ",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO users (id, google_sub, email, display_name, created_at)
+             VALUES ('u1', 'dev:u1', 'u1@example.com', 'LegacyUser', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO groups (id, name, created_by, latitude, longitude, timezone, calculation_method, madhab, scoring_config_json, created_at)
+             VALUES ('g1', 'LegacyGroup', 'u1', 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', ?1, '2026-01-01T00:00:00Z')",
+            rusqlite::params![scoring_json],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO spectator_alert_settings (user_id, group_id, enabled, minutes_before_end, updated_at)
+             VALUES ('u1', 'g1', 1, 20, '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    }
+
+    // Open twice to confirm idempotency
+    let db1 = Db::open(&db_path).expect("first migration should succeed");
+    drop(db1);
+    let db2 = Db::open(&db_path).expect("second migration should be idempotent");
+
+    db2.with_conn(|conn| {
+        let (u_enabled, u_bedtime): (i64, String) = conn.query_row(
+            "SELECT isha_bedtime_enabled, isha_bedtime FROM users WHERE id = 'u1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(u_enabled, 1);
+        assert_eq!(u_bedtime, "22:00");
+
+        let (s_enabled, s_bedtime): (i64, String) = conn.query_row(
+            "SELECT isha_bedtime_enabled, isha_bedtime FROM spectator_alert_settings WHERE user_id = 'u1' AND group_id = 'g1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(s_enabled, 1);
+        assert_eq!(s_bedtime, "22:00");
+        Ok(())
+    })
+    .unwrap();
+}

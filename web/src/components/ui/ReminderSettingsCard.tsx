@@ -9,10 +9,14 @@ import {
   validateReminderMinutes,
   type BrowserNotificationPermission,
 } from '../../lib/reminders';
+import { IshaBedtimeSection } from './IshaBedtimeSection';
 
 export interface ReminderSettingsCardProps {
   enabled: boolean;
   minutesBeforeEnd: number;
+  ishaBedtimeEnabled: boolean;
+  ishaBedtime: string;
+  use24Hour: boolean;
   devicePushSubscribed: boolean;
   notificationPermission: BrowserNotificationPermission;
   platform: PlatformInfo;
@@ -20,6 +24,7 @@ export interface ReminderSettingsCardProps {
   isSendingTest: boolean;
   onToggle: (enabled: boolean) => Promise<boolean>;
   onChangeMinutes: (minutes: number) => Promise<boolean>;
+  onUpdateIshaBedtime: (opts: { enabled?: boolean; bedtime?: string }) => Promise<boolean>;
   onSendTest: () => Promise<boolean>;
   onOpenInstallGuide: () => void;
 }
@@ -27,6 +32,9 @@ export interface ReminderSettingsCardProps {
 export const ReminderSettingsCard: React.FC<ReminderSettingsCardProps> = ({
   enabled,
   minutesBeforeEnd,
+  ishaBedtimeEnabled,
+  ishaBedtime,
+  use24Hour,
   devicePushSubscribed,
   notificationPermission,
   platform,
@@ -34,6 +42,7 @@ export const ReminderSettingsCard: React.FC<ReminderSettingsCardProps> = ({
   isSendingTest,
   onToggle,
   onChangeMinutes,
+  onUpdateIshaBedtime,
   onSendTest,
   onOpenInstallGuide,
 }) => {
@@ -221,6 +230,19 @@ export const ReminderSettingsCard: React.FC<ReminderSettingsCardProps> = ({
           </span>
         )}
       </div>
+
+      <hr className="ss-divider" />
+
+      {/* Isha Bedtime */}
+      <IshaBedtimeSection
+        enabled={ishaBedtimeEnabled}
+        bedtime={ishaBedtime}
+        minutesBeforeEnd={minutesBeforeEnd}
+        use24Hour={use24Hour}
+        isSaving={isSaving}
+        onToggle={(nextEnabled) => onUpdateIshaBedtime({ enabled: nextEnabled })}
+        onChangeBedtime={(nextBedtime) => onUpdateIshaBedtime({ bedtime: nextBedtime })}
+      />
 
       {enabled && (
         <button

@@ -60,6 +60,8 @@ export const AppSettingsScreen: React.FC = () => {
     pwaStatus,
     remindersEnabled,
     reminderMinutesBeforeEnd,
+    ishaBedtimeEnabled,
+    ishaBedtime,
     devicePushSubscribed,
     notificationPermission,
     savingReminders,
@@ -71,6 +73,7 @@ export const AppSettingsScreen: React.FC = () => {
     setTimeFormatMode,
     toggleReminders,
     updateReminderMinutes,
+    updateIshaBedtime,
     sendTestReminder,
     updateSpectatorGroupAlert,
     sendTestSpectatorAlert,
@@ -165,6 +168,8 @@ export const AppSettingsScreen: React.FC = () => {
     }
     return null;
   }, [serverConfig?.auth?.endpoints.account_url]);
+
+  const use24Hour = resolvedTimeFormat === '24h';
 
   const accountAndDisplayColumn = (
     <div className="app-settings-col">
@@ -293,6 +298,7 @@ export const AppSettingsScreen: React.FC = () => {
       {isPureSpectator && spectatorAlertGroups.length > 0 && (
         <SpectatorAlertsCard
           groups={spectatorAlertGroups}
+          use24Hour={use24Hour}
           devicePushSubscribed={devicePushSubscribed}
           notificationPermission={notificationPermission}
           platform={platform}
@@ -486,6 +492,9 @@ export const AppSettingsScreen: React.FC = () => {
             <ReminderSettingsCard
               enabled={remindersEnabled}
               minutesBeforeEnd={reminderMinutesBeforeEnd}
+              ishaBedtimeEnabled={ishaBedtimeEnabled}
+              ishaBedtime={ishaBedtime}
+              use24Hour={use24Hour}
               devicePushSubscribed={devicePushSubscribed}
               notificationPermission={notificationPermission}
               platform={platform}
@@ -493,6 +502,7 @@ export const AppSettingsScreen: React.FC = () => {
               isSendingTest={sendingTestReminder}
               onToggle={toggleReminders}
               onChangeMinutes={updateReminderMinutes}
+              onUpdateIshaBedtime={updateIshaBedtime}
               onSendTest={sendTestReminder}
               onOpenInstallGuide={openInstallGuide}
             />
@@ -501,6 +511,7 @@ export const AppSettingsScreen: React.FC = () => {
             {spectatorAlertGroups.length > 0 && (
               <SpectatorAlertsCard
                 groups={spectatorAlertGroups}
+                use24Hour={use24Hour}
                 devicePushSubscribed={devicePushSubscribed}
                 notificationPermission={notificationPermission}
                 platform={platform}

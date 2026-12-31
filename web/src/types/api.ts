@@ -140,11 +140,15 @@ export type PublicConfig = PublicConfigResponse;
 export interface ReminderSettingsDto {
   enabled: boolean;
   minutes_before_end: number;
+  isha_bedtime_enabled: boolean;
+  isha_bedtime: string;
 }
 
 export interface UpdateReminderSettingsRequest {
   enabled?: boolean;
   minutes_before_end?: number;
+  isha_bedtime_enabled?: boolean;
+  isha_bedtime?: string;
 }
 
 export interface PushSubscriptionPayload {
@@ -178,6 +182,8 @@ export interface SpectatorAlertGroupDto {
   group_timezone: string;
   enabled: boolean;
   minutes_before_end: number;
+  isha_bedtime_enabled: boolean;
+  isha_bedtime: string;
   participants: SpectatorAlertParticipantDto[];
 }
 
@@ -189,6 +195,8 @@ export interface UpdateSpectatorGroupAlertRequest {
   enabled?: boolean;
   minutes_before_end?: number;
   muted_participant_ids?: string[];
+  isha_bedtime_enabled?: boolean;
+  isha_bedtime?: string;
 }
 
 export interface InvitePreviewResponse {

@@ -6,12 +6,17 @@ import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerLog
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.PrayerScheduleItem
+import com.salawat.app.data.ReminderSettings
 import com.salawat.app.data.UpcomingSchedule
 import com.salawat.app.data.UserLocation
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME
+import com.salawat.app.notifications.DEFAULT_ISHA_BEDTIME_ENABLED
+import com.salawat.app.notifications.ISHA_BEDTIME_PRESETS
 import com.salawat.app.notifications.MAX_REMINDER_MINUTES
 import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.REMINDER_PROGRESS_MAX
 import com.salawat.app.notifications.clampReminderMinutes
+import com.salawat.app.notifications.computeIshaAwareTriggerMillis
 import com.salawat.app.notifications.computeNextProgressUpdateDelayMillis
 import com.salawat.app.notifications.computePrayerWindowProgress
 import com.salawat.app.notifications.computeRemainingMinutes
@@ -19,6 +24,8 @@ import com.salawat.app.notifications.computeReminderTriggerMillis
 import com.salawat.app.notifications.computeTestReminderWindow
 import com.salawat.app.notifications.dismissActionRequestCode
 import com.salawat.app.notifications.earlierTimeActionRequestCode
+import com.salawat.app.notifications.formatBedtimeHHMM
+import com.salawat.app.notifications.formatBedtimeLabel
 import com.salawat.app.notifications.formatLiveReminderBody
 import com.salawat.app.notifications.formatLiveReminderTitle
 import com.salawat.app.notifications.formatLoggedNotificationBody
@@ -27,9 +34,12 @@ import com.salawat.app.notifications.formatPrayerWindowRange
 import com.salawat.app.notifications.formatReminderBody
 import com.salawat.app.notifications.formatReminderTitle
 import com.salawat.app.notifications.isPrayerLoggedInUpcomingSchedule
+import com.salawat.app.notifications.normalizeBedtimeHHMM
+import com.salawat.app.notifications.parseBedtimeHHMM
 import com.salawat.app.notifications.planUpcomingReminders
 import com.salawat.app.notifications.prayedNowActionRequestCode
 import com.salawat.app.notifications.progressUpdateRequestCode
+import com.salawat.app.notifications.resolveIshaBedtimeMillis
 import com.salawat.app.notifications.stableReminderRequestCode
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -127,14 +137,21 @@ class PrayerReminderPlannerTest {
             days = listOf(yesterday, today)
         )
 
-        // At 01:00Z on Dec 19, yesterday's Isha trigger (01:55Z with 20m lead) is still in the future!
+        // At 01:00Z on Dec 19, yesterday's Isha trigger (01:55Z with 20m lead, bedtime off) is still in the future!
         val nowMillis = Instant.parse("2026-12-19T01:00:00Z").toEpochMilli()
-        val planned = planUpcomingReminders(upcoming, minutesBeforeEnd = 20, nowMillis = nowMillis)
+        val planned = planUpcomingReminders(
+            upcoming,
+            minutesBeforeEnd = 20,
+            nowMillis = nowMillis,
+            ishaBedtimeEnabled = false
+        )
 
         assertEquals(2, planned.size)
         assertEquals(PrayerName.ISHA, planned[0].prayer)
         assertEquals("2026-12-18", planned[0].prayerDate)
         assertEquals(Instant.parse("2026-12-19T01:55:00Z").toEpochMilli(), planned[0].triggerAtMillis)
+        assertFalse(planned[0].usedBedtime)
+        assertNull(planned[0].bedtimeLabel)
 
         assertEquals(PrayerName.DHUHR, planned[1].prayer)
         assertEquals("2026-12-19", planned[1].prayerDate)
@@ -446,5 +463,282 @@ class PrayerReminderPlannerTest {
         assertTrue(isPrayerLoggedInUpcomingSchedule(upcoming, "2026-12-19", PrayerName.FAJR))
         assertFalse(isPrayerLoggedInUpcomingSchedule(upcoming, "2026-12-19", PrayerName.ASR))
         assertFalse(isPrayerLoggedInUpcomingSchedule(upcoming, "2026-12-20", PrayerName.FAJR))
+    }
+
+    @Test
+    fun parsesFormatsAndValidatesIshaBedtimeStringsStrictly() {
+        assertEquals("22:00", DEFAULT_ISHA_BEDTIME)
+        assertTrue(DEFAULT_ISHA_BEDTIME_ENABLED)
+        assertEquals(listOf("21:00", "21:30", "22:00", "22:30", "23:00", "00:00"), ISHA_BEDTIME_PRESETS)
+
+        assertEquals(22 to 0, parseBedtimeHHMM("22:00"))
+        assertEquals(0 to 30, parseBedtimeHHMM("00:30"))
+        assertEquals(23 to 59, parseBedtimeHHMM(" 23:59 "))
+        assertNull(parseBedtimeHHMM(null))
+        assertNull(parseBedtimeHHMM(""))
+        assertNull(parseBedtimeHHMM("9:00"))
+        assertNull(parseBedtimeHHMM("24:00"))
+        assertNull(parseBedtimeHHMM("22:60"))
+        assertNull(parseBedtimeHHMM("ab:cd"))
+
+        assertEquals("22:00", formatBedtimeHHMM(22, 0))
+        assertEquals("00:05", formatBedtimeHHMM(0, 5))
+        assertEquals("22:00", normalizeBedtimeHHMM("invalid"))
+        assertEquals("00:30", normalizeBedtimeHHMM("00:30"))
+
+        assertEquals("22:00", formatBedtimeLabel("22:00", use24Hour = true))
+        assertEquals("10:00 PM", formatBedtimeLabel("22:00", use24Hour = false))
+        assertEquals("00:30", formatBedtimeLabel("00:30", use24Hour = true))
+        assertEquals("12:30 AM", formatBedtimeLabel("00:30", use24Hour = false))
+        assertEquals("12:00 AM", formatBedtimeLabel("00:00", use24Hour = false))
+    }
+
+    @Test
+    fun resolvesEveningAndPostMidnightBedtimeAnchoredOnPrayerDate() {
+        // Asia/Amman is permanently UTC+03:00
+        // Evening bedtime (>= 12:00): 2026-12-19 22:00 Amman = 2026-12-19T19:00:00Z
+        assertEquals(
+            Instant.parse("2026-12-19T19:00:00Z").toEpochMilli(),
+            resolveIshaBedtimeMillis("2026-12-19", "Asia/Amman", "22:00")
+        )
+        // Post-midnight bedtime (< 12:00): 2026-12-20 00:30 Amman = 2026-12-19T21:30:00Z
+        assertEquals(
+            Instant.parse("2026-12-19T21:30:00Z").toEpochMilli(),
+            resolveIshaBedtimeMillis("2026-12-19", "Asia/Amman", "00:30")
+        )
+        // Midnight (00:00 < 12): 2026-12-20 00:00 Amman = 2026-12-19T21:00:00Z
+        assertEquals(
+            Instant.parse("2026-12-19T21:00:00Z").toEpochMilli(),
+            resolveIshaBedtimeMillis("2026-12-19", "Asia/Amman", "00:00")
+        )
+        assertNull(resolveIshaBedtimeMillis("bad-date", "Asia/Amman", "22:00"))
+        assertNull(resolveIshaBedtimeMillis("2026-12-19", "Asia/Amman", "25:00"))
+    }
+
+    @Test
+    fun computeIshaAwareTriggerHandlesEveningPostMidnightClampFallbackAndDisabled() {
+        // Isha in Asia/Amman (+03:00): 19:00 -> 05:00 next day
+        val start = Instant.parse("2026-12-19T16:00:00Z").toEpochMilli() // 19:00 Amman
+        val end = Instant.parse("2026-12-20T02:00:00Z").toEpochMilli()   // 05:00 Amman
+
+        // 1. Default 22:00 bedtime with 15m lead fires at 21:45 Amman (18:45Z)
+        val (eveningTrigger, eveningUsed) = computeIshaAwareTriggerMillis(
+            prayer = PrayerName.ISHA,
+            prayerDate = "2026-12-19",
+            windowStartMillis = start,
+            windowEndMillis = end,
+            timezone = "Asia/Amman",
+            minutesBeforeEnd = 15,
+            ishaBedtimeEnabled = true,
+            ishaBedtime = "22:00"
+        )!!
+        assertEquals(Instant.parse("2026-12-19T18:45:00Z").toEpochMilli(), eveningTrigger)
+        assertTrue(eveningUsed)
+
+        // 2. Post-midnight 00:30 bedtime with 15m lead fires at 00:15 Amman (21:15Z)
+        val (postMidTrigger, postMidUsed) = computeIshaAwareTriggerMillis(
+            prayer = PrayerName.ISHA,
+            prayerDate = "2026-12-19",
+            windowStartMillis = start,
+            windowEndMillis = end,
+            timezone = "Asia/Amman",
+            minutesBeforeEnd = 15,
+            ishaBedtimeEnabled = true,
+            ishaBedtime = "00:30"
+        )!!
+        assertEquals(Instant.parse("2026-12-19T21:15:00Z").toEpochMilli(), postMidTrigger)
+        assertTrue(postMidUsed)
+
+        // 3. Bedtime before Isha start (northern summer: Isha starts 22:10, bedtime 22:00) -> clamps to windowStart
+        val lateIshaStart = Instant.parse("2026-06-21T19:10:00Z").toEpochMilli() // 22:10 Amman
+        val earlyFajrEnd = Instant.parse("2026-06-22T00:30:00Z").toEpochMilli()  // 03:30 Amman
+        val (clampedTrigger, clampedUsed) = computeIshaAwareTriggerMillis(
+            prayer = PrayerName.ISHA,
+            prayerDate = "2026-06-21",
+            windowStartMillis = lateIshaStart,
+            windowEndMillis = earlyFajrEnd,
+            timezone = "Asia/Amman",
+            minutesBeforeEnd = 15,
+            ishaBedtimeEnabled = true,
+            ishaBedtime = "22:00"
+        )!!
+        assertEquals(lateIshaStart, clampedTrigger)
+        assertTrue(clampedUsed)
+
+        // 4. Bedtime after Fajr (Fajr 03:30, bedtime 04:00) -> falls back to Fajr end, usedBedtime = false
+        val (fallbackTrigger, fallbackUsed) = computeIshaAwareTriggerMillis(
+            prayer = PrayerName.ISHA,
+            prayerDate = "2026-06-21",
+            windowStartMillis = lateIshaStart,
+            windowEndMillis = earlyFajrEnd,
+            timezone = "Asia/Amman",
+            minutesBeforeEnd = 15,
+            ishaBedtimeEnabled = true,
+            ishaBedtime = "04:00"
+        )!!
+        assertEquals(Instant.parse("2026-06-22T00:15:00Z").toEpochMilli(), fallbackTrigger)
+        assertFalse(fallbackUsed)
+
+        // 5. Disabled bedtime -> fires 15m before Fajr, usedBedtime = false
+        val (disabledTrigger, disabledUsed) = computeIshaAwareTriggerMillis(
+            prayer = PrayerName.ISHA,
+            prayerDate = "2026-12-19",
+            windowStartMillis = start,
+            windowEndMillis = end,
+            timezone = "Asia/Amman",
+            minutesBeforeEnd = 15,
+            ishaBedtimeEnabled = false,
+            ishaBedtime = "22:00"
+        )!!
+        assertEquals(Instant.parse("2026-12-20T01:45:00Z").toEpochMilli(), disabledTrigger)
+        assertFalse(disabledUsed)
+
+        // 6. Non-Isha prayer ignores bedtime even when enabled
+        val maghribStart = Instant.parse("2026-12-19T14:30:00Z").toEpochMilli()
+        val maghribEnd = Instant.parse("2026-12-19T16:00:00Z").toEpochMilli()
+        val (maghribTrigger, maghribUsed) = computeIshaAwareTriggerMillis(
+            prayer = PrayerName.MAGHRIB,
+            prayerDate = "2026-12-19",
+            windowStartMillis = maghribStart,
+            windowEndMillis = maghribEnd,
+            timezone = "Asia/Amman",
+            minutesBeforeEnd = 15,
+            ishaBedtimeEnabled = true,
+            ishaBedtime = "22:00"
+        )!!
+        assertEquals(Instant.parse("2026-12-19T15:45:00Z").toEpochMilli(), maghribTrigger)
+        assertFalse(maghribUsed)
+    }
+
+    @Test
+    fun planUpcomingRemindersUsesBedtimeForIshaWhileKeepingFajrWindowEndAndProgressBar() {
+        // Isha 19:00 -> 05:00 Amman (10h = 600 min window)
+        val ishaStartIso = "2026-12-19T16:00:00Z"
+        val ishaEndIso = "2026-12-20T02:00:00Z"
+        val upcoming = UpcomingSchedule(
+            locationConfigured = true,
+            timezone = "Asia/Amman",
+            days = listOf(
+                DailySchedule(
+                    locationConfigured = true,
+                    date = "2026-12-19",
+                    timezone = "Asia/Amman",
+                    location = sampleLocation,
+                    prayers = listOf(
+                        PrayerScheduleItem(
+                            prayer = PrayerName.MAGHRIB,
+                            windowStart = "2026-12-19T14:30:00Z",
+                            windowEnd = ishaStartIso,
+                            log = null
+                        ),
+                        PrayerScheduleItem(
+                            prayer = PrayerName.ISHA,
+                            windowStart = ishaStartIso,
+                            windowEnd = ishaEndIso,
+                            log = null
+                        )
+                    )
+                )
+            )
+        )
+
+        val nowMillis = Instant.parse("2026-12-19T15:00:00Z").toEpochMilli() // 18:00 Amman
+        val planned = planUpcomingReminders(
+            upcoming = upcoming,
+            minutesBeforeEnd = 15,
+            nowMillis = nowMillis,
+            ishaBedtimeEnabled = true,
+            ishaBedtime = "22:00"
+        )
+
+        assertEquals(2, planned.size)
+        val maghrib = planned[0]
+        assertEquals(PrayerName.MAGHRIB, maghrib.prayer)
+        assertFalse(maghrib.usedBedtime)
+        assertNull(maghrib.bedtimeLabel)
+        assertEquals(Instant.parse("2026-12-19T15:45:00Z").toEpochMilli(), maghrib.triggerAtMillis)
+
+        val isha = planned[1]
+        assertEquals(PrayerName.ISHA, isha.prayer)
+        assertTrue(isha.usedBedtime)
+        assertEquals("22:00", isha.bedtimeLabel)
+        // Triggers 15m before 22:00 = 21:45 Amman (18:45Z)
+        assertEquals(Instant.parse("2026-12-19T18:45:00Z").toEpochMilli(), isha.triggerAtMillis)
+        // Countdown target STILL actual Fajr (05:00 Amman = 02:00Z)!
+        assertEquals(Instant.parse(ishaEndIso).toEpochMilli(), isha.windowEndMillis)
+
+        // Progress bar at 21:45 trigger: gold reminder zone starts right at 21:45 (165 / 600 = 275),
+        // while remainingMillis counts all 7h15m (435 min) until actual Fajr!
+        val progress = computePrayerWindowProgress(
+            windowStartMillis = isha.windowStartMillis,
+            windowEndMillis = isha.windowEndMillis,
+            nowMillis = isha.triggerAtMillis,
+            minutesBeforeEnd = 15,
+            customTriggerMillis = isha.triggerAtMillis
+        )!!
+        assertEquals(REMINDER_PROGRESS_MAX, progress.max)
+        assertEquals(275, progress.elapsed)
+        assertEquals(275, progress.reminderZoneStart)
+        assertEquals(435 * 60_000L, progress.remainingMillis)
+        assertEquals(600 * 60_000L, progress.totalMillis)
+
+        // Personal Isha bedtime notification copy (12h & 24h, API 36+ & API < 36)
+        assertEquals(
+            "Isha · Bedtime 10:00 PM",
+            formatLiveReminderTitle(PrayerName.ISHA, isha.windowEndMillis, "Asia/Amman", use24Hour = false, ishaBedtime = "22:00")
+        )
+        assertEquals(
+            "Isha · Bedtime 22:00",
+            formatLiveReminderTitle(PrayerName.ISHA, isha.windowEndMillis, "Asia/Amman", use24Hour = true, ishaBedtime = "22:00")
+        )
+        assertEquals(
+            "Ends at 5:00 AM · Pray before bed",
+            formatLiveReminderBody(
+                PrayerName.ISHA,
+                isha.windowStartMillis,
+                isha.windowEndMillis,
+                "Asia/Amman",
+                use24Hour = false,
+                includeWindowRange = false,
+                ishaBedtime = "22:00"
+            )
+        )
+        assertEquals(
+            "7:00 PM – 5:00 AM · Ends at 5:00 AM · Pray before bed",
+            formatLiveReminderBody(
+                PrayerName.ISHA,
+                isha.windowStartMillis,
+                isha.windowEndMillis,
+                "Asia/Amman",
+                use24Hour = false,
+                includeWindowRange = true,
+                ishaBedtime = "22:00"
+            )
+        )
+        // Non-Isha title ignores any accidental bedtime argument
+        assertEquals(
+            "Maghrib ends at 7:00 PM",
+            formatLiveReminderTitle(PrayerName.MAGHRIB, maghrib.windowEndMillis, "Asia/Amman", use24Hour = false, ishaBedtime = "22:00")
+        )
+    }
+
+    @Test
+    fun reminderSettingsFromJsonAppliesDefaultsAndValidatesBedtime() {
+        val legacy = ReminderSettings.fromJson(JSONObject("""{"enabled": true, "minutes_before_end": 20}"""))
+        assertTrue(legacy.enabled)
+        assertEquals(20, legacy.minutesBeforeEnd)
+        assertTrue(legacy.ishaBedtimeEnabled)
+        assertEquals("22:00", legacy.ishaBedtime)
+
+        val custom = ReminderSettings.fromJson(
+            JSONObject("""{"enabled": true, "minutes_before_end": 10, "isha_bedtime_enabled": false, "isha_bedtime": "00:30"}""")
+        )
+        assertFalse(custom.ishaBedtimeEnabled)
+        assertEquals("00:30", custom.ishaBedtime)
+
+        val malformed = ReminderSettings.fromJson(
+            JSONObject("""{"enabled": false, "minutes_before_end": 15, "isha_bedtime_enabled": true, "isha_bedtime": "99:99"}""")
+        )
+        assertEquals("22:00", malformed.ishaBedtime)
     }
 }

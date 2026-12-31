@@ -56,6 +56,16 @@ impl PrayerName {
 pub const DEFAULT_REMINDER_MINUTES: u32 = 15;
 pub const MIN_REMINDER_MINUTES: u32 = 1;
 pub const MAX_REMINDER_MINUTES: u32 = 120;
+pub const DEFAULT_ISHA_BEDTIME: &str = "22:00";
+pub const DEFAULT_ISHA_BEDTIME_ENABLED: bool = true;
+
+fn default_isha_bedtime_enabled() -> bool {
+    DEFAULT_ISHA_BEDTIME_ENABLED
+}
+
+fn default_isha_bedtime() -> String {
+    DEFAULT_ISHA_BEDTIME.to_string()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -653,6 +663,10 @@ pub struct UpcomingScheduleResponse {
 pub struct ReminderSettingsDto {
     pub enabled: bool,
     pub minutes_before_end: u32,
+    #[serde(default = "default_isha_bedtime_enabled")]
+    pub isha_bedtime_enabled: bool,
+    #[serde(default = "default_isha_bedtime")]
+    pub isha_bedtime: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -679,6 +693,10 @@ pub struct SpectatorAlertGroupDto {
     pub group_timezone: String,
     pub enabled: bool,
     pub minutes_before_end: u32,
+    #[serde(default = "default_isha_bedtime_enabled")]
+    pub isha_bedtime_enabled: bool,
+    #[serde(default = "default_isha_bedtime")]
+    pub isha_bedtime: String,
     pub participants: Vec<SpectatorAlertParticipantDto>,
 }
 
@@ -702,6 +720,10 @@ pub struct UpcomingSpectatorAlertWindowDto {
     pub window_start: String,
     pub window_end: String,
     pub minutes_before_end: u32,
+    #[serde(default = "default_isha_bedtime_enabled")]
+    pub isha_bedtime_enabled: bool,
+    #[serde(default = "default_isha_bedtime")]
+    pub isha_bedtime: String,
     pub timezone: String,
     pub participants: Vec<SpectatorAlertTargetDto>,
 }

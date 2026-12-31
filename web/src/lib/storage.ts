@@ -16,6 +16,8 @@ const KEYS = {
   INSTALL_DISMISSED: 'salawat_install_banner_dismissed',
   DEVICE_REMINDERS_ENABLED: 'salawat_device_reminders_enabled',
   REMINDER_MINUTES: 'salawat_reminder_minutes_before_end',
+  ISHA_BEDTIME_ENABLED: 'salawat_isha_bedtime_enabled',
+  ISHA_BEDTIME: 'salawat_isha_bedtime',
   FOREGROUND_NOTIFIED_KEYS: 'salawat_foreground_notified_keys',
   TRACKING_OPT_IN: 'salawat_tracking_opt_in',
   CACHE_PREFIX: 'salawat_cache_v2:',
@@ -234,6 +236,27 @@ export function setCachedReminderMinutes(minutes: number): void {
   safeSet(KEYS.REMINDER_MINUTES, String(clamped));
 }
 
+export function getCachedIshaBedtimeEnabled(): boolean {
+  const raw = safeGet(KEYS.ISHA_BEDTIME_ENABLED);
+  if (raw === '0') return false;
+  if (raw === '1') return true;
+  return true;
+}
+
+export function setCachedIshaBedtimeEnabled(enabled: boolean): void {
+  safeSet(KEYS.ISHA_BEDTIME_ENABLED, enabled ? '1' : '0');
+}
+
+export function getCachedIshaBedtime(): string {
+  const raw = safeGet(KEYS.ISHA_BEDTIME)?.trim() ?? '';
+  return /^([01]\d|2[0-3]):([0-5]\d)$/.test(raw) ? raw : '22:00';
+}
+
+export function setCachedIshaBedtime(hhmm: string): void {
+  const clean = hhmm.trim();
+  safeSet(KEYS.ISHA_BEDTIME, /^([01]\d|2[0-3]):([0-5]\d)$/.test(clean) ? clean : '22:00');
+}
+
 export function getForegroundNotifiedKeys(): string[] {
   const raw = safeGet(KEYS.FOREGROUND_NOTIFIED_KEYS);
   if (!raw) return [];
@@ -307,6 +330,8 @@ export function clearAuthStorage(): void {
   clearAuthTokens();
   setActiveGroupId(null);
   setDeviceRemindersEnabled(false);
+  safeSet(KEYS.ISHA_BEDTIME_ENABLED, null);
+  safeSet(KEYS.ISHA_BEDTIME, null);
   setPersonalTrackingOptIn(false);
   safeSet(KEYS.FOREGROUND_NOTIFIED_KEYS, null);
   clearOfflineCache();

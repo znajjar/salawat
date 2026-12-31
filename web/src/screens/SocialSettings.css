@@ -2026,6 +2026,52 @@
   white-space: nowrap;
 }
 
+/* Isha Bedtime subsection (shared by Prayer Reminders & Spectator Participant Alerts) */
+.isha-bedtime-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.isha-bedtime-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.isha-bedtime-switch-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-on-surface);
+}
+
+.isha-bedtime-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.isha-bedtime-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.isha-bedtime-time-input {
+  width: auto;
+  min-width: 138px;
+  max-width: 176px;
+  flex-shrink: 0;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] .isha-bedtime-time-input {
+  color-scheme: dark;
+}
+
 /* Spectator Participant Prayer Alerts card */
 .spectator-alert-groups-list {
   display: flex;

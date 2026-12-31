@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration as StdDuration;
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::AppError;
 use crate::models::{
-    CalculationMethodDto, MadhabDto, PrayerName, DEFAULT_REMINDER_MINUTES, MAX_REMINDER_MINUTES,
+    CalculationMethodDto, MadhabDto, PrayerName, ReminderSettingsDto, DEFAULT_ISHA_BEDTIME,
+    DEFAULT_ISHA_BEDTIME_ENABLED, DEFAULT_REMINDER_MINUTES, MAX_REMINDER_MINUTES,
     MIN_REMINDER_MINUTES,
 };
 use crate::prayer_times::{compute_day_windows, ComputedPrayerWindow};
@@ -26,6 +27,7 @@ pub struct DueReminder {
     pub window_end: DateTime<Utc>,
     pub timezone: chrono_tz::Tz,
     pub remaining_minutes: u32,
+    pub isha_bedtime: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +47,80 @@ pub struct DueSpectatorAlert {
     pub window_end: DateTime<Utc>,
     pub timezone: chrono_tz::Tz,
     pub remaining_minutes: u32,
+    pub isha_bedtime: Option<String>,
     pub participants: Vec<DueSpectatorParticipant>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluatedTrigger {
+    pub remaining_minutes: u32,
+    pub trigger_at: DateTime<Utc>,
+    pub used_bedtime: bool,
+    pub bedtime_hhmm: Option<String>,
+}
+
+/// Validates a strict 24-hour `HH:MM` time string (`00..=23`, `00..=59`).
+pub fn parse_hhmm(raw: &str) -> Option<(u32, u32)> {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() != 5 || bytes[2] != b':' {
+        return None;
+    }
+    if !bytes[0].is_ascii_digit()
+        || !bytes[1].is_ascii_digit()
+        || !bytes[3].is_ascii_digit()
+        || !bytes[4].is_ascii_digit()
+    {
+        return None;
+    }
+    let hour = u32::from(bytes[0] - b'0') * 10 + u32::from(bytes[1] - b'0');
+    let minute = u32::from(bytes[3] - b'0') * 10 + u32::from(bytes[4] - b'0');
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some((hour, minute))
+}
+
+pub fn format_hhmm(hour: u32, minute: u32) -> String {
+    format!("{hour:02}:{minute:02}")
+}
+
+pub fn normalize_isha_bedtime(raw: &str) -> String {
+    parse_hhmm(raw)
+        .map(|(h, m)| format_hhmm(h, m))
+        .unwrap_or_else(|| DEFAULT_ISHA_BEDTIME.to_string())
+}
+
+/// Resolves a configured Isha bedtime (`HH:MM`) for `prayer_date` in `tz` to a UTC instant.
+///
+/// Times with `hour >= 12` anchor on `prayer_date` (evening, e.g. `22:00`);
+/// times with `hour < 12` anchor on `prayer_date + 1 day` (post-midnight, e.g. `00:30`).
+/// DST ambiguity picks `.earliest()`, and a DST spring-forward gap steps forward safely.
+pub fn resolve_isha_bedtime_utc(
+    prayer_date: NaiveDate,
+    tz: chrono_tz::Tz,
+    bedtime_hhmm: &str,
+) -> Option<DateTime<Utc>> {
+    let (hour, minute) = parse_hhmm(bedtime_hhmm)?;
+    let target_date = if hour >= 12 {
+        prayer_date
+    } else {
+        prayer_date.succ_opt()?
+    };
+    let naive = target_date.and_hms_opt(hour, minute, 0)?;
+
+    if let Some(dt) = tz.from_local_datetime(&naive).earliest() {
+        return Some(dt.with_timezone(&Utc));
+    }
+
+    // DST spring-forward gap: advance minute-by-minute to the first valid local instant.
+    for offset_mins in 1..=240 {
+        let candidate = naive + Duration::minutes(offset_mins);
+        if let Some(dt) = tz.from_local_datetime(&candidate).earliest() {
+            return Some(dt.with_timezone(&Utc));
+        }
+    }
+    None
 }
 
 /// Evaluates whether a reminder notification should fire at `now` for a prayer window.
@@ -76,17 +151,95 @@ pub fn evaluate_reminder_trigger(
     Some(remaining_mins)
 }
 
+/// Evaluates whether a prayer reminder should fire at `now`, supporting an optional Isha bedtime.
+///
+/// When `prayer == PrayerName::Isha` and `isha_bedtime_enabled` is true, if the resolved bedtime
+/// falls strictly before `window_end` (Fajr), the trigger is scheduled `minutes_before_end` prior
+/// to bedtime (clamped to `window_start`). Remaining time and expiry always count down to actual
+/// `window_end` (Fajr).
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_prayer_reminder_trigger(
+    prayer: PrayerName,
+    prayer_date: NaiveDate,
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+    timezone: chrono_tz::Tz,
+    minutes_before_end: u32,
+    isha_bedtime_enabled: bool,
+    isha_bedtime: &str,
+    now: DateTime<Utc>,
+) -> Option<EvaluatedTrigger> {
+    if window_end <= window_start {
+        return None;
+    }
+
+    let clamped_lead = minutes_before_end.clamp(MIN_REMINDER_MINUTES, MAX_REMINDER_MINUTES);
+    let (effective_deadline, used_bedtime, bedtime_hhmm) =
+        if prayer == PrayerName::Isha && isha_bedtime_enabled {
+            match parse_hhmm(isha_bedtime).and_then(|(h, m)| {
+                let normalized = format_hhmm(h, m);
+                resolve_isha_bedtime_utc(prayer_date, timezone, &normalized)
+                    .map(|dt| (dt, normalized))
+            }) {
+                Some((bedtime_utc, normalized)) if bedtime_utc < window_end => {
+                    (bedtime_utc, true, Some(normalized))
+                }
+                _ => (window_end, false, None),
+            }
+        } else {
+            (window_end, false, None)
+        };
+
+    let trigger_at = (effective_deadline - Duration::minutes(i64::from(clamped_lead)))
+        .max(window_start);
+
+    let remaining_secs = (window_end - now).num_seconds();
+    if now < trigger_at || remaining_secs < MIN_REMAINING_SECS_TO_NOTIFY {
+        return None;
+    }
+
+    let remaining_minutes = ((remaining_secs + 59) / 60).max(1) as u32;
+    Some(EvaluatedTrigger {
+        remaining_minutes,
+        trigger_at,
+        used_bedtime,
+        bedtime_hhmm,
+    })
+}
+
 pub fn build_reminder_payload(reminder: &DueReminder) -> PushNotificationPayload {
     let prayer_label = reminder.prayer.label();
-    let title = format!("{prayer_label} ends in {} min", reminder.remaining_minutes);
-
     let end_local_hm = reminder
         .window_end
         .with_timezone(&reminder.timezone)
         .format("%H:%M");
-    let body = format!(
-        "{prayer_label} window ends at {end_local_hm}. Pray and log it before time runs out."
-    );
+    let (title, body, isha_bedtime) = if reminder.prayer == PrayerName::Isha {
+        if let Some(ref bedtime_hhmm) = reminder.isha_bedtime {
+            (
+                format!("Isha before bedtime ({bedtime_hhmm})"),
+                format!(
+                    "Bedtime is at {bedtime_hhmm} (Isha ends at {end_local_hm}). Pray and log it before bed."
+                ),
+                Some(bedtime_hhmm.clone()),
+            )
+        } else {
+            (
+                format!("{prayer_label} ends in {} min", reminder.remaining_minutes),
+                format!(
+                    "{prayer_label} window ends at {end_local_hm}. Pray and log it before time runs out."
+                ),
+                None,
+            )
+        }
+    } else {
+        (
+            format!("{prayer_label} ends in {} min", reminder.remaining_minutes),
+            format!(
+                "{prayer_label} window ends at {end_local_hm}. Pray and log it before time runs out."
+            ),
+            None,
+        )
+    };
     let tag = format!(
         "salawat-reminder-{}-{}",
         reminder.prayer_date,
@@ -108,6 +261,7 @@ pub fn build_reminder_payload(reminder: &DueReminder) -> PushNotificationPayload
         group_name: None,
         participants: None,
         remaining_minutes: None,
+        isha_bedtime,
     }
 }
 
@@ -144,13 +298,39 @@ pub fn build_spectator_alert_payload(alert: &DueSpectatorAlert) -> PushNotificat
         .window_end
         .with_timezone(&alert.timezone)
         .format("%H:%M");
-    let body = format!(
-        "{} · {} ends in {} min (at {}).",
-        alert.group_name,
-        alert.prayer.label(),
-        alert.remaining_minutes,
-        end_local_hm
-    );
+    let (body, isha_bedtime) = if alert.prayer == PrayerName::Isha {
+        if let Some(ref bedtime_hhmm) = alert.isha_bedtime {
+            (
+                format!(
+                    "{} · Bedtime at {bedtime_hhmm} (Isha ends at {end_local_hm}).",
+                    alert.group_name
+                ),
+                Some(bedtime_hhmm.clone()),
+            )
+        } else {
+            (
+                format!(
+                    "{} · {} ends in {} min (at {}).",
+                    alert.group_name,
+                    alert.prayer.label(),
+                    alert.remaining_minutes,
+                    end_local_hm
+                ),
+                None,
+            )
+        }
+    } else {
+        (
+            format!(
+                "{} · {} ends in {} min (at {}).",
+                alert.group_name,
+                alert.prayer.label(),
+                alert.remaining_minutes,
+                end_local_hm
+            ),
+            None,
+        )
+    };
     let end_bucket = alert.window_end.timestamp().div_euclid(60);
     let tag = format!(
         "salawat-spectator-{}-{}-{}-{}",
@@ -178,12 +358,15 @@ pub fn build_spectator_alert_payload(alert: &DueSpectatorAlert) -> PushNotificat
         group_name: Some(alert.group_name.clone()),
         participants: Some(names),
         remaining_minutes: Some(alert.remaining_minutes),
+        isha_bedtime,
     }
 }
 
 struct CandidateUser {
     user_id: String,
     minutes_before_end: u32,
+    isha_bedtime_enabled: bool,
+    isha_bedtime: String,
     latitude: f64,
     longitude: f64,
     timezone: String,
@@ -201,6 +384,8 @@ pub fn collect_due_reminders(
     let mut stmt = conn.prepare(
         "SELECT u.id,
                 u.reminder_minutes_before_end,
+                u.isha_bedtime_enabled,
+                u.isha_bedtime,
                 u.latitude,
                 u.longitude,
                 u.timezone,
@@ -221,14 +406,18 @@ pub fn collect_due_reminders(
                 i64::from(MIN_REMINDER_MINUTES),
                 i64::from(MAX_REMINDER_MINUTES),
             ) as u32;
+            let bedtime_enabled_int: i64 = row.get(2)?;
+            let raw_bedtime: String = row.get(3)?;
             Ok(CandidateUser {
                 user_id: row.get(0)?,
                 minutes_before_end: clamped,
-                latitude: row.get(2)?,
-                longitude: row.get(3)?,
-                timezone: row.get(4)?,
-                method: row.get(5)?,
-                madhab: row.get(6)?,
+                isha_bedtime_enabled: bedtime_enabled_int != 0,
+                isha_bedtime: normalize_isha_bedtime(&raw_bedtime),
+                latitude: row.get(4)?,
+                longitude: row.get(5)?,
+                timezone: row.get(6)?,
+                method: row.get(7)?,
+                madhab: row.get(8)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -264,10 +453,15 @@ pub fn collect_due_reminders(
             let date_str = date.format("%Y-%m-%d").to_string();
 
             for w in windows {
-                let Some(remaining_minutes) = evaluate_reminder_trigger(
+                let Some(trigger) = evaluate_prayer_reminder_trigger(
+                    w.prayer,
+                    date,
                     w.window_start,
                     w.window_end,
+                    tz,
                     c.minutes_before_end,
+                    c.isha_bedtime_enabled,
+                    &c.isha_bedtime,
                     now,
                 ) else {
                     continue;
@@ -303,7 +497,8 @@ pub fn collect_due_reminders(
                     prayer: w.prayer,
                     window_end: w.window_end,
                     timezone: tz,
-                    remaining_minutes,
+                    remaining_minutes: trigger.remaining_minutes,
+                    isha_bedtime: trigger.bedtime_hhmm,
                 });
             }
         }
@@ -317,6 +512,8 @@ struct SpectatorAlertCandidateRow {
     group_id: String,
     group_name: String,
     minutes_before_end: u32,
+    isha_bedtime_enabled: bool,
+    isha_bedtime: String,
     participant_user_id: String,
     participant_display_name: String,
     latitude: f64,
@@ -337,6 +534,8 @@ pub fn collect_due_spectator_alerts(
                 sas.group_id,
                 g.name,
                 sas.minutes_before_end,
+                sas.isha_bedtime_enabled,
+                sas.isha_bedtime,
                 pm.user_id,
                 pu.display_name,
                 pu.latitude,
@@ -377,18 +576,22 @@ pub fn collect_due_spectator_alerts(
                 i64::from(MIN_REMINDER_MINUTES),
                 i64::from(MAX_REMINDER_MINUTES),
             ) as u32;
+            let bedtime_enabled_int: i64 = row.get(4)?;
+            let raw_bedtime: String = row.get(5)?;
             Ok(SpectatorAlertCandidateRow {
                 spectator_user_id: row.get(0)?,
                 group_id: row.get(1)?,
                 group_name: row.get(2)?,
                 minutes_before_end: clamped,
-                participant_user_id: row.get(4)?,
-                participant_display_name: row.get(5)?,
-                latitude: row.get(6)?,
-                longitude: row.get(7)?,
-                timezone: row.get(8)?,
-                method: row.get(9)?,
-                madhab: row.get(10)?,
+                isha_bedtime_enabled: bedtime_enabled_int != 0,
+                isha_bedtime: normalize_isha_bedtime(&raw_bedtime),
+                participant_user_id: row.get(6)?,
+                participant_display_name: row.get(7)?,
+                latitude: row.get(8)?,
+                longitude: row.get(9)?,
+                timezone: row.get(10)?,
+                method: row.get(11)?,
+                madhab: row.get(12)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -431,10 +634,15 @@ pub fn collect_due_spectator_alerts(
             let date_str = date.format("%Y-%m-%d").to_string();
 
             for w in windows {
-                let Some(remaining_minutes) = evaluate_reminder_trigger(
+                let Some(trigger) = evaluate_prayer_reminder_trigger(
+                    w.prayer,
+                    date,
                     w.window_start,
                     w.window_end,
+                    tz,
                     c.minutes_before_end,
+                    c.isha_bedtime_enabled,
+                    &c.isha_bedtime,
                     now,
                 ) else {
                     continue;
@@ -491,7 +699,8 @@ pub fn collect_due_spectator_alerts(
                     window_start: w.window_start,
                     window_end: w.window_end,
                     timezone: tz,
-                    remaining_minutes,
+                    remaining_minutes: trigger.remaining_minutes,
+                    isha_bedtime: trigger.bedtime_hhmm.clone(),
                     participants: Vec::new(),
                 });
                 if w.window_start < entry.window_start {
@@ -500,8 +709,11 @@ pub fn collect_due_spectator_alerts(
                 if w.window_end < entry.window_end {
                     entry.window_end = w.window_end;
                 }
-                if remaining_minutes < entry.remaining_minutes {
-                    entry.remaining_minutes = remaining_minutes;
+                if trigger.remaining_minutes < entry.remaining_minutes {
+                    entry.remaining_minutes = trigger.remaining_minutes;
+                }
+                if entry.isha_bedtime.is_none() && trigger.bedtime_hhmm.is_some() {
+                    entry.isha_bedtime = trigger.bedtime_hhmm;
                 }
                 if !entry
                     .participants
@@ -810,27 +1022,41 @@ pub fn spawn_reminder_scheduler(state: AppState) -> tokio::task::JoinHandle<()> 
 pub fn load_user_reminder_settings(
     conn: &Connection,
     user_id: &str,
-) -> Result<(bool, u32), AppError> {
-    let row: Option<(i64, i64)> = conn
+) -> Result<ReminderSettingsDto, AppError> {
+    let row: Option<(i64, i64, i64, String)> = conn
         .query_row(
-            "SELECT reminder_enabled, reminder_minutes_before_end FROM users WHERE id = ?1",
+            "SELECT reminder_enabled,
+                    reminder_minutes_before_end,
+                    isha_bedtime_enabled,
+                    isha_bedtime
+             FROM users
+             WHERE id = ?1",
             rusqlite::params![user_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let (enabled_int, mins) = row.unwrap_or((0, i64::from(DEFAULT_REMINDER_MINUTES)));
+    let (enabled_int, mins, bedtime_enabled_int, raw_bedtime) = row.unwrap_or((
+        0,
+        i64::from(DEFAULT_REMINDER_MINUTES),
+        if DEFAULT_ISHA_BEDTIME_ENABLED { 1 } else { 0 },
+        DEFAULT_ISHA_BEDTIME.to_string(),
+    ));
     let clamped = mins.clamp(
         i64::from(MIN_REMINDER_MINUTES),
         i64::from(MAX_REMINDER_MINUTES),
     ) as u32;
-    Ok((enabled_int != 0, clamped))
+    Ok(ReminderSettingsDto {
+        enabled: enabled_int != 0,
+        minutes_before_end: clamped,
+        isha_bedtime_enabled: bedtime_enabled_int != 0,
+        isha_bedtime: normalize_isha_bedtime(&raw_bedtime),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::Db;
-    use chrono::TimeZone;
 
     #[test]
     fn evaluate_trigger_respects_lead_time_bounds_and_window_start() {
@@ -1167,5 +1393,475 @@ mod tests {
             .with_conn(|conn| collect_due_spectator_alerts(conn, isha_trigger))
             .unwrap();
         assert!(due_isha_after_sent.is_empty());
+    }
+
+    #[test]
+    fn parse_hhmm_and_format_hhmm_validate_strict_24h() {
+        assert_eq!(parse_hhmm("00:00"), Some((0, 0)));
+        assert_eq!(parse_hhmm("00:30"), Some((0, 30)));
+        assert_eq!(parse_hhmm("09:05"), Some((9, 5)));
+        assert_eq!(parse_hhmm("12:00"), Some((12, 0)));
+        assert_eq!(parse_hhmm("22:00"), Some((22, 0)));
+        assert_eq!(parse_hhmm("23:59"), Some((23, 59)));
+        assert_eq!(parse_hhmm(" 22:15 "), Some((22, 15)));
+
+        for invalid in [
+            "",
+            "   ",
+            "24:00",
+            "23:60",
+            "9:00",
+            "22:5",
+            "22:00:00",
+            "-1:00",
+            "+2:00",
+            "ab:cd",
+            "2200",
+            "22-00",
+            "99:99",
+        ] {
+            assert_eq!(parse_hhmm(invalid), None, "expected None for {invalid:?}");
+        }
+
+        assert_eq!(format_hhmm(0, 5), "00:05");
+        assert_eq!(format_hhmm(22, 0), "22:00");
+        assert_eq!(normalize_isha_bedtime(" 21:30 "), "21:30");
+        assert_eq!(normalize_isha_bedtime("invalid"), DEFAULT_ISHA_BEDTIME);
+    }
+
+    #[test]
+    fn resolve_isha_bedtime_utc_anchors_evening_post_midnight_and_dst() {
+        let amman: chrono_tz::Tz = "Asia/Amman".parse().unwrap(); // UTC+3
+        let date = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+
+        // Evening bedtime (>= 12:00) anchors on prayer_date
+        assert_eq!(
+            resolve_isha_bedtime_utc(date, amman, "22:00"),
+            Some(Utc.with_ymd_and_hms(2026, 12, 19, 19, 0, 0).unwrap())
+        );
+
+        // Midnight & post-midnight (< 12:00) anchor on prayer_date + 1 day
+        assert_eq!(
+            resolve_isha_bedtime_utc(date, amman, "00:00"),
+            Some(Utc.with_ymd_and_hms(2026, 12, 19, 21, 0, 0).unwrap())
+        );
+        assert_eq!(
+            resolve_isha_bedtime_utc(date, amman, "00:30"),
+            Some(Utc.with_ymd_and_hms(2026, 12, 19, 21, 30, 0).unwrap())
+        );
+
+        // DST spring-forward gap in America/New_York (2026-03-08 jumps 02:00 -> 03:00 EDT/UTC-4)
+        let ny: chrono_tz::Tz = "America/New_York".parse().unwrap();
+        let spring_prayer_date = NaiveDate::from_ymd_opt(2026, 3, 7).unwrap();
+        assert_eq!(
+            resolve_isha_bedtime_utc(spring_prayer_date, ny, "02:30"),
+            Some(Utc.with_ymd_and_hms(2026, 3, 8, 7, 0, 0).unwrap())
+        );
+
+        // DST fall-back ambiguity in America/New_York (2026-11-01 01:30 occurs twice; picks earliest EDT/UTC-4)
+        let fall_prayer_date = NaiveDate::from_ymd_opt(2026, 10, 31).unwrap();
+        assert_eq!(
+            resolve_isha_bedtime_utc(fall_prayer_date, ny, "01:30"),
+            Some(Utc.with_ymd_and_hms(2026, 11, 1, 5, 30, 0).unwrap())
+        );
+
+        assert_eq!(resolve_isha_bedtime_utc(date, amman, "25:00"), None);
+    }
+
+    #[test]
+    fn evaluate_prayer_reminder_trigger_handles_isha_bedtime_cases() {
+        let amman: chrono_tz::Tz = "Asia/Amman".parse().unwrap(); // UTC+3
+        let date = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+
+        // Isha 18:10 local (15:10Z) -> Fajr 05:10 next day local (02:10Z)
+        let isha_start = Utc.with_ymd_and_hms(2026, 12, 19, 15, 10, 0).unwrap();
+        let isha_end = Utc.with_ymd_and_hms(2026, 12, 20, 2, 10, 0).unwrap();
+
+        // 1. 22:00 bedtime with 15m lead fires at 21:45 local (18:45Z), countdown still to Fajr (445m)
+        let before_2145 = Utc.with_ymd_and_hms(2026, 12, 19, 18, 44, 0).unwrap();
+        let at_2145 = Utc.with_ymd_and_hms(2026, 12, 19, 18, 45, 0).unwrap();
+        assert_eq!(
+            evaluate_prayer_reminder_trigger(
+                PrayerName::Isha,
+                date,
+                isha_start,
+                isha_end,
+                amman,
+                15,
+                true,
+                "22:00",
+                before_2145,
+            ),
+            None
+        );
+        let trig = evaluate_prayer_reminder_trigger(
+            PrayerName::Isha,
+            date,
+            isha_start,
+            isha_end,
+            amman,
+            15,
+            true,
+            "22:00",
+            at_2145,
+        )
+        .expect("should trigger at 21:45");
+        assert!(trig.used_bedtime);
+        assert_eq!(trig.bedtime_hhmm.as_deref(), Some("22:00"));
+        assert_eq!(trig.trigger_at, at_2145);
+        assert_eq!(trig.remaining_minutes, 445);
+
+        // Still valid after bedtime while before Fajr, but expires <10s before Fajr
+        let after_bedtime = Utc.with_ymd_and_hms(2026, 12, 19, 19, 30, 0).unwrap();
+        let trig_late = evaluate_prayer_reminder_trigger(
+            PrayerName::Isha,
+            date,
+            isha_start,
+            isha_end,
+            amman,
+            15,
+            true,
+            "22:00",
+            after_bedtime,
+        )
+        .expect("should remain due before Fajr");
+        assert!(trig_late.used_bedtime);
+        assert_eq!(trig_late.remaining_minutes, 400);
+
+        let almost_fajr = isha_end - Duration::seconds(5);
+        assert_eq!(
+            evaluate_prayer_reminder_trigger(
+                PrayerName::Isha,
+                date,
+                isha_start,
+                isha_end,
+                amman,
+                15,
+                true,
+                "22:00",
+                almost_fajr,
+            ),
+            None
+        );
+
+        // 2. Post-midnight 00:30 bedtime with 15m lead fires at 00:15 local (21:15Z on Dec 19)
+        let before_0015 = Utc.with_ymd_and_hms(2026, 12, 19, 21, 14, 0).unwrap();
+        let at_0015 = Utc.with_ymd_and_hms(2026, 12, 19, 21, 15, 0).unwrap();
+        assert_eq!(
+            evaluate_prayer_reminder_trigger(
+                PrayerName::Isha,
+                date,
+                isha_start,
+                isha_end,
+                amman,
+                15,
+                true,
+                "00:30",
+                before_0015,
+            ),
+            None
+        );
+        let trig_post = evaluate_prayer_reminder_trigger(
+            PrayerName::Isha,
+            date,
+            isha_start,
+            isha_end,
+            amman,
+            15,
+            true,
+            "00:30",
+            at_0015,
+        )
+        .expect("post-midnight bedtime should trigger at 00:15");
+        assert!(trig_post.used_bedtime);
+        assert_eq!(trig_post.bedtime_hhmm.as_deref(), Some("00:30"));
+        assert_eq!(trig_post.trigger_at, at_0015);
+        assert_eq!(trig_post.remaining_minutes, 295);
+
+        // 3. Bedtime before Isha start (summer high latitude: Isha starts 22:30, bedtime 22:00) clamps to Isha start
+        let late_isha_start = Utc.with_ymd_and_hms(2026, 12, 19, 19, 30, 0).unwrap(); // 22:30 local
+        let before_late_start = Utc.with_ymd_and_hms(2026, 12, 19, 19, 29, 0).unwrap();
+        assert_eq!(
+            evaluate_prayer_reminder_trigger(
+                PrayerName::Isha,
+                date,
+                late_isha_start,
+                isha_end,
+                amman,
+                15,
+                true,
+                "22:00",
+                before_late_start,
+            ),
+            None
+        );
+        let trig_clamped = evaluate_prayer_reminder_trigger(
+            PrayerName::Isha,
+            date,
+            late_isha_start,
+            isha_end,
+            amman,
+            15,
+            true,
+            "22:00",
+            late_isha_start,
+        )
+        .expect("clamped bedtime should trigger at Isha start");
+        assert!(trig_clamped.used_bedtime);
+        assert_eq!(trig_clamped.bedtime_hhmm.as_deref(), Some("22:00"));
+        assert_eq!(trig_clamped.trigger_at, late_isha_start);
+
+        // 4. Bedtime after Fajr (06:00 > 05:10 Fajr) falls back to Fajr
+        let before_fajr_lead = isha_end - Duration::minutes(16);
+        let at_fajr_lead = isha_end - Duration::minutes(15);
+        assert_eq!(
+            evaluate_prayer_reminder_trigger(
+                PrayerName::Isha,
+                date,
+                isha_start,
+                isha_end,
+                amman,
+                15,
+                true,
+                "06:00",
+                before_fajr_lead,
+            ),
+            None
+        );
+        let trig_fallback = evaluate_prayer_reminder_trigger(
+            PrayerName::Isha,
+            date,
+            isha_start,
+            isha_end,
+            amman,
+            15,
+            true,
+            "06:00",
+            at_fajr_lead,
+        )
+        .expect("bedtime after Fajr should fall back to Fajr lead");
+        assert!(!trig_fallback.used_bedtime);
+        assert_eq!(trig_fallback.bedtime_hhmm, None);
+        assert_eq!(trig_fallback.trigger_at, at_fajr_lead);
+        assert_eq!(trig_fallback.remaining_minutes, 15);
+
+        // 5. Disabled bedtime uses Fajr even when bedtime is 22:00
+        assert_eq!(
+            evaluate_prayer_reminder_trigger(
+                PrayerName::Isha,
+                date,
+                isha_start,
+                isha_end,
+                amman,
+                15,
+                false,
+                "22:00",
+                at_2145,
+            ),
+            None
+        );
+        let trig_disabled = evaluate_prayer_reminder_trigger(
+            PrayerName::Isha,
+            date,
+            isha_start,
+            isha_end,
+            amman,
+            15,
+            false,
+            "22:00",
+            at_fajr_lead,
+        )
+        .expect("disabled bedtime should fire before Fajr");
+        assert!(!trig_disabled.used_bedtime);
+        assert_eq!(trig_disabled.bedtime_hhmm, None);
+        assert_eq!(trig_disabled.remaining_minutes, 15);
+
+        // 6. Non-Isha prayers ignore bedtime completely
+        let maghrib_start = Utc.with_ymd_and_hms(2026, 12, 19, 13, 40, 0).unwrap(); // 16:40 local
+        let maghrib_end = isha_start; // 18:10 local
+        let at_1655 = Utc.with_ymd_and_hms(2026, 12, 19, 13, 55, 0).unwrap(); // 15m before 17:10
+        assert_eq!(
+            evaluate_prayer_reminder_trigger(
+                PrayerName::Maghrib,
+                date,
+                maghrib_start,
+                maghrib_end,
+                amman,
+                15,
+                true,
+                "17:10",
+                at_1655,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn collect_due_personal_and_spectator_isha_bedtime_alerts_format_copy_and_combine() {
+        let db = Db::open(":memory:").unwrap();
+        let tz: chrono_tz::Tz = "Asia/Amman".parse().unwrap();
+        let date = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let windows = compute_day_windows(
+            31.95,
+            35.945,
+            tz,
+            CalculationMethodDto::JordanAwqaf,
+            MadhabDto::Shafi,
+            date,
+        )
+        .unwrap();
+        let isha = &windows[4];
+        let isha_end_hm = isha.window_end.with_timezone(&tz).format("%H:%M").to_string();
+
+        db.with_conn(|conn| {
+            // Personal user u1 with default Isha bedtime (enabled=1, 22:00) and 15m lead
+            conn.execute(
+                "INSERT INTO users (id, google_sub, email, display_name, reminder_enabled, reminder_minutes_before_end, latitude, longitude, timezone, calculation_method, madhab, created_at)
+                 VALUES ('u1', 'dev:u1', 'u1@example.com', 'Ahmad', 1, 15, 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            // Second participant u2 (reminders off)
+            conn.execute(
+                "INSERT INTO users (id, google_sub, email, display_name, reminder_enabled, reminder_minutes_before_end, latitude, longitude, timezone, calculation_method, madhab, created_at)
+                 VALUES ('u2', 'dev:u2', 'u2@example.com', 'Omar', 0, 15, 31.95, 35.945, 'Asia/Amman', 'jordan_awqaf', 'shafi', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            // Spectator parent
+            conn.execute(
+                "INSERT INTO users (id, google_sub, email, display_name, reminder_enabled, reminder_minutes_before_end, created_at)
+                 VALUES ('parent', 'dev:parent', 'parent@example.com', 'Parent', 0, 15, '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO groups (id, name, created_by, latitude, longitude, timezone, calculation_method, madhab, scoring_config_json, created_at)
+                 VALUES ('g1', 'Family', 'u1', 0.0, 0.0, 'Asia/Amman', 'jordan_awqaf', 'shafi', '{}', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO group_members (group_id, user_id, role, joined_at) VALUES ('g1', 'u1', 'admin', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO group_members (group_id, user_id, role, joined_at) VALUES ('g1', 'u2', 'member', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO group_members (group_id, user_id, role, joined_at) VALUES ('g1', 'parent', 'spectator', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at, updated_at)
+                 VALUES ('ps_u1', 'u1', 'https://web.push.apple.com/Qu1', 'p256dh', 'auth', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at, updated_at)
+                 VALUES ('ps_parent', 'parent', 'https://web.push.apple.com/Qparent', 'p256dh', 'auth', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            // Spectator alert settings rely on table defaults (isha_bedtime_enabled=1, isha_bedtime='22:00')
+            conn.execute(
+                "INSERT INTO spectator_alert_settings (user_id, group_id, enabled, minutes_before_end, updated_at)
+                 VALUES ('parent', 'g1', 1, 15, '2026-12-01T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        // 21:44 Amman (18:44Z) -> neither personal nor spectator Isha bedtime alert is due yet
+        let at_2144 = Utc.with_ymd_and_hms(2026, 12, 19, 18, 44, 0).unwrap();
+        assert!(db
+            .with_conn(|conn| collect_due_reminders(conn, at_2144))
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .with_conn(|conn| collect_due_spectator_alerts(conn, at_2144))
+            .unwrap()
+            .is_empty());
+
+        // 21:45 Amman (18:45Z) -> both personal and combined spectator bedtime alerts fire!
+        let at_2145 = Utc.with_ymd_and_hms(2026, 12, 19, 18, 45, 0).unwrap();
+        let personal_due = db
+            .with_conn(|conn| collect_due_reminders(conn, at_2145))
+            .unwrap();
+        assert_eq!(personal_due.len(), 1);
+        assert_eq!(personal_due[0].prayer, PrayerName::Isha);
+        assert_eq!(personal_due[0].isha_bedtime.as_deref(), Some("22:00"));
+        assert!(personal_due[0].remaining_minutes > 300);
+
+        let personal_payload = build_reminder_payload(&personal_due[0]);
+        assert_eq!(personal_payload.title, "Isha before bedtime (22:00)");
+        assert_eq!(
+            personal_payload.body,
+            format!(
+                "Bedtime is at 22:00 (Isha ends at {isha_end_hm}). Pray and log it before bed."
+            )
+        );
+        assert_eq!(personal_payload.isha_bedtime.as_deref(), Some("22:00"));
+
+        let spectator_due = db
+            .with_conn(|conn| collect_due_spectator_alerts(conn, at_2145))
+            .unwrap();
+        assert_eq!(spectator_due.len(), 1);
+        assert_eq!(spectator_due[0].prayer, PrayerName::Isha);
+        assert_eq!(spectator_due[0].isha_bedtime.as_deref(), Some("22:00"));
+        assert_eq!(spectator_due[0].participants.len(), 2);
+        assert_eq!(spectator_due[0].participants[0].display_name, "Ahmad");
+        assert_eq!(spectator_due[0].participants[1].display_name, "Omar");
+        assert!(spectator_due[0].remaining_minutes > 300);
+
+        let spectator_payload = build_spectator_alert_payload(&spectator_due[0]);
+        assert_eq!(spectator_payload.title, "Ahmad & Omar haven't prayed Isha");
+        assert_eq!(
+            spectator_payload.body,
+            format!("Family · Bedtime at 22:00 (Isha ends at {isha_end_hm}).")
+        );
+        assert_eq!(spectator_payload.isha_bedtime.as_deref(), Some("22:00"));
+        assert_eq!(
+            spectator_payload.remaining_minutes,
+            Some(spectator_due[0].remaining_minutes)
+        );
+
+        // Disabling bedtime on both users and spectator_alert_settings reverts to Fajr trigger
+        db.with_conn(|conn| {
+            conn.execute("UPDATE users SET isha_bedtime_enabled = 0 WHERE id = 'u1'", [])?;
+            conn.execute(
+                "UPDATE spectator_alert_settings SET isha_bedtime_enabled = 0 WHERE user_id = 'parent' AND group_id = 'g1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(db
+            .with_conn(|conn| collect_due_reminders(conn, at_2145))
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .with_conn(|conn| collect_due_spectator_alerts(conn, at_2145))
+            .unwrap()
+            .is_empty());
+
+        let fajr_lead = isha.window_end - Duration::minutes(15);
+        let personal_fajr = db
+            .with_conn(|conn| collect_due_reminders(conn, fajr_lead))
+            .unwrap();
+        assert_eq!(personal_fajr.len(), 1);
+        assert_eq!(personal_fajr[0].isha_bedtime, None);
+        let personal_fajr_payload = build_reminder_payload(&personal_fajr[0]);
+        assert_eq!(personal_fajr_payload.title, "Isha ends in 15 min");
+        assert_eq!(personal_fajr_payload.isha_bedtime, None);
+
+        let spectator_fajr = db
+            .with_conn(|conn| collect_due_spectator_alerts(conn, fajr_lead))
+            .unwrap();
+        assert_eq!(spectator_fajr.len(), 1);
+        assert_eq!(spectator_fajr[0].isha_bedtime, None);
+        let spectator_fajr_payload = build_spectator_alert_payload(&spectator_fajr[0]);
+        assert!(spectator_fajr_payload
+            .body
+            .starts_with("Family · Isha ends in 15 min"));
+        assert_eq!(spectator_fajr_payload.isha_bedtime, None);
     }
 }
