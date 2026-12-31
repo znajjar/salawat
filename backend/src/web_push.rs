@@ -45,6 +45,8 @@ pub struct PushNotificationPayload {
     pub body: String,
     pub tag: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prayer: Option<PrayerName>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -53,6 +55,14 @@ pub struct PushNotificationPayload {
     pub window_end: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participants: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_minutes: Option<u32>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -514,10 +524,15 @@ mod tests {
             body: "Asr time ends at 15:42. Pray and log it before the window closes.".to_string(),
             tag: "salawat-reminder-2026-12-19-asr".to_string(),
             url: "/?tab=today".to_string(),
+            kind: None,
             prayer: Some(PrayerName::Asr),
             prayer_date: Some("2026-12-19".to_string()),
             window_end: Some("2026-12-19T12:42:00+00:00".to_string()),
             timezone: Some("Asia/Amman".to_string()),
+            group_id: None,
+            group_name: None,
+            participants: None,
+            remaining_minutes: None,
         };
         let raw = serde_json::to_vec(&payload).unwrap();
 

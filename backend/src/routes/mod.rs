@@ -109,6 +109,26 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/me/reminders/test", post(reminders::send_test_reminder))
         .route(
+            "/me/spectator-alerts",
+            get(reminders::get_spectator_alert_settings),
+        )
+        .route(
+            "/me/spectator-alerts/groups/{group_id}",
+            patch(reminders::update_spectator_group_alert),
+        )
+        .route(
+            "/me/spectator-alerts/test",
+            post(reminders::send_test_spectator_alert),
+        )
+        .route(
+            "/me/spectator-alerts/upcoming",
+            get(reminders::get_upcoming_spectator_alerts),
+        )
+        .route(
+            "/me/spectator-alerts/check",
+            get(reminders::check_spectator_alert),
+        )
+        .route(
             "/me/push-subscriptions",
             post(reminders::upsert_push_subscription).delete(reminders::delete_push_subscription),
         )

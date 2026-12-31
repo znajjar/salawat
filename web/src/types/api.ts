@@ -154,12 +154,41 @@ export interface PushSubscriptionPayload {
     auth: string;
   };
   user_agent?: string;
+  enable_personal_reminders?: boolean;
 }
 
 export interface TestReminderResponse {
   sent: number;
   failed: number;
   removed: number;
+}
+
+export interface SpectatorAlertParticipantDto {
+  user_id: string;
+  display_name: string;
+  avatar_url: string | null;
+  timezone: string | null;
+  location_configured: boolean;
+  watched: boolean;
+}
+
+export interface SpectatorAlertGroupDto {
+  group_id: string;
+  group_name: string;
+  group_timezone: string;
+  enabled: boolean;
+  minutes_before_end: number;
+  participants: SpectatorAlertParticipantDto[];
+}
+
+export interface SpectatorAlertSettingsResponse {
+  groups: SpectatorAlertGroupDto[];
+}
+
+export interface UpdateSpectatorGroupAlertRequest {
+  enabled?: boolean;
+  minutes_before_end?: number;
+  muted_participant_ids?: string[];
 }
 
 export interface InvitePreviewResponse {

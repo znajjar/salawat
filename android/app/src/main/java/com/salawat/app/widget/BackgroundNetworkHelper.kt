@@ -31,8 +31,13 @@ import com.salawat.app.data.ApiException
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.SessionStore
 import com.salawat.app.data.UpcomingSchedule
+import com.salawat.app.notifications.DEFAULT_REMINDER_MINUTES
+import com.salawat.app.notifications.MIN_REMAINING_MILLIS_TO_NOTIFY
 import com.salawat.app.notifications.PrayerReminderNotifications
 import com.salawat.app.notifications.PrayerReminderScheduler
+import com.salawat.app.notifications.SpectatorAlertNotifications
+import com.salawat.app.notifications.SpectatorAlertScheduler
+import com.salawat.app.notifications.computeNextProgressUpdateDelayMillis
 import com.salawat.app.notifications.formatLoggedNotificationBody
 import com.salawat.app.notifications.formatLoggedNotificationTitle
 import com.salawat.app.notifications.stableReminderRequestCode
@@ -45,27 +50,40 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
 import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 private const val BACKGROUND_SYNC_CHANNEL_ID = "salawat_background_sync"
 private const val WIDGET_LOG_FG_NOTIFICATION_ID = 992_001
 private const val NOTIF_LOG_FG_NOTIFICATION_ID = 992_002
 private const val SCHEDULE_SYNC_FG_NOTIFICATION_ID = 992_003
+private const val SPECTATOR_CHECK_FG_NOTIFICATION_ID = 992_004
+private const val SPECTATOR_SYNC_FG_NOTIFICATION_ID = 992_005
 
 private val DEFAULT_BACKGROUND_RETRY_DELAYS_MS = listOf(350L, 800L)
 private val FADE_OUT_ALPHAS = intArrayOf(205, 150, 95, 45, 0)
 
 /**
- * Coordinates cancellation of queued personal-tracking WorkManager jobs (schedule sync and
- * widget/notification quick-log workers) whenever the user enters pure spectator mode or signs out.
+ * Coordinates cancellation of queued WorkManager jobs cleanly across personal tracking
+ * and spectator participant prayer alerts.
  */
 object BackgroundWorkCoordinator {
     const val PERSONAL_TRACKING_WORK_TAG = "salawat_personal_tracking_work"
+    const val SPECTATOR_ALERT_WORK_TAG = "salawat_spectator_alert_work"
 
     fun cancelPersonalTrackingWork(context: Context) {
         try {
             WorkManager.getInstance(context.applicationContext)
                 .cancelAllWorkByTag(PERSONAL_TRACKING_WORK_TAG)
+        } catch (_: IllegalStateException) {
+            // WorkManager may be uninitialized in isolated unit-test environments
+        }
+    }
+
+    fun cancelSpectatorAlertWork(context: Context) {
+        try {
+            WorkManager.getInstance(context.applicationContext)
+                .cancelAllWorkByTag(SPECTATOR_ALERT_WORK_TAG)
         } catch (_: IllegalStateException) {
             // WorkManager may be uninitialized in isolated unit-test environments
         }
@@ -704,6 +722,295 @@ class WidgetScheduleSyncWorker(
             WorkManager.getInstance(appContext).enqueueUniqueWork(
                 UNIQUE_WORK_NAME,
                 policy,
+                request
+            )
+        }
+    }
+}
+
+/**
+ * Expedited WorkManager worker that verifies live with the server which watched participants
+ * still haven't logged a prayer before firing a combined spectator alert notification.
+ *
+ * Delegating network execution from [com.salawat.app.notifications.SpectatorAlertReceiver] to
+ * WorkManager with [NetworkType.CONNECTED] ensures Android 15+ background network restrictions
+ * do not block sockets/DNS when Salawat has no foreground Activity, and automatically skips
+ * stale alerts if the device was offline until the prayer window already ended.
+ */
+class SpectatorAlertCheckWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun getForegroundInfo(): ForegroundInfo =
+        createBackgroundSyncForegroundInfo(
+            context = applicationContext,
+            notificationId = SPECTATOR_CHECK_FG_NOTIFICATION_ID,
+            contentText = "Checking participant prayer status..."
+        )
+
+    override suspend fun doWork(): Result {
+        val groupId = inputData.getString(KEY_GROUP_ID)?.takeIf { it.isNotBlank() } ?: return Result.success()
+        val fallbackGroupName = inputData.getString(KEY_GROUP_NAME)?.takeIf { it.isNotBlank() } ?: "Group"
+        val prayerDate = inputData.getString(KEY_PRAYER_DATE)?.takeIf { it.isNotBlank() } ?: return Result.success()
+        val prayerKey = inputData.getString(KEY_PRAYER)?.takeIf { it.isNotBlank() } ?: return Result.success()
+        val participantIds = inputData.getNullableStringArray(KEY_PARTICIPANT_IDS)
+            ?.mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?.distinct()
+            ?: emptyList()
+        if (participantIds.isEmpty()) return Result.success()
+
+        val notificationId = inputData.getInt(KEY_NOTIFICATION_ID, 5_010_000)
+        val windowStartMillis = inputData.getLong(KEY_WINDOW_START_MILLIS, 0L)
+        val windowEndMillis = inputData.getLong(KEY_WINDOW_END_MILLIS, 0L)
+        val minutesBeforeEnd = inputData.getInt(KEY_MINUTES_BEFORE_END, DEFAULT_REMINDER_MINUTES)
+        val prayer = PrayerName.fromApi(prayerKey)
+
+        val appContext = applicationContext
+        val store = SessionStore(appContext)
+        val token = store.authToken
+        if (!store.spectatorAlertsEnabledAny || token.isNullOrBlank()) {
+            return Result.success()
+        }
+
+        val nowBeforeCheck = System.currentTimeMillis()
+        if (windowEndMillis <= 0L || windowEndMillis - nowBeforeCheck < MIN_REMAINING_MILLIS_TO_NOTIFY) {
+            return Result.success()
+        }
+
+        return try {
+            val workerHttpClient = ApiClient.clientForNetwork(resolveWorkerNetwork(this))
+            val api = ApiClient(
+                tokenManager = TokenManager.getInstance(appContext),
+                httpClient = workerHttpClient
+            )
+            val check = executeWithBackgroundRetry {
+                api.checkSpectatorAlert(
+                    baseUrl = store.serverUrl,
+                    token = token,
+                    groupId = groupId,
+                    date = prayerDate,
+                    prayer = prayer,
+                    participantIds = participantIds
+                )
+            }
+
+            if (!check.active) {
+                SpectatorAlertSyncWorker.enqueue(appContext)
+                return Result.success()
+            }
+
+            val unloggedNames = check.unloggedParticipants.map { it.displayName }
+            if (unloggedNames.isEmpty()) {
+                return Result.success()
+            }
+
+            val currentNow = System.currentTimeMillis()
+            if (windowEndMillis - currentNow < MIN_REMAINING_MILLIS_TO_NOTIFY) {
+                return Result.success()
+            }
+
+            val groupName = check.groupName?.takeIf { it.isNotBlank() } ?: fallbackGroupName
+            val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
+            val viewerTz = ZoneId.systemDefault().id
+
+            val shown = SpectatorAlertNotifications.showSpectatorAlert(
+                context = appContext,
+                notificationId = notificationId,
+                groupId = groupId,
+                groupName = groupName,
+                prayer = prayer,
+                participantNames = unloggedNames,
+                windowStartMillis = windowStartMillis,
+                windowEndMillis = windowEndMillis,
+                minutesBeforeEnd = minutesBeforeEnd,
+                viewerTimezone = viewerTz,
+                nowMillis = currentNow,
+                use24Hour = use24Hour,
+                isProgressUpdate = false
+            )
+
+            if (shown && windowStartMillis > 0L && windowEndMillis > windowStartMillis) {
+                val nextDelay = computeNextProgressUpdateDelayMillis(
+                    windowStartMillis = windowStartMillis,
+                    windowEndMillis = windowEndMillis,
+                    nowMillis = currentNow
+                )
+                if (nextDelay != null) {
+                    SpectatorAlertScheduler.scheduleProgressUpdate(
+                        context = appContext,
+                        notificationId = notificationId,
+                        groupId = groupId,
+                        groupName = groupName,
+                        prayerDate = prayerDate,
+                        prayer = prayer,
+                        participantNames = unloggedNames,
+                        windowStartMillis = windowStartMillis,
+                        windowEndMillis = windowEndMillis,
+                        minutesBeforeEnd = minutesBeforeEnd,
+                        triggerAtMillis = currentNow + nextDelay
+                    )
+                }
+            }
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val remainingAfterErr = windowEndMillis - System.currentTimeMillis()
+            if (isRetryableBackgroundFailure(e) && runAttemptCount < 2 && remainingAfterErr > 30_000L) {
+                Result.retry()
+            } else {
+                // Never false-alert a parent if we cannot verify live whether the participant prayed.
+                Result.success()
+            }
+        }
+    }
+
+    companion object {
+        private const val KEY_NOTIFICATION_ID = "notification_id"
+        private const val KEY_GROUP_ID = "group_id"
+        private const val KEY_GROUP_NAME = "group_name"
+        private const val KEY_PRAYER_DATE = "prayer_date"
+        private const val KEY_PRAYER = "prayer"
+        private const val KEY_PARTICIPANT_IDS = "participant_ids"
+        private const val KEY_WINDOW_START_MILLIS = "window_start_millis"
+        private const val KEY_WINDOW_END_MILLIS = "window_end_millis"
+        private const val KEY_MINUTES_BEFORE_END = "minutes_before_end"
+
+        fun enqueue(
+            context: Context,
+            notificationId: Int,
+            groupId: String,
+            groupName: String,
+            prayerDate: String,
+            prayer: PrayerName,
+            participantIds: List<String>,
+            windowStartMillis: Long,
+            windowEndMillis: Long,
+            minutesBeforeEnd: Int
+        ) {
+            val appContext = context.applicationContext
+            val store = SessionStore(appContext)
+            if (!store.spectatorAlertsEnabledAny || store.authToken.isNullOrBlank()) {
+                return
+            }
+
+            val input = Data.Builder()
+                .putInt(KEY_NOTIFICATION_ID, notificationId)
+                .putString(KEY_GROUP_ID, groupId)
+                .putString(KEY_GROUP_NAME, groupName)
+                .putString(KEY_PRAYER_DATE, prayerDate)
+                .putString(KEY_PRAYER, prayer.apiKey)
+                .putStringArray(KEY_PARTICIPANT_IDS, participantIds.toTypedArray())
+                .putLong(KEY_WINDOW_START_MILLIS, windowStartMillis)
+                .putLong(KEY_WINDOW_END_MILLIS, windowEndMillis)
+                .putInt(KEY_MINUTES_BEFORE_END, minutesBeforeEnd)
+                .build()
+
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+
+            val request = OneTimeWorkRequestBuilder<SpectatorAlertCheckWorker>()
+                .setInputData(input)
+                .setConstraints(constraints)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
+                .addTag(BackgroundWorkCoordinator.SPECTATOR_ALERT_WORK_TAG)
+                .build()
+
+            WorkManager.getInstance(appContext).enqueueUniqueWork(
+                "spectator_check_$notificationId",
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
+    }
+}
+
+/**
+ * Background WorkManager worker that refreshes the 7-day rolling spectator alert schedule
+ * (runs on daily midnight refresh and boot for both pure spectators and mixed-role users).
+ */
+class SpectatorAlertSyncWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun getForegroundInfo(): ForegroundInfo =
+        createBackgroundSyncForegroundInfo(
+            context = applicationContext,
+            notificationId = SPECTATOR_SYNC_FG_NOTIFICATION_ID,
+            contentText = "Refreshing participant prayer alerts..."
+        )
+
+    override suspend fun doWork(): Result {
+        val appContext = applicationContext
+        val store = SessionStore(appContext)
+        val token = store.authToken
+        if (token.isNullOrBlank()) {
+            SpectatorAlertScheduler.cancelAll(appContext)
+            return Result.success()
+        }
+
+        val workerHttpClient = ApiClient.clientForNetwork(resolveWorkerNetwork(this))
+        val api = ApiClient(
+            tokenManager = TokenManager.getInstance(appContext),
+            httpClient = workerHttpClient
+        )
+
+        return try {
+            val settings = executeWithBackgroundRetry(maxAttempts = 2) {
+                api.getSpectatorAlertSettings(store.serverUrl, token)
+            }
+            val anyEnabled = settings.groups.any { it.enabled }
+            store.spectatorAlertsEnabledAny = anyEnabled
+            if (!anyEnabled) {
+                store.cachedUpcomingSpectatorAlertsJson = null
+                SpectatorAlertScheduler.cancelAll(appContext)
+                return Result.success()
+            }
+
+            val upcoming = executeWithBackgroundRetry {
+                api.getUpcomingSpectatorAlerts(store.serverUrl, token, days = 7)
+            }
+            store.cachedUpcomingSpectatorAlertsJson = upcoming.toJson().toString()
+            SpectatorAlertScheduler.rescheduleFromCache(appContext)
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isRetryableBackgroundFailure(e) && runAttemptCount < 2) {
+                Result.retry()
+            } else {
+                Result.failure()
+            }
+        }
+    }
+
+    companion object {
+        private const val UNIQUE_WORK_NAME = "spectator_alerts_sync"
+
+        fun enqueue(context: Context) {
+            val appContext = context.applicationContext
+            val store = SessionStore(appContext)
+            if (store.authToken.isNullOrBlank()) {
+                return
+            }
+
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+
+            val request = OneTimeWorkRequestBuilder<SpectatorAlertSyncWorker>()
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                .addTag(BackgroundWorkCoordinator.SPECTATOR_ALERT_WORK_TAG)
+                .build()
+
+            WorkManager.getInstance(appContext).enqueueUniqueWork(
+                UNIQUE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
                 request
             )
         }

@@ -8,11 +8,14 @@ import {
   arrayBufferToBase64Url,
   buildReminderActionUrl,
   buildReminderNotificationTag,
+  buildSpectatorAlertUrl,
   clampReminderMinutes,
   computeReminderTriggerMs,
   dismissLoggedPrayerReminderNotifications,
   dismissPrayerReminderNotification,
   findDueForegroundReminders,
+  formatSpectatorAlertTitle,
+  formatSpectatorParticipantNames,
   getNotificationCapabilities,
   parseReminderNotificationQuery,
   urlBase64ToUint8Array,
@@ -307,5 +310,35 @@ describe('reminder notification dismissal helpers', () => {
 
     expect(await dismissLoggedPrayerReminderNotifications('2026-12-19', [], mockReg)).toBe(0);
     expect(await dismissPrayerReminderNotification('2026-12-19', 'asr', null)).toBe(0);
+  });
+});
+
+describe('spectator participant prayer alert helpers', () => {
+  it('formats singular, pair, and 3+ combined participant alert titles cleanly', () => {
+    expect(formatSpectatorParticipantNames([])).toBe('A participant');
+    expect(formatSpectatorParticipantNames(['Ahmad'])).toBe('Ahmad');
+    expect(formatSpectatorParticipantNames(['Ahmad', 'Omar'])).toBe('Ahmad & Omar');
+    expect(formatSpectatorParticipantNames(['Ahmad', 'Omar', 'Zaid'])).toBe(
+      'Ahmad, Omar & 1 other'
+    );
+    expect(formatSpectatorParticipantNames(['Ahmad', 'Omar', 'Zaid', 'Bilal'])).toBe(
+      'Ahmad, Omar & 2 others'
+    );
+
+    expect(formatSpectatorAlertTitle(['Ahmad'], 'asr')).toBe("Ahmad hasn't prayed Asr");
+    expect(formatSpectatorAlertTitle(['Ahmad', 'Omar'], 'asr')).toBe(
+      "Ahmad & Omar haven't prayed Asr"
+    );
+    expect(formatSpectatorAlertTitle(['Ahmad', 'Omar', 'Zaid'], 'fajr')).toBe(
+      "Ahmad, Omar & 1 other haven't prayed Fajr"
+    );
+    expect(formatSpectatorAlertTitle(['Ahmad', 'Omar', 'Zaid', 'Bilal'], 'isha')).toBe(
+      "Ahmad, Omar & 2 others haven't prayed Isha"
+    );
+  });
+
+  it('builds leaderboard deep-link URLs for spectator alerts', () => {
+    expect(buildSpectatorAlertUrl('grp-123')).toBe('/?tab=leaderboard&group=grp-123');
+    expect(buildSpectatorAlertUrl('  ')).toBe('/?tab=leaderboard');
   });
 });

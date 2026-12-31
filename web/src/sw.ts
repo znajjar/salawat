@@ -153,10 +153,36 @@ interface PushPayload {
   body?: string;
   tag?: string;
   url?: string;
+  kind?: string;
   prayer?: string;
   prayer_date?: string;
   window_end?: string;
   timezone?: string;
+  group_id?: string;
+  group_name?: string;
+  participants?: string[];
+  remaining_minutes?: number;
+}
+
+const KIND_SPECTATOR_ALERT = 'spectator_alert';
+
+function getViewerTimezone(fallbackTz?: string | null): string {
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (resolved && resolved.trim()) return resolved;
+  } catch {
+    // Fall back to payload timezone
+  }
+  return fallbackTz?.trim() || 'UTC';
+}
+
+function buildSpectatorTargetUrl(fallbackUrl: string, groupId: string | null): string {
+  const url = new URL(fallbackUrl || '/?tab=leaderboard', self.location.origin);
+  url.searchParams.set('tab', 'leaderboard');
+  if (groupId) {
+    url.searchParams.set('group', groupId);
+  }
+  return `${url.pathname}${url.search}`;
 }
 
 function buildActionTargetUrl(params: {
@@ -176,6 +202,9 @@ function buildActionTargetUrl(params: {
 
 async function focusOrOpenApp(params: {
   rawUrl: string;
+  kind?: string | null;
+  tab?: 'today' | 'leaderboard' | 'settings' | null;
+  groupId?: string | null;
   prayerDate: string | null;
   prayer: string | null;
   action: string | null;
@@ -193,6 +222,9 @@ async function focusOrOpenApp(params: {
         client.postMessage({
           type: 'SALAWAT_NOTIFICATION_CLICK',
           url: params.rawUrl,
+          kind: params.kind ?? null,
+          tab: params.tab ?? null,
+          groupId: params.groupId ?? null,
           prayerDate: params.prayerDate,
           prayer: params.prayer,
           action: params.action,
@@ -428,17 +460,52 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const title = payload.title?.trim() || 'Salawat Prayer Reminder';
+  const isSpectatorAlert = payload.kind === KIND_SPECTATOR_ALERT;
+  const title =
+    payload.title?.trim() ||
+    (isSpectatorAlert ? 'Participant Prayer Alert' : 'Salawat Prayer Reminder');
   const fallbackBody =
-    payload.body?.trim() || 'A prayer window is about to end. Open Salawat to pray and log.';
-  const tag = payload.tag?.trim() || 'salawat-prayer-reminder';
-  const url = payload.url?.trim() || '/?tab=today';
-  const hasPrayerContext = Boolean(payload.prayer && payload.prayer_date);
+    payload.body?.trim() ||
+    (isSpectatorAlert
+      ? 'A watched participant has an unlogged prayer ending soon.'
+      : 'A prayer window is about to end. Open Salawat to pray and log.');
+  const tag =
+    payload.tag?.trim() ||
+    (isSpectatorAlert ? 'salawat-spectator-alert' : 'salawat-prayer-reminder');
+  const groupId = payload.group_id?.trim() || null;
+  const url =
+    payload.url?.trim() ||
+    (isSpectatorAlert
+      ? buildSpectatorTargetUrl('/?tab=leaderboard', groupId)
+      : '/?tab=today');
+  const hasPersonalPrayerActions = !isSpectatorAlert && Boolean(payload.prayer && payload.prayer_date);
 
   event.waitUntil(
     (async () => {
       let body = fallbackBody;
-      if (payload.prayer && payload.window_end && payload.timezone) {
+      if (isSpectatorAlert && payload.prayer && payload.window_end) {
+        try {
+          const mode = await loadSwTimeFormatMode();
+          const use24Hour = resolveTimeFormat(mode, getSystemPrefers24Hour()) === '24h';
+          const prayerLabel = PRAYER_LABELS[payload.prayer.toLowerCase()] || 'Prayer';
+          const viewerTz = getViewerTimezone(payload.timezone);
+          const endFormatted = formatTimeInTimezone(payload.window_end, viewerTz, use24Hour);
+          if (endFormatted && endFormatted !== payload.window_end) {
+            const endMs = Date.parse(payload.window_end);
+            const liveMins = Number.isNaN(endMs)
+              ? null
+              : Math.max(1, Math.ceil((endMs - Date.now()) / 60_000));
+            const mins =
+              typeof payload.remaining_minutes === 'number' && payload.remaining_minutes > 0
+                ? payload.remaining_minutes
+                : liveMins ?? 1;
+            const prefix = payload.group_name?.trim() ? `${payload.group_name.trim()} · ` : '';
+            body = `${prefix}${prayerLabel} ends in ${mins} min (at ${endFormatted}).`;
+          }
+        } catch {
+          // Keep server-rendered fallback body
+        }
+      } else if (!isSpectatorAlert && payload.prayer && payload.window_end && payload.timezone) {
         try {
           const mode = await loadSwTimeFormatMode();
           const use24Hour = resolveTimeFormat(mode, getSystemPrefers24Hour()) === '24h';
@@ -464,10 +531,12 @@ self.addEventListener('push', (event) => {
         renotify: true,
         data: {
           url,
+          kind: payload.kind ?? null,
+          groupId,
           prayer: payload.prayer ?? null,
           prayerDate: payload.prayer_date ?? null,
         },
-        ...(hasPrayerContext
+        ...(hasPersonalPrayerActions
           ? {
               actions: [
                 { action: ACTION_PRAYED_NOW, title: 'Prayed Now' },
@@ -486,11 +555,35 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const data = event.notification.data ?? {};
-  const fallbackUrl = typeof data.url === 'string' && data.url.trim() ? data.url : '/?tab=today';
+  const kind = typeof data.kind === 'string' && data.kind.trim() ? data.kind.trim() : null;
+  const groupId =
+    typeof data.groupId === 'string' && data.groupId.trim() ? data.groupId.trim() : null;
+  const fallbackUrl =
+    typeof data.url === 'string' && data.url.trim()
+      ? data.url
+      : kind === KIND_SPECTATOR_ALERT
+        ? '/?tab=leaderboard'
+        : '/?tab=today';
   const prayer = typeof data.prayer === 'string' && data.prayer.trim() ? data.prayer : null;
   const prayerDate =
     typeof data.prayerDate === 'string' && data.prayerDate.trim() ? data.prayerDate : null;
   const action = typeof event.action === 'string' && event.action.trim() ? event.action : null;
+
+  if (kind === KIND_SPECTATOR_ALERT) {
+    const spectatorUrl = buildSpectatorTargetUrl(fallbackUrl, groupId);
+    event.waitUntil(
+      focusOrOpenApp({
+        rawUrl: spectatorUrl,
+        kind: KIND_SPECTATOR_ALERT,
+        tab: 'leaderboard',
+        groupId,
+        prayerDate: null,
+        prayer: null,
+        action: null,
+      })
+    );
+    return;
+  }
 
   if (action === ACTION_PRAYED_NOW && prayer && prayerDate) {
     event.waitUntil(

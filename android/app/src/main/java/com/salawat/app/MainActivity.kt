@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import com.salawat.app.auth.isAuthCallbackUrl
 import com.salawat.app.notifications.PrayerReminderNotifications
+import com.salawat.app.notifications.SpectatorAlertNotifications
 import com.salawat.app.ui.SalawatApp
 import com.salawat.app.ui.SalawatViewModel
 import com.salawat.app.ui.theme.SalawatTheme
@@ -107,6 +108,25 @@ class MainActivity : ComponentActivity() {
         )
         if (dismissNotificationId > 0) {
             PrayerReminderNotifications.dismiss(this, dismissNotificationId)
+            intent.removeExtra(PrayerReminderNotifications.EXTRA_DISMISS_NOTIFICATION_ID)
+        }
+
+        val dismissSpectatorNotificationId = intent.getIntExtra(
+            SpectatorAlertNotifications.EXTRA_DISMISS_SPECTATOR_NOTIFICATION_ID,
+            0
+        )
+        if (dismissSpectatorNotificationId > 0) {
+            SpectatorAlertNotifications.dismiss(this, dismissSpectatorNotificationId)
+            intent.removeExtra(SpectatorAlertNotifications.EXTRA_DISMISS_SPECTATOR_NOTIFICATION_ID)
+        }
+
+        val openLeaderboardGroupId = intent.getStringExtra(
+            SpectatorAlertNotifications.EXTRA_OPEN_LEADERBOARD_GROUP_ID
+        )
+        if (!openLeaderboardGroupId.isNullOrBlank()) {
+            intent.removeExtra(SpectatorAlertNotifications.EXTRA_OPEN_LEADERBOARD_GROUP_ID)
+            viewModel.handleSpectatorAlertIntent(openLeaderboardGroupId)
+            return
         }
 
         val openToday = intent.getBooleanExtra(PrayerReminderNotifications.EXTRA_OPEN_TODAY, false)

@@ -40,6 +40,7 @@ import com.salawat.app.data.MadhabOption
 import com.salawat.app.data.PrayerName
 import com.salawat.app.data.ServerConfig
 import com.salawat.app.data.SessionStore
+import com.salawat.app.data.SpectatorAlertGroup
 import com.salawat.app.data.ThemeMode
 import com.salawat.app.data.TimeFormatMode
 import com.salawat.app.data.TimingStatus
@@ -50,6 +51,8 @@ import com.salawat.app.notifications.MAX_REMINDER_MINUTES
 import com.salawat.app.notifications.MIN_REMINDER_MINUTES
 import com.salawat.app.notifications.PrayerReminderNotifications
 import com.salawat.app.notifications.PrayerReminderScheduler
+import com.salawat.app.notifications.SpectatorAlertNotifications
+import com.salawat.app.notifications.SpectatorAlertScheduler
 import com.salawat.app.notifications.clampReminderMinutes
 import com.salawat.app.ui.components.AppUpdateUiState
 import com.salawat.app.update.AppUpdateLogic
@@ -219,6 +222,8 @@ data class SalawatUiState(
     val remindersEnabled: Boolean = false,
     val reminderMinutesBeforeEnd: Int = 15,
     val savingReminders: Boolean = false,
+    val spectatorAlertGroups: List<SpectatorAlertGroup> = emptyList(),
+    val savingSpectatorAlerts: Boolean = false,
     val updateState: AppUpdateUiState = AppUpdateUiState(),
     val errorMessage: String? = null,
     val statusMessage: String? = null
@@ -235,6 +240,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
     private var prayerLogsRequestSeq: Long = 0L
     private var leaderboardRequestSeq: Long = 0L
     private var pendingNotificationDate: LocalDate? = null
+    private var pendingSpectatorAlertGroupId: String? = null
     private var liveConfigLoaded = false
 
     private val initialServerConfig: ServerConfig? = store.getCachedAuthConfig(store.serverUrl)?.let { cached ->
@@ -505,6 +511,146 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(statusMessage = "Test reminder notification sent")
             } else {
                 it.copy(errorMessage = "Enable notification permission first to test alerts")
+            }
+        }
+    }
+
+    fun updateSpectatorGroupAlert(
+        groupId: String,
+        enabled: Boolean? = null,
+        minutesBeforeEnd: Int? = null,
+        mutedParticipantIds: List<String>? = null
+    ) {
+        if (minutesBeforeEnd != null && minutesBeforeEnd !in MIN_REMINDER_MINUTES..MAX_REMINDER_MINUTES) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Enter a value between $MIN_REMINDER_MINUTES and $MAX_REMINDER_MINUTES minutes"
+                )
+            }
+            return
+        }
+        val token = store.authToken ?: return
+        val appContext = getApplication<Application>()
+        viewModelScope.launch {
+            _uiState.update { it.copy(savingSpectatorAlerts = true, errorMessage = null) }
+            try {
+                val updated = api.updateSpectatorGroupAlert(
+                    baseUrl = _uiState.value.serverUrl,
+                    token = token,
+                    groupId = groupId,
+                    enabled = enabled,
+                    minutesBeforeEnd = minutesBeforeEnd,
+                    mutedParticipantIds = mutedParticipantIds
+                )
+                val updatedGroups = _uiState.value.spectatorAlertGroups.let { current ->
+                    if (current.any { it.groupId == updated.groupId }) {
+                        current.map { if (it.groupId == updated.groupId) updated else it }
+                    } else {
+                        current + updated
+                    }
+                }
+                val anyEnabled = updatedGroups.any { it.enabled }
+                store.spectatorAlertsEnabledAny = anyEnabled
+
+                if (anyEnabled) {
+                    syncUpcomingSpectatorAlertsNow()
+                } else {
+                    store.cachedUpcomingSpectatorAlertsJson = null
+                    SpectatorAlertScheduler.cancelAll(appContext)
+                    BackgroundWorkCoordinator.cancelSpectatorAlertWork(appContext)
+                }
+
+                val statusMsg = when {
+                    enabled == true ->
+                        "Participant alerts enabled for ${updated.groupName} (${updated.minutesBeforeEnd} min before end)"
+                    enabled == false ->
+                        "Participant alerts turned off for ${updated.groupName}"
+                    minutesBeforeEnd != null ->
+                        "${updated.groupName} alerts set to ${updated.minutesBeforeEnd} min before prayer ends"
+                    mutedParticipantIds != null -> {
+                        val watchedCount = updated.participants.count { it.watched }
+                        if (watchedCount == updated.participants.size) {
+                            "Watching all participants in ${updated.groupName}"
+                        } else {
+                            "Watching $watchedCount of ${updated.participants.size} in ${updated.groupName}"
+                        }
+                    }
+                    else -> "Participant alert settings saved"
+                }
+
+                _uiState.update {
+                    it.copy(
+                        spectatorAlertGroups = updatedGroups,
+                        savingSpectatorAlerts = false,
+                        statusMessage = statusMsg
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        savingSpectatorAlerts = false,
+                        errorMessage = e.message ?: "Failed to update participant prayer alerts"
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendTestSpectatorAlert(groupId: String? = null) {
+        val appContext = getApplication<Application>()
+        val targetGroup = _uiState.value.spectatorAlertGroups.firstOrNull { it.groupId == groupId }
+            ?: _uiState.value.spectatorAlertGroups.firstOrNull { it.enabled }
+            ?: _uiState.value.spectatorAlertGroups.firstOrNull()
+        val resolvedGroupId = targetGroup?.groupId ?: _uiState.value.activeGroup?.id.orEmpty()
+        val resolvedGroupName = targetGroup?.groupName ?: _uiState.value.activeGroup?.name ?: "Group"
+        val sampleNames = targetGroup?.participants
+            ?.filter { it.watched }
+            ?.map { it.displayName }
+            ?.take(3)
+            .orEmpty()
+        val leadMinutes = targetGroup?.minutesBeforeEnd ?: 15
+        val use24Hour = store.timeFormatMode.is24Hour(DateFormat.is24HourFormat(appContext))
+
+        val shown = SpectatorAlertNotifications.showTestSpectatorAlert(
+            context = appContext,
+            groupId = resolvedGroupId,
+            groupName = resolvedGroupName,
+            sampleParticipantNames = sampleNames,
+            minutesBeforeEnd = leadMinutes,
+            use24Hour = use24Hour,
+            viewerTimezone = ZoneId.systemDefault().id
+        )
+        _uiState.update {
+            if (shown) {
+                it.copy(statusMessage = "Test participant alert sent")
+            } else {
+                it.copy(errorMessage = "Enable notification permission first to test alerts")
+            }
+        }
+    }
+
+    fun handleSpectatorAlertIntent(groupId: String) {
+        val cleanGroupId = groupId.trim()
+        _uiState.update {
+            it.copy(
+                activeTab = MainTab.LEADERBOARD,
+                showAvatarCreator = false,
+                showGroupSettings = false,
+                showGroupPrayerLog = false
+            )
+        }
+        if (_uiState.value.currentUser == null) {
+            if (cleanGroupId.isNotEmpty()) {
+                pendingSpectatorAlertGroupId = cleanGroupId
+            }
+            return
+        }
+        if (cleanGroupId.isNotEmpty()) {
+            openGroup(cleanGroupId, switchToLeaderboard = true)
+        } else {
+            val activeId = _uiState.value.activeGroup?.id
+            if (activeId != null) {
+                loadLeaderboard(activeId, clampedSelectedLeaderboardDate())
             }
         }
     }
@@ -840,6 +986,47 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun refreshSpectatorAlertsFromServer() {
+        val token = store.authToken ?: return
+        val appContext = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val res = api.getSpectatorAlertSettings(_uiState.value.serverUrl, token)
+                val anyEnabled = res.groups.any { it.enabled }
+                store.spectatorAlertsEnabledAny = anyEnabled
+                _uiState.update { it.copy(spectatorAlertGroups = res.groups) }
+                if (anyEnabled) {
+                    syncUpcomingSpectatorAlertsNow()
+                } else {
+                    store.cachedUpcomingSpectatorAlertsJson = null
+                    SpectatorAlertScheduler.cancelAll(appContext)
+                    BackgroundWorkCoordinator.cancelSpectatorAlertWork(appContext)
+                }
+            } catch (_: Exception) {
+                if (store.spectatorAlertsEnabledAny) {
+                    SpectatorAlertScheduler.rescheduleFromCache(appContext)
+                }
+            }
+        }
+    }
+
+    private suspend fun syncUpcomingSpectatorAlertsNow() {
+        val token = store.authToken ?: return
+        val appContext = getApplication<Application>()
+        if (!store.spectatorAlertsEnabledAny) {
+            store.cachedUpcomingSpectatorAlertsJson = null
+            SpectatorAlertScheduler.cancelAll(appContext)
+            return
+        }
+        try {
+            val upcoming = api.getUpcomingSpectatorAlerts(_uiState.value.serverUrl, token, days = 7)
+            store.cachedUpcomingSpectatorAlertsJson = upcoming.toJson().toString()
+            SpectatorAlertScheduler.rescheduleFromCache(appContext)
+        } catch (_: Exception) {
+            SpectatorAlertScheduler.rescheduleFromCache(appContext)
+        }
+    }
+
     private fun computePureSpectator(
         groups: List<GroupSummary>,
         userLocation: UserLocation?
@@ -1022,6 +1209,8 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
             val notifDate = pendingNotificationDate
             pendingNotificationDate = null
+            val alertGroupId = pendingSpectatorAlertGroupId
+            pendingSpectatorAlertGroupId = null
             val tz = safeZoneId(user.location?.timezone)
             val initialDate = notifDate ?: LocalDate.now(tz)
             val joinedDate = joinedGroup?.let { LocalDate.now(safeZoneId(it.timezone)) }
@@ -1032,6 +1221,7 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
 
             val resolvedTab = when {
                 joinedGroup != null -> MainTab.LEADERBOARD
+                alertGroupId != null -> MainTab.LEADERBOARD
                 pureSpectator -> MainTab.LEADERBOARD
                 else -> coerceActiveTab(_uiState.value.activeTab, pureSpectator)
             }
@@ -1077,15 +1267,22 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 loadSchedule(initialDate)
                 refreshUpcomingReminders()
             }
+            if (groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                refreshSpectatorAlertsFromServer()
+            }
 
             if (joinedGroup != null && joinedDate != null) {
                 loadLeaderboard(joinedGroup.id, joinedDate)
             } else {
                 val savedGroupId = store.activeGroupId
-                val targetGroupId = savedGroupId?.takeIf { id -> groups.any { it.id == id } }
+                val targetGroupId = alertGroupId?.takeIf { id -> groups.any { it.id == id } }
+                    ?: savedGroupId?.takeIf { id -> groups.any { it.id == id } }
                     ?: groups.firstOrNull()?.id
                 if (targetGroupId != null) {
-                    openGroup(targetGroupId, switchToLeaderboard = pureSpectator)
+                    openGroup(
+                        targetGroupId,
+                        switchToLeaderboard = pureSpectator || alertGroupId != null
+                    )
                 }
             }
         } catch (e: CancellationException) {
@@ -1094,7 +1291,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             if (e.statusCode == 401) {
                 val appContext = getApplication<Application>()
                 PrayerReminderScheduler.cancelAll(appContext)
+                SpectatorAlertScheduler.cancelAll(appContext)
                 BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
+                BackgroundWorkCoordinator.cancelSpectatorAlertWork(appContext)
                 store.clearAuth()
                 PrayerRowWidgetUpdater.updateAll(appContext)
                 DayLandscapeWidgetUpdater.updateAll(appContext)
@@ -1138,7 +1337,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         prayerLogsJob?.cancel()
         val appContext = getApplication<Application>()
         PrayerReminderScheduler.cancelAll(appContext)
+        SpectatorAlertScheduler.cancelAll(appContext)
         BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
+        BackgroundWorkCoordinator.cancelSpectatorAlertWork(appContext)
         _uiState.update { state ->
             SalawatUiState(
                 serverUrl = state.serverUrl,
@@ -1565,6 +1766,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             loadSchedule(today)
             refreshUpcomingReminders()
         }
+        if (groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+            refreshSpectatorAlertsFromServer()
+        }
 
         if (joinedGroup != null && joinedDate != null) {
             loadLeaderboard(joinedGroup.id, joinedDate)
@@ -1585,7 +1789,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
         val authConfig = _uiState.value.serverConfig?.auth ?: store.getCachedAuthConfig(baseUrl)
         val appContext = getApplication<Application>()
         PrayerReminderScheduler.cancelAll(appContext)
+        SpectatorAlertScheduler.cancelAll(appContext)
         BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
+        BackgroundWorkCoordinator.cancelSpectatorAlertWork(appContext)
         store.clearAuth()
         _uiState.update {
             SalawatUiState(
@@ -1650,6 +1856,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 refreshMyLocation()
                 if (!isPure) {
                     refreshReminderSettingsFromServer()
+                }
+                if (_uiState.value.groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                    refreshSpectatorAlertsFromServer()
                 }
             }
         }
@@ -1721,6 +1930,11 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
+                if (remainingGroups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                    refreshSpectatorAlertsFromServer()
+                } else {
+                    _uiState.update { it.copy(spectatorAlertGroups = emptyList()) }
+                }
                 if (nextGroupId != null) {
                     openGroup(nextGroupId, switchToLeaderboard = false)
                 }
@@ -1815,6 +2029,11 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
                 refreshGroups()
+                if (_uiState.value.groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                    refreshSpectatorAlertsFromServer()
+                } else {
+                    _uiState.update { it.copy(spectatorAlertGroups = emptyList()) }
+                }
                 if (_uiState.value.activeGroup?.id == updated.id) {
                     loadLeaderboard(updated.id, clampedSelectedLeaderboardDate(updated.timezone))
                     if (filterCleared && _uiState.value.showGroupPrayerLog) {
@@ -1847,6 +2066,11 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
+                if (groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                    refreshSpectatorAlertsFromServer()
+                } else {
+                    _uiState.update { it.copy(spectatorAlertGroups = emptyList()) }
+                }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = e.message ?: "Failed to load groups") }
             }
@@ -1893,6 +2117,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
+                if (groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                    refreshSpectatorAlertsFromServer()
+                }
                 loadLeaderboard(group.id, todayInGroup)
             } catch (e: Exception) {
                 _uiState.update {
@@ -1961,6 +2188,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
+                if (groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                    refreshSpectatorAlertsFromServer()
+                }
                 loadLeaderboard(group.id, todayInGroup)
             } catch (e: Exception) {
                 store.pendingInviteCode = null
@@ -2020,6 +2250,9 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 applySpectatorTransitionSideEffects(wasPure, nowPure)
+                if (_uiState.value.groups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+                    refreshSpectatorAlertsFromServer()
+                }
                 loadLeaderboard(group.id, todayInGroup)
             } catch (e: ApiException) {
                 if (e.statusCode == 403 || e.statusCode == 404) {
@@ -2131,6 +2364,11 @@ class SalawatViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         applySpectatorTransitionSideEffects(wasPure, nowPure)
+        if (remainingGroups.any { it.isSpectator } || store.spectatorAlertsEnabledAny) {
+            refreshSpectatorAlertsFromServer()
+        } else {
+            _uiState.update { it.copy(spectatorAlertGroups = emptyList()) }
+        }
         if (nextGroupId != null) {
             openGroup(nextGroupId, switchToLeaderboard = false)
         }

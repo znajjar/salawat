@@ -166,6 +166,39 @@ impl Db {
                     PRIMARY KEY (user_id, prayer_date, prayer)
                 );
 
+                CREATE TABLE IF NOT EXISTS spectator_alert_settings (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    minutes_before_end INTEGER NOT NULL DEFAULT 15,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, group_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_spectator_alert_settings_enabled
+                    ON spectator_alert_settings (enabled, group_id);
+
+                CREATE TABLE IF NOT EXISTS spectator_alert_muted_participants (
+                    spectator_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                    participant_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (spectator_user_id, group_id, participant_user_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS sent_spectator_reminders (
+                    spectator_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                    participant_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    prayer_date TEXT NOT NULL,
+                    prayer TEXT NOT NULL CHECK(prayer IN ('fajr', 'dhuhr', 'asr', 'maghrib', 'isha')),
+                    sent_at TEXT NOT NULL,
+                    PRIMARY KEY (spectator_user_id, group_id, participant_user_id, prayer_date, prayer)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_sent_spectator_reminders_sent_at
+                    ON sent_spectator_reminders (sent_at);
+
                 CREATE TABLE IF NOT EXISTS user_prayer_days (
                     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     prayer_date TEXT NOT NULL,

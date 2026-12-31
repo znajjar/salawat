@@ -79,6 +79,36 @@ pub fn require_admin_role(
     Ok(())
 }
 
+fn clear_spectator_config_for_user(
+    conn: &Connection,
+    group_id: &str,
+    user_id: &str,
+) -> Result<(), AppError> {
+    conn.execute(
+        "DELETE FROM spectator_alert_settings WHERE group_id = ?1 AND user_id = ?2",
+        rusqlite::params![group_id, user_id],
+    )?;
+    conn.execute(
+        "DELETE FROM spectator_alert_muted_participants
+         WHERE group_id = ?1 AND spectator_user_id = ?2",
+        rusqlite::params![group_id, user_id],
+    )?;
+    Ok(())
+}
+
+fn clear_muted_entries_for_participant(
+    conn: &Connection,
+    group_id: &str,
+    participant_user_id: &str,
+) -> Result<(), AppError> {
+    conn.execute(
+        "DELETE FROM spectator_alert_muted_participants
+         WHERE group_id = ?1 AND participant_user_id = ?2",
+        rusqlite::params![group_id, participant_user_id],
+    )?;
+    Ok(())
+}
+
 pub fn load_group_detail(
     conn: &Connection,
     group_id: &str,
@@ -553,6 +583,7 @@ pub async fn join_invite(
                     "UPDATE group_members SET role = 'member' WHERE group_id = ?1 AND user_id = ?2",
                     rusqlite::params![group_id, auth.user.id],
                 )?;
+                clear_spectator_config_for_user(&tx, &group_id, &auth.user.id)?;
                 tx.execute(
                     "UPDATE group_invites SET uses = uses + 1 WHERE UPPER(code) = ?1",
                     rusqlite::params![normalized],
@@ -584,6 +615,8 @@ pub async fn leave_group(
             "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
             rusqlite::params![group_id, auth.user.id],
         )?;
+        clear_spectator_config_for_user(&tx, &group_id, &auth.user.id)?;
+        clear_muted_entries_for_participant(&tx, &group_id, &auth.user.id)?;
 
         if my_role == GroupRole::Spectator.as_str() {
             tx.commit()?;
@@ -720,6 +753,11 @@ pub async fn update_member_role(
             "UPDATE group_members SET role = ?1 WHERE group_id = ?2 AND user_id = ?3",
             rusqlite::params![next_role.as_str(), group_id, target_id],
         )?;
+        if next_role == GroupRole::Spectator {
+            clear_muted_entries_for_participant(&tx, &group_id, &target_id)?;
+        } else {
+            clear_spectator_config_for_user(&tx, &group_id, &target_id)?;
+        }
 
         let detail = load_group_detail(&tx, &group_id, &auth.user.id)?;
         tx.commit()?;
@@ -770,6 +808,8 @@ pub async fn kick_member(
             "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
             rusqlite::params![group_id, target_id],
         )?;
+        clear_spectator_config_for_user(&tx, &group_id, &target_id)?;
+        clear_muted_entries_for_participant(&tx, &group_id, &target_id)?;
 
         let detail = load_group_detail(&tx, &group_id, &auth.user.id)?;
         tx.commit()?;

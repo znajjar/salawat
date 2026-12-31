@@ -13,7 +13,9 @@ use salawat_backend::build_app_state;
 use salawat_backend::config::Config;
 use salawat_backend::db::Db;
 use salawat_backend::models::{AuthResponse, PrayerName, UserDto};
-use salawat_backend::reminders::collect_due_reminders;
+use salawat_backend::reminders::{
+    build_spectator_alert_payload, collect_due_reminders, collect_due_spectator_alerts,
+};
 use salawat_backend::routes::build_router;
 use salawat_backend::state::AppState;
 
@@ -7887,4 +7889,401 @@ async fn leaderboard_historical_day_and_month_snapshots_streaks_slots_and_valida
         assert!(!raw.contains("kareem-hist@example.com"));
         assert!(!raw.contains("mom-hist@example.com"));
     }
+}
+
+#[tokio::test]
+async fn spectator_prayer_alerts_crud_combining_upcoming_check_and_role_cleanup() {
+    let (state, app) = test_app_with_config(base_config());
+
+    // Create 3 participants (Ahmad, Omar, Zaid) and 1 spectator (Parent)
+    let (_, ahmad_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Ahmad", "email": "ahmad-spec@example.com" })),
+    )
+    .await;
+    let ahmad_token = ahmad_auth["token"].as_str().unwrap().to_string();
+    let ahmad_id = ahmad_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, omar_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Omar", "email": "omar-spec@example.com" })),
+    )
+    .await;
+    let omar_token = omar_auth["token"].as_str().unwrap().to_string();
+    let omar_id = omar_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, zaid_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Zaid", "email": "zaid-spec@example.com" })),
+    )
+    .await;
+    let zaid_token = zaid_auth["token"].as_str().unwrap().to_string();
+    let zaid_id = zaid_auth["user"]["id"].as_str().unwrap().to_string();
+
+    let (_, parent_auth) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/dev",
+        None,
+        Some(json!({ "display_name": "Parent", "email": "parent-spec@example.com" })),
+    )
+    .await;
+    let parent_token = parent_auth["token"].as_str().unwrap().to_string();
+    let parent_id = parent_auth["user"]["id"].as_str().unwrap().to_string();
+
+    // Configure identical Amman prayer locations for all 3 children (parent stays unconfigured)
+    for tok in [&ahmad_token, &omar_token, &zaid_token] {
+        let (st, _) = send_json(
+            &app,
+            Method::PATCH,
+            "/api/me/location",
+            Some(tok),
+            Some(json!({
+                "latitude": 31.95,
+                "longitude": 35.945,
+                "timezone": "Asia/Amman",
+                "calculation_method": "jordan_awqaf",
+                "madhab": "shafi"
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    // Ahmad creates Family group
+    let (st, grp) = send_json(
+        &app,
+        Method::POST,
+        "/api/groups",
+        Some(&ahmad_token),
+        Some(json!({ "name": "Family", "timezone": "Asia/Amman" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let group_id = grp["id"].as_str().unwrap().to_string();
+
+    // Invite Omar & Zaid as members, Parent as spectator
+    let (st, mem_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&ahmad_token),
+        Some(json!({ "role": "member" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let mem_code = mem_inv["code"].as_str().unwrap().to_string();
+
+    for tok in [&omar_token, &zaid_token] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/invites/{mem_code}/join"),
+            Some(tok),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    let (st, spec_inv) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/groups/{group_id}/invites"),
+        Some(&ahmad_token),
+        Some(json!({ "role": "spectator" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let spec_code = spec_inv["code"].as_str().unwrap().to_string();
+
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{spec_code}/join"),
+        Some(&parent_token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Non-spectator (Ahmad) sees empty spectated groups and gets 403 on PATCH
+    let (st, ahmad_alerts) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/spectator-alerts",
+        Some(&ahmad_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ahmad_alerts["groups"].as_array().unwrap().len(), 0);
+
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/spectator-alerts/groups/{group_id}"),
+        Some(&ahmad_token),
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Parent sees Family group with default enabled=false, 15m, all 3 children watched
+    let (st, initial) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/spectator-alerts",
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(initial["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(initial["groups"][0]["enabled"], false);
+    assert_eq!(initial["groups"][0]["minutes_before_end"], 15);
+    assert_eq!(
+        initial["groups"][0]["participants"].as_array().unwrap().len(),
+        3
+    );
+    assert!(initial["groups"][0]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["watched"] == true && p["location_configured"] == true));
+
+    // Subscribing push with enable_personal_reminders=false MUST NOT enable personal reminders
+    let valid_p256dh =
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+    let valid_auth = "BTBZMqHH6r4Tts7J_aSIgg";
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/push-subscriptions",
+        Some(&parent_token),
+        Some(json!({
+            "endpoint": "https://web.push.apple.com/QparentSpec",
+            "keys": { "p256dh": valid_p256dh, "auth": valid_auth },
+            "enable_personal_reminders": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, parent_personal_rem) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/reminders",
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(parent_personal_rem["enabled"], false);
+
+    // Validation rejects out-of-range minutes_before_end
+    for bad in [0, 121] {
+        let (st, _) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/me/spectator-alerts/groups/{group_id}"),
+            Some(&parent_token),
+            Some(json!({ "minutes_before_end": bad })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    // Enable spectator alerts (20m lead) and mute Zaid
+    let (st, updated) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/me/spectator-alerts/groups/{group_id}"),
+        Some(&parent_token),
+        Some(json!({
+            "enabled": true,
+            "minutes_before_end": 20,
+            "muted_participant_ids": [zaid_id]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["enabled"], true);
+    assert_eq!(updated["minutes_before_end"], 20);
+    let watched_names: Vec<&str> = updated["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["watched"] == true)
+        .map(|p| p["display_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(watched_names, vec!["Ahmad", "Omar"]);
+
+    // GET /api/me/spectator-alerts/upcoming combines Ahmad & Omar (excludes muted Zaid)
+    let (st, upcoming) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/spectator-alerts/upcoming?days=3",
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alerts_arr = upcoming["alerts"].as_array().unwrap();
+    assert!(!alerts_arr.is_empty());
+    let first = &alerts_arr[0];
+    assert_eq!(first["group_id"], group_id);
+    assert_eq!(first["minutes_before_end"], 20);
+    let first_names: Vec<&str> = first["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["display_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(first_names, vec!["Ahmad", "Omar"]);
+
+    // Scheduler collects combined alert for that exact window
+    let first_end = DateTime::parse_from_rfc3339(first["window_end"].as_str().unwrap())
+        .unwrap()
+        .with_timezone(&Utc);
+    let first_date = first["prayer_date"].as_str().unwrap().to_string();
+    let first_prayer = first["prayer"].as_str().unwrap().to_string();
+    let due = state
+        .db
+        .with_conn(|conn| collect_due_spectator_alerts(conn, first_end - Duration::minutes(15)))
+        .unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].prayer_date, first_date);
+    assert_eq!(due[0].prayer.as_str(), first_prayer);
+    let push_payload = build_spectator_alert_payload(&due[0]);
+    assert_eq!(push_payload.kind.as_deref(), Some("spectator_alert"));
+    assert!(push_payload
+        .title
+        .starts_with("Ahmad & Omar haven't prayed "));
+    assert_eq!(
+        push_payload.url,
+        format!("/?tab=leaderboard&group={group_id}")
+    );
+
+    // Live /check endpoint returns Ahmad & Omar (ignoring muted Zaid even if requested)
+    let past_date = "2025-12-18";
+    let (st, ahmad_past_sched) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/me/schedule?date={past_date}"),
+        Some(&ahmad_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let past_asr_start = DateTime::parse_from_rfc3339(
+        ahmad_past_sched["prayers"][2]["window_start"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap()
+    .with_timezone(&Utc);
+
+    let (st, check1) = send_json(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/me/spectator-alerts/check?group_id={group_id}&date={past_date}&prayer=asr&participant_ids={ahmad_id},{omar_id},{zaid_id}"
+        ),
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(check1["active"], true);
+    let check1_names: Vec<&str> = check1["unlogged_participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["display_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(check1_names, vec!["Ahmad", "Omar"]);
+
+    // Ahmad logs that prayer -> /check immediately shrinks to only Omar
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/me/logs",
+        Some(&ahmad_token),
+        Some(json!({
+            "prayer_date": past_date,
+            "prayer": "asr",
+            "prayed_at": (past_asr_start + Duration::minutes(5)).to_rfc3339()
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, check2) = send_json(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/me/spectator-alerts/check?group_id={group_id}&date={past_date}&prayer=asr&participant_ids={ahmad_id},{omar_id}"
+        ),
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(check2["active"], true);
+    let check2_names: Vec<&str> = check2["unlogged_participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["display_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(check2_names, vec!["Omar"]);
+
+    // Role change: Ahmad promotes Parent from spectator to member -> cleans up spectator alert config
+    let (st, _) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/groups/{group_id}/members/{parent_id}/role"),
+        Some(&ahmad_token),
+        Some(json!({ "role": "member" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, after_role_change) = send_json(
+        &app,
+        Method::GET,
+        "/api/me/spectator-alerts",
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(after_role_change["groups"].as_array().unwrap().len(), 0);
+
+    let (st, check_after_role) = send_json(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/me/spectator-alerts/check?group_id={group_id}&date={past_date}&prayer=asr&participant_ids={omar_id}"
+        ),
+        Some(&parent_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(check_after_role["active"], false);
+    assert!(check_after_role["unlogged_participants"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }

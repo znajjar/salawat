@@ -867,6 +867,181 @@ data class ReminderSettings(
     val minutesBeforeEnd: Int
 )
 
+data class SpectatorAlertParticipant(
+    val userId: String,
+    val displayName: String,
+    val avatarUrl: String? = null,
+    val timezone: String? = null,
+    val locationConfigured: Boolean = false,
+    val watched: Boolean = true
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): SpectatorAlertParticipant = SpectatorAlertParticipant(
+            userId = obj.getString("user_id"),
+            displayName = obj.getString("display_name"),
+            avatarUrl = optJsonString(obj, "avatar_url"),
+            timezone = optJsonString(obj, "timezone"),
+            locationConfigured = obj.optBoolean("location_configured", false),
+            watched = obj.optBoolean("watched", true)
+        )
+    }
+}
+
+data class SpectatorAlertGroup(
+    val groupId: String,
+    val groupName: String,
+    val groupTimezone: String,
+    val enabled: Boolean,
+    val minutesBeforeEnd: Int,
+    val participants: List<SpectatorAlertParticipant>
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): SpectatorAlertGroup {
+            val arr = obj.optJSONArray("participants") ?: JSONArray()
+            val participants = buildList {
+                for (i in 0 until arr.length()) {
+                    add(SpectatorAlertParticipant.fromJson(arr.getJSONObject(i)))
+                }
+            }
+            return SpectatorAlertGroup(
+                groupId = obj.getString("group_id"),
+                groupName = obj.getString("group_name"),
+                groupTimezone = obj.optString("group_timezone", "UTC"),
+                enabled = obj.optBoolean("enabled", false),
+                minutesBeforeEnd = obj.optInt("minutes_before_end", 15).coerceIn(1, 120),
+                participants = participants
+            )
+        }
+    }
+}
+
+data class SpectatorAlertSettings(
+    val groups: List<SpectatorAlertGroup>
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): SpectatorAlertSettings {
+            val arr = obj.optJSONArray("groups") ?: JSONArray()
+            val groups = buildList {
+                for (i in 0 until arr.length()) {
+                    add(SpectatorAlertGroup.fromJson(arr.getJSONObject(i)))
+                }
+            }
+            return SpectatorAlertSettings(groups = groups)
+        }
+    }
+}
+
+data class SpectatorAlertTarget(
+    val userId: String,
+    val displayName: String
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("user_id", userId)
+        .put("display_name", displayName)
+
+    companion object {
+        fun fromJson(obj: JSONObject): SpectatorAlertTarget = SpectatorAlertTarget(
+            userId = obj.getString("user_id"),
+            displayName = obj.getString("display_name")
+        )
+    }
+}
+
+data class UpcomingSpectatorAlertWindow(
+    val groupId: String,
+    val groupName: String,
+    val prayerDate: String,
+    val prayer: PrayerName,
+    val windowStart: String,
+    val windowEnd: String,
+    val minutesBeforeEnd: Int,
+    val timezone: String,
+    val participants: List<SpectatorAlertTarget>
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("group_id", groupId)
+        .put("group_name", groupName)
+        .put("prayer_date", prayerDate)
+        .put("prayer", prayer.apiKey)
+        .put("window_start", windowStart)
+        .put("window_end", windowEnd)
+        .put("minutes_before_end", minutesBeforeEnd)
+        .put("timezone", timezone)
+        .put(
+            "participants",
+            JSONArray().apply {
+                participants.forEach { put(it.toJson()) }
+            }
+        )
+
+    companion object {
+        fun fromJson(obj: JSONObject): UpcomingSpectatorAlertWindow {
+            val arr = obj.optJSONArray("participants") ?: JSONArray()
+            val participants = buildList {
+                for (i in 0 until arr.length()) {
+                    add(SpectatorAlertTarget.fromJson(arr.getJSONObject(i)))
+                }
+            }
+            return UpcomingSpectatorAlertWindow(
+                groupId = obj.getString("group_id"),
+                groupName = obj.getString("group_name"),
+                prayerDate = obj.getString("prayer_date"),
+                prayer = PrayerName.fromApi(obj.getString("prayer")),
+                windowStart = obj.getString("window_start"),
+                windowEnd = obj.getString("window_end"),
+                minutesBeforeEnd = obj.optInt("minutes_before_end", 15).coerceIn(1, 120),
+                timezone = obj.optString("timezone", "UTC"),
+                participants = participants
+            )
+        }
+    }
+}
+
+data class UpcomingSpectatorAlerts(
+    val alerts: List<UpcomingSpectatorAlertWindow>
+) {
+    fun toJson(): JSONObject = JSONObject().put(
+        "alerts",
+        JSONArray().apply {
+            alerts.forEach { put(it.toJson()) }
+        }
+    )
+
+    companion object {
+        fun fromJson(obj: JSONObject): UpcomingSpectatorAlerts {
+            val arr = obj.optJSONArray("alerts") ?: JSONArray()
+            val alerts = buildList {
+                for (i in 0 until arr.length()) {
+                    add(UpcomingSpectatorAlertWindow.fromJson(arr.getJSONObject(i)))
+                }
+            }
+            return UpcomingSpectatorAlerts(alerts = alerts)
+        }
+    }
+}
+
+data class SpectatorAlertCheckResult(
+    val active: Boolean,
+    val groupName: String?,
+    val unloggedParticipants: List<SpectatorAlertTarget>
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): SpectatorAlertCheckResult {
+            val arr = obj.optJSONArray("unlogged_participants") ?: JSONArray()
+            val participants = buildList {
+                for (i in 0 until arr.length()) {
+                    add(SpectatorAlertTarget.fromJson(arr.getJSONObject(i)))
+                }
+            }
+            return SpectatorAlertCheckResult(
+                active = obj.optBoolean("active", false),
+                groupName = optJsonString(obj, "group_name"),
+                unloggedParticipants = participants
+            )
+        }
+    }
+}
+
 data class TodayPrayerSlot(
     val prayer: PrayerName,
     val state: String,

@@ -195,6 +195,30 @@ class SessionStore(context: Context) : AuthTokenStore {
             prefs.edit().putStringSet(KEY_ACTIVE_PROGRESS_ALARM_CODES, value.toSet()).apply()
         }
 
+    var spectatorAlertsEnabledAny: Boolean
+        get() = prefs.getBoolean(KEY_SPECTATOR_ALERTS_ENABLED_ANY, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SPECTATOR_ALERTS_ENABLED_ANY, value).apply()
+        }
+
+    var cachedUpcomingSpectatorAlertsJson: String?
+        get() = prefs.getString(KEY_CACHED_UPCOMING_SPECTATOR_ALERTS, null)
+        set(value) {
+            prefs.edit().putString(KEY_CACHED_UPCOMING_SPECTATOR_ALERTS, value).apply()
+        }
+
+    var scheduledSpectatorAlarmCodes: Set<String>
+        get() = prefs.getStringSet(KEY_SCHEDULED_SPECTATOR_ALARM_CODES, emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_SCHEDULED_SPECTATOR_ALARM_CODES, value.toSet()).apply()
+        }
+
+    var activeSpectatorProgressAlarmCodes: Set<String>
+        get() = prefs.getStringSet(KEY_ACTIVE_SPECTATOR_PROGRESS_ALARM_CODES, emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_ACTIVE_SPECTATOR_PROGRESS_ALARM_CODES, value.toSet()).apply()
+        }
+
     var lastUpdateCheckAtMillis: Long
         get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_AT, 0L)
         set(value) {
@@ -250,6 +274,10 @@ class SessionStore(context: Context) : AuthTokenStore {
             .remove(KEY_CACHED_UPCOMING_SCHEDULE)
             .remove(KEY_SCHEDULED_ALARM_CODES)
             .remove(KEY_ACTIVE_PROGRESS_ALARM_CODES)
+            .remove(KEY_SPECTATOR_ALERTS_ENABLED_ANY)
+            .remove(KEY_CACHED_UPCOMING_SPECTATOR_ALERTS)
+            .remove(KEY_SCHEDULED_SPECTATOR_ALARM_CODES)
+            .remove(KEY_ACTIVE_SPECTATOR_PROGRESS_ALARM_CODES)
             .remove(KEY_IS_PURE_SPECTATOR)
             .remove(KEY_HAS_OPTED_INTO_TRACKING)
             .apply()
@@ -275,6 +303,10 @@ class SessionStore(context: Context) : AuthTokenStore {
         private const val KEY_CACHED_UPCOMING_SCHEDULE = "cached_upcoming_schedule_json"
         private const val KEY_SCHEDULED_ALARM_CODES = "scheduled_alarm_codes"
         private const val KEY_ACTIVE_PROGRESS_ALARM_CODES = "active_progress_alarm_codes"
+        private const val KEY_SPECTATOR_ALERTS_ENABLED_ANY = "spectator_alerts_enabled_any"
+        private const val KEY_CACHED_UPCOMING_SPECTATOR_ALERTS = "cached_upcoming_spectator_alerts_json"
+        private const val KEY_SCHEDULED_SPECTATOR_ALARM_CODES = "scheduled_spectator_alarm_codes"
+        private const val KEY_ACTIVE_SPECTATOR_PROGRESS_ALARM_CODES = "active_spectator_progress_alarm_codes"
         private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at_ms"
         private const val KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version"
         private const val KEY_IS_PURE_SPECTATOR = "is_pure_spectator"

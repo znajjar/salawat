@@ -340,7 +340,7 @@ object PrayerReminderNotifications {
         return true
     }
 
-    private fun applyLiveCountdownAndProgress(
+    internal fun applyLiveCountdownAndProgress(
         context: Context,
         builder: NotificationCompat.Builder,
         progress: PrayerWindowProgress,

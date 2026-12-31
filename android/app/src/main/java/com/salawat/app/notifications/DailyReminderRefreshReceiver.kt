@@ -7,18 +7,26 @@ import com.salawat.app.data.SessionStore
 import com.salawat.app.widget.BackgroundWorkCoordinator
 import com.salawat.app.widget.DayLandscapeWidgetUpdater
 import com.salawat.app.widget.PrayerRowWidgetUpdater
+import com.salawat.app.widget.SpectatorAlertSyncWorker
 import com.salawat.app.widget.WidgetScheduleSyncWorker
 
 class DailyReminderRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val appContext = context.applicationContext
         val store = SessionStore(appContext)
+        val hasAuth = !store.authToken.isNullOrBlank()
+
+        if (hasAuth && store.spectatorAlertsEnabledAny) {
+            SpectatorAlertScheduler.rescheduleFromCache(appContext)
+            SpectatorAlertSyncWorker.enqueue(appContext)
+        }
+
         if (store.isPureSpectator) {
             PrayerReminderScheduler.cancelAll(appContext)
             BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
             return
         }
-        if (!store.remindersEnabled || store.authToken.isNullOrBlank()) {
+        if (!store.remindersEnabled || !hasAuth) {
             return
         }
 

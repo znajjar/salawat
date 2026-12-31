@@ -10,6 +10,7 @@ import com.salawat.app.update.AppUpdater
 import com.salawat.app.widget.BackgroundWorkCoordinator
 import com.salawat.app.widget.DayLandscapeWidgetUpdater
 import com.salawat.app.widget.PrayerRowWidgetUpdater
+import com.salawat.app.widget.SpectatorAlertSyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -42,13 +43,20 @@ class BootReminderReceiver : BroadcastReceiver() {
             DayLandscapeWidgetUpdater.updateAll(appContext)
         }
 
+        val token = store.authToken
+        val shouldSyncSpectatorAlerts = store.spectatorAlertsEnabledAny && !token.isNullOrBlank()
+        if (shouldSyncSpectatorAlerts) {
+            SpectatorAlertScheduler.rescheduleFromCache(appContext)
+            SpectatorAlertSyncWorker.enqueue(appContext)
+        }
+
         if (store.isPureSpectator) {
             PrayerReminderScheduler.cancelAll(appContext)
             BackgroundWorkCoordinator.cancelPersonalTrackingWork(appContext)
             return
         }
 
-        val shouldSyncReminders = !store.isPureSpectator && store.remindersEnabled && !store.authToken.isNullOrBlank()
+        val shouldSyncReminders = !store.isPureSpectator && store.remindersEnabled && !token.isNullOrBlank()
         if (!shouldSyncReminders && !hasWidgets) {
             return
         }
@@ -58,13 +66,13 @@ class BootReminderReceiver : BroadcastReceiver() {
             PrayerReminderScheduler.rescheduleFromCache(appContext)
         }
 
-        val token = store.authToken ?: return
+        val activeToken = token ?: return
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val upcoming = ApiClient(TokenManager.getInstance(appContext)).getUpcomingSchedule(
                     baseUrl = store.serverUrl,
-                    token = token,
+                    token = activeToken,
                     days = 7
                 )
                 store.cachedUpcomingScheduleJson = upcoming.toJson().toString()

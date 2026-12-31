@@ -48,6 +48,7 @@ import { getApiBaseUrl } from '../lib/runtimeConfig';
 import {
   NOTIFICATION_ACTION_EARLIER_TIME,
   NOTIFICATION_ACTION_PRAYED_NOW,
+  buildSpectatorAlertUrl,
   clampReminderMinutes,
   dismissLoggedPrayerReminderNotifications,
   dismissPrayerReminderNotification,
@@ -117,10 +118,12 @@ import {
   type PrayerName,
   type PublicConfigResponse,
   type ResolvedTimeFormat,
+  type SpectatorAlertGroupDto,
   type ThemeMode,
   type TimeFormatMode,
   type UpdateGroupRequest,
   type UpdateMyLocationRequest,
+  type UpdateSpectatorGroupAlertRequest,
   type UserDto,
   type UserLocationDto,
 } from '../types/api';
@@ -183,6 +186,9 @@ export interface AppContextValue {
   notificationPermission: BrowserNotificationPermission;
   savingReminders: boolean;
   sendingTestReminder: boolean;
+  spectatorAlertGroups: SpectatorAlertGroupDto[];
+  savingSpectatorAlerts: boolean;
+  sendingTestSpectatorAlert: boolean;
 
   showToast: (message: string, kind?: 'info' | 'error') => void;
   dismissToast: () => void;
@@ -259,6 +265,12 @@ export interface AppContextValue {
   toggleReminders: (enabled: boolean) => Promise<boolean>;
   updateReminderMinutes: (minutes: number) => Promise<boolean>;
   sendTestReminder: () => Promise<boolean>;
+  refreshSpectatorAlertSettings: () => Promise<void>;
+  updateSpectatorGroupAlert: (
+    groupId: string,
+    payload: UpdateSpectatorGroupAlertRequest
+  ) => Promise<boolean>;
+  sendTestSpectatorAlert: (groupId?: string | null) => Promise<boolean>;
   consumePendingTimePickerRequest: () => void;
 }
 
@@ -267,6 +279,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 function parseInitialRoute(): {
   joinCode: string | null;
   tab: MainTab;
+  groupId: string | null;
   prayerDate: string | null;
   prayer: PrayerName | null;
   notificationAction: NotificationActionType | null;
@@ -276,6 +289,7 @@ function parseInitialRoute(): {
     return {
       joinCode: null,
       tab: 'today',
+      groupId: null,
       prayerDate: null,
       prayer: null,
       notificationAction: null,
@@ -305,11 +319,13 @@ function parseInitialRoute(): {
   const rawTab = search.get('tab')?.toLowerCase();
   const tab: MainTab =
     rawTab === 'leaderboard' || rawTab === 'settings' || rawTab === 'today' ? rawTab : 'today';
+  const groupId = search.get('group')?.trim() || null;
   const parsedNotif = parseReminderNotificationQuery(search);
 
   return {
     joinCode,
     tab,
+    groupId,
     prayerDate: parsedNotif.prayerDate,
     prayer: parsedNotif.prayer,
     notificationAction: parsedNotif.action,
@@ -393,11 +409,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     useState<BrowserNotificationPermission>(() => getBrowserNotificationPermission());
   const [savingReminders, setSavingReminders] = useState<boolean>(false);
   const [sendingTestReminder, setSendingTestReminder] = useState<boolean>(false);
+  const [spectatorAlertGroups, setSpectatorAlertGroups] = useState<SpectatorAlertGroupDto[]>([]);
+  const [savingSpectatorAlerts, setSavingSpectatorAlerts] = useState<boolean>(false);
+  const [sendingTestSpectatorAlert, setSendingTestSpectatorAlert] = useState<boolean>(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const toastCounterRef = useRef(0);
   const groupsRef = useRef<GroupSummaryDto[]>(groups);
   groupsRef.current = groups;
+  const spectatorAlertGroupsRef = useRef<SpectatorAlertGroupDto[]>(spectatorAlertGroups);
+  spectatorAlertGroupsRef.current = spectatorAlertGroups;
+  const remindersEnabledRef = useRef<boolean>(remindersEnabled);
+  remindersEnabledRef.current = remindersEnabled;
   const currentUserRef = useRef<UserDto | null>(currentUser);
   currentUserRef.current = currentUser;
   const hasOptedIntoTrackingRef = useRef<boolean>(hasOptedIntoTracking);
@@ -476,6 +499,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setHasOptedIntoTracking(false);
     setRemindersEnabled(false);
     setDevicePushSubscribed(false);
+    setSpectatorAlertGroups([]);
   }, []);
 
   const apiBaseUrl = useMemo(() => getApiBaseUrl(), []);
@@ -1115,7 +1139,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const resolvedTab = coerceTabForRole(initialRoute.tab, pureSpectator);
         setActiveTab(resolvedTab);
 
-        const targetGroupId = resolveNextActiveGroupId(userGroups, getActiveGroupId());
+        const requestedGroupId =
+          initialRoute.groupId && userGroups.some((g) => g.id === initialRoute.groupId)
+            ? initialRoute.groupId
+            : null;
+        const targetGroupId =
+          requestedGroupId || resolveNextActiveGroupId(userGroups, getActiveGroupId());
         setIsBootstrapping(false);
 
         // Load per-user schedule only for participating / solo users (skip for pure spectators)
@@ -1169,7 +1198,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if (
           typeof window !== 'undefined' &&
-          (initialRoute.notificationAction || initialRoute.prayer || initialRoute.prayerDate)
+          (initialRoute.notificationAction ||
+            initialRoute.prayer ||
+            initialRoute.prayerDate ||
+            initialRoute.groupId)
         ) {
           window.history.replaceState({}, '', '/');
         }
@@ -2157,24 +2189,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [api, patchUserInState, showToast]
   );
 
-  // Sync reminder preferences & browser Web Push subscription status whenever signed in
-  // (skipped for pure spectators who do not track personal prayers).
+  const spectatorGroupKey = useMemo(
+    () =>
+      groups
+        .filter((g) => g.role === 'spectator')
+        .map((g) => g.id)
+        .sort()
+        .join(','),
+    [groups]
+  );
+
+  const refreshSpectatorAlertSettings = useCallback(async () => {
+    if (!currentUserRef.current || !spectatorGroupKey) {
+      setSpectatorAlertGroups([]);
+      return;
+    }
+    try {
+      const res = await api.getSpectatorAlertSettings();
+      setSpectatorAlertGroups(res.groups);
+    } catch {
+      // Offline or transient error: preserve existing state
+    }
+  }, [api, spectatorGroupKey]);
+
+  // Sync spectator alert groups whenever signed-in user's spectated groups change
   useEffect(() => {
-    if (!currentUser || isPureSpectator) return;
+    if (!currentUser || !spectatorGroupKey) {
+      setSpectatorAlertGroups([]);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getSpectatorAlertSettings()
+      .then((res) => {
+        if (!cancelled) {
+          setSpectatorAlertGroups(res.groups);
+        }
+      })
+      .catch(() => {
+        // Offline or transient error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, currentUser, spectatorGroupKey]);
+
+  // Sync reminder preferences & browser Web Push subscription status whenever signed in
+  // (works for both participants and pure spectators with participant prayer alerts).
+  useEffect(() => {
+    if (!currentUser) return;
     let cancelled = false;
 
     async function syncReminders() {
       const perm = getBrowserNotificationPermission();
       if (!cancelled) setNotificationPermission(perm);
 
-      try {
-        const serverSettings = await api.getReminderSettings();
-        if (cancelled) return;
-        const clamped = clampReminderMinutes(serverSettings.minutes_before_end);
-        setReminderMinutesBeforeEnd(clamped);
-        setCachedReminderMinutes(clamped);
-      } catch {
-        // Offline or transient error: keep locally cached value
+      let serverPersonalEnabled: boolean | null = null;
+      if (!isPureSpectator) {
+        try {
+          const serverSettings = await api.getReminderSettings();
+          if (cancelled) return;
+          serverPersonalEnabled = serverSettings.enabled;
+          const clamped = clampReminderMinutes(serverSettings.minutes_before_end);
+          setReminderMinutesBeforeEnd(clamped);
+          setCachedReminderMinutes(clamped);
+        } catch {
+          // Offline or transient error: keep locally cached value
+        }
       }
 
       const existingSub = await getCurrentPushSubscription();
@@ -2182,11 +2263,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (existingSub && perm === 'granted') {
         setDevicePushSubscribed(true);
-        setRemindersEnabled(true);
-        setDeviceRemindersEnabled(true);
         const payload = serializePushSubscription(existingSub);
         if (payload) {
-          void api.upsertPushSubscription(payload).catch(() => {});
+          // Keep subscription active on the server without forcing personal reminder_enabled = 1
+          void api
+            .upsertPushSubscription({
+              ...payload,
+              enable_personal_reminders: false,
+            })
+            .catch(() => {});
+        }
+        if (!isPureSpectator) {
+          const personalActive =
+            serverPersonalEnabled !== null ? serverPersonalEnabled : getDeviceRemindersEnabled();
+          setRemindersEnabled(personalActive);
+          setDeviceRemindersEnabled(personalActive);
         }
       } else {
         setDevicePushSubscribed(false);
@@ -2203,12 +2294,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [api, currentUser, isPureSpectator]);
 
+  // Refresh spectator alert settings when navigating to Settings so participant lists stay fresh
+  useEffect(() => {
+    if (effectiveActiveTab === 'settings' && currentUser && spectatorGroupKey) {
+      void refreshSpectatorAlertSettings();
+    }
+  }, [currentUser, effectiveActiveTab, refreshSpectatorAlertSettings, spectatorGroupKey]);
+
   // Listen for Service Worker token refresh, notification click & background log messages
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
       const data = event.data as {
         type?: string;
+        kind?: string | null;
+        tab?: string | null;
+        groupId?: string | null;
         prayerDate?: string | null;
         prayer?: string | null;
         action?: string | null;
@@ -2244,6 +2345,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       if (data.type !== 'SALAWAT_NOTIFICATION_CLICK') return;
+      if (data.kind === 'spectator_alert' || data.tab === 'leaderboard') {
+        setActiveTab('leaderboard');
+        setShowGroupSettings(false);
+        setShowGroupPrayerLog(false);
+        setShowAvatarStudio(false);
+        const targetGroupId =
+          typeof data.groupId === 'string' && data.groupId.trim() ? data.groupId.trim() : null;
+        if (targetGroupId) {
+          void openGroupRef.current(targetGroupId, true);
+        } else if (activeGroup) {
+          void loadLeaderboard(activeGroup.id, selectedLeaderboardDate, true);
+        }
+        return;
+      }
       if (isPureSpectatorRef.current) {
         setActiveTab('leaderboard');
         setShowGroupSettings(false);
@@ -2372,12 +2487,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSavingReminders(true);
       try {
         if (!enable) {
-          const oldEndpoint = await unsubscribeBrowserPush();
-          setDevicePushSubscribed(false);
+          await api.updateReminderSettings({ enabled: false }).catch(() => {});
           setRemindersEnabled(false);
           setDeviceRemindersEnabled(false);
-          if (oldEndpoint) {
-            await api.deletePushSubscription(oldEndpoint).catch(() => {});
+          const anySpectatorEnabled = spectatorAlertGroupsRef.current.some((g) => g.enabled);
+          if (!anySpectatorEnabled) {
+            const oldEndpoint = await unsubscribeBrowserPush();
+            setDevicePushSubscribed(false);
+            if (oldEndpoint) {
+              await api.deletePushSubscription(oldEndpoint).catch(() => {});
+            }
           }
           showToast('Prayer reminders turned off for this device');
           return true;
@@ -2530,6 +2649,186 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [api, devicePushSubscribed, reminderMinutesBeforeEnd, showToast]);
 
+  const updateSpectatorGroupAlert = useCallback(
+    async (groupId: string, payload: UpdateSpectatorGroupAlertRequest): Promise<boolean> => {
+      if (payload.minutes_before_end !== undefined) {
+        const validationErr = validateReminderMinutes(payload.minutes_before_end);
+        if (validationErr) {
+          showToast(validationErr, 'error');
+          return false;
+        }
+      }
+
+      setSavingSpectatorAlerts(true);
+      try {
+        let subscribedPush = devicePushSubscribed;
+
+        if (payload.enabled === true) {
+          const caps = getNotificationCapabilities(platform);
+          if (caps.needsIOSHomeScreenInstall) {
+            showToast(
+              'Add Salawat to your Home Screen first to enable notifications on iPhone/iPad.',
+              'error'
+            );
+            return false;
+          }
+          if (!caps.notificationSupported) {
+            showToast('Notifications are not supported in this browser context.', 'error');
+            return false;
+          }
+
+          const perm =
+            caps.permission === 'granted'
+              ? 'granted'
+              : await requestBrowserNotificationPermission();
+          setNotificationPermission(perm);
+
+          if (perm !== 'granted') {
+            showToast(
+              perm === 'denied'
+                ? 'Notifications are blocked. Enable them in your browser or device settings.'
+                : 'Notification permission was not granted.',
+              'error'
+            );
+            return false;
+          }
+
+          const vapidKey = serverConfig?.vapid_public_key?.trim() || null;
+          if (caps.pushSupported && vapidKey) {
+            try {
+              const subPayload = await subscribeBrowserPush(vapidKey);
+              if (subPayload) {
+                await api.upsertPushSubscription({
+                  ...subPayload,
+                  enable_personal_reminders: false,
+                });
+                subscribedPush = true;
+                setDevicePushSubscribed(true);
+              }
+            } catch (err) {
+              showToast(
+                err instanceof Error
+                  ? `Push setup failed (${err.message}).`
+                  : 'Push setup failed for this device.',
+                'error'
+              );
+            }
+          }
+        }
+
+        const updated = await api.updateSpectatorGroupAlert(groupId, payload);
+        const nextGroups = spectatorAlertGroupsRef.current.some(
+          (g) => g.group_id === updated.group_id
+        )
+          ? spectatorAlertGroupsRef.current.map((g) =>
+              g.group_id === updated.group_id ? updated : g
+            )
+          : [...spectatorAlertGroupsRef.current, updated];
+        spectatorAlertGroupsRef.current = nextGroups;
+        setSpectatorAlertGroups(nextGroups);
+
+        if (payload.enabled === false) {
+          const anyStillEnabled = nextGroups.some((g) => g.enabled);
+          if (!anyStillEnabled && !remindersEnabledRef.current) {
+            const oldEndpoint = await unsubscribeBrowserPush();
+            setDevicePushSubscribed(false);
+            if (oldEndpoint) {
+              await api.deletePushSubscription(oldEndpoint).catch(() => {});
+            }
+          }
+          showToast(`Participant alerts turned off for ${updated.group_name}`);
+        } else if (payload.enabled === true) {
+          showToast(
+            subscribedPush
+              ? `Participant alerts enabled for ${updated.group_name} (${updated.minutes_before_end} min before end)`
+              : `Participant alerts saved for ${updated.group_name}`
+          );
+        } else if (payload.minutes_before_end !== undefined) {
+          showToast(
+            `${updated.group_name} alerts set to ${updated.minutes_before_end} min before prayer ends`
+          );
+        } else if (payload.muted_participant_ids !== undefined) {
+          const watchedCount = updated.participants.filter((p) => p.watched).length;
+          showToast(
+            watchedCount === updated.participants.length
+              ? `Watching all participants in ${updated.group_name}`
+              : `Watching ${watchedCount} of ${updated.participants.length} in ${updated.group_name}`
+          );
+        }
+
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to update participant prayer alerts',
+          'error'
+        );
+        return false;
+      } finally {
+        setSavingSpectatorAlerts(false);
+      }
+    },
+    [api, devicePushSubscribed, platform, serverConfig?.vapid_public_key, showToast]
+  );
+
+  const sendTestSpectatorAlert = useCallback(
+    async (groupId?: string | null): Promise<boolean> => {
+      setSendingTestSpectatorAlert(true);
+      try {
+        const targetGroup =
+          spectatorAlertGroupsRef.current.find((g) => g.group_id === groupId) ??
+          spectatorAlertGroupsRef.current.find((g) => g.enabled) ??
+          spectatorAlertGroupsRef.current[0] ??
+          null;
+
+        if (devicePushSubscribed) {
+          const currentSub = await getCurrentPushSubscription();
+          const res = await api.sendTestSpectatorAlert({
+            groupId: targetGroup?.group_id ?? groupId ?? null,
+            endpoint: currentSub?.endpoint ?? null,
+          });
+          if (res.sent > 0) {
+            showToast('Test participant alert sent');
+            return true;
+          }
+          if (res.removed > 0) {
+            setDevicePushSubscribed(false);
+            showToast(
+              'Push subscription expired — tap Enable Push on This Device to reconnect.',
+              'error'
+            );
+            return false;
+          }
+          showToast('Could not deliver test push notification.', 'error');
+          return false;
+        }
+
+        const fallbackGroupId = targetGroup?.group_id ?? '';
+        const groupName = targetGroup?.group_name ?? 'Your group';
+        const leadMins = targetGroup?.minutes_before_end ?? 15;
+        const shown = await showLocalBrowserNotification(
+          'Participant Prayer Alerts Active',
+          `${groupName} · You'll be alerted ${leadMins} min before unlogged prayers end.`,
+          `salawat-spectator-test-${fallbackGroupId || 'default'}`,
+          buildSpectatorAlertUrl(fallbackGroupId),
+          undefined,
+          { kind: 'spectator_alert', groupId: fallbackGroupId || null }
+        );
+        if (shown) {
+          showToast('Test alert shown');
+          return true;
+        }
+        showToast('Enable notifications first to send a test alert.', 'error');
+        return false;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to send test alert', 'error');
+        return false;
+      } finally {
+        setSendingTestSpectatorAlert(false);
+      }
+    },
+    [api, devicePushSubscribed, showToast]
+  );
+
   // Auto-refresh active screen when coming back online
   useEffect(() => {
     if (!isOnline || !currentUser || !isOfflineData) return;
@@ -2599,6 +2898,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notificationPermission,
       savingReminders,
       sendingTestReminder,
+      spectatorAlertGroups,
+      savingSpectatorAlerts,
+      sendingTestSpectatorAlert,
       showToast,
       dismissToast,
       setThemeMode,
@@ -2665,6 +2967,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toggleReminders,
       updateReminderMinutes,
       sendTestReminder,
+      refreshSpectatorAlertSettings,
+      updateSpectatorGroupAlert,
+      sendTestSpectatorAlert,
       consumePendingTimePickerRequest,
     }),
     [
@@ -2725,6 +3030,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       refreshGroups,
       refreshLeaderboard,
       refreshSchedule,
+      refreshSpectatorAlertSettings,
       reminderMinutesBeforeEnd,
       remindersEnabled,
       resolvedTheme,
@@ -2737,13 +3043,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveScoringConfig,
       savingAvatar,
       savingReminders,
+      savingSpectatorAlerts,
       schedule,
       selectTab,
       selectedDate,
       selectedLeaderboardDate,
       selectedMonth,
       sendTestReminder,
+      sendTestSpectatorAlert,
       sendingTestReminder,
+      sendingTestSpectatorAlert,
       serverConfig,
       setDate,
       setLeaderboardDate,
@@ -2757,6 +3066,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       signInDev,
       signInWithGoogleIdToken,
       signOut,
+      spectatorAlertGroups,
       startOidcSignIn,
       startStandaloneHandoff,
       swNeedRefresh,
@@ -2767,6 +3077,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       triggerInstallApp,
       updateMemberRole,
       updateReminderMinutes,
+      updateSpectatorGroupAlert,
     ]
   );
 

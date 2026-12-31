@@ -212,6 +212,8 @@ fun SalawatApp(viewModel: SalawatViewModel) {
                                 onRemindersEnabledChanged = viewModel::setRemindersEnabled,
                                 onReminderMinutesChanged = viewModel::setReminderMinutesBeforeEnd,
                                 onSendTestReminder = viewModel::sendTestReminderNotification,
+                                onUpdateSpectatorGroupAlert = viewModel::updateSpectatorGroupAlert,
+                                onSendTestSpectatorAlert = viewModel::sendTestSpectatorAlert,
                                 onSaveMyLocation = viewModel::saveMyLocation,
                                 onCustomizeAvatar = viewModel::openAvatarCreator,
                                 onEnablePersonalTracking = viewModel::enablePersonalTracking,

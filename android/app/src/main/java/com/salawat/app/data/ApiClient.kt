@@ -337,6 +337,98 @@ class ApiClient(
         return UpcomingSchedule.fromJson(json)
     }
 
+    suspend fun getSpectatorAlertSettings(
+        baseUrl: String,
+        token: String
+    ): SpectatorAlertSettings {
+        val json = executeJson(
+            "GET",
+            baseUrl,
+            "/api/me/spectator-alerts",
+            token = token,
+            body = null
+        )
+        return SpectatorAlertSettings.fromJson(json)
+    }
+
+    suspend fun updateSpectatorGroupAlert(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        enabled: Boolean? = null,
+        minutesBeforeEnd: Int? = null,
+        mutedParticipantIds: List<String>? = null
+    ): SpectatorAlertGroup {
+        val encodedGroupId = URLEncoder.encode(groupId.trim(), StandardCharsets.UTF_8.name())
+        val payload = JSONObject()
+        if (enabled != null) {
+            payload.put("enabled", enabled)
+        }
+        if (minutesBeforeEnd != null) {
+            payload.put("minutes_before_end", minutesBeforeEnd)
+        }
+        if (mutedParticipantIds != null) {
+            val arr = JSONArray()
+            mutedParticipantIds.forEach { arr.put(it) }
+            payload.put("muted_participant_ids", arr)
+        }
+        val json = executeJson(
+            "PATCH",
+            baseUrl,
+            "/api/me/spectator-alerts/groups/$encodedGroupId",
+            token = token,
+            body = payload
+        )
+        return SpectatorAlertGroup.fromJson(json)
+    }
+
+    suspend fun getUpcomingSpectatorAlerts(
+        baseUrl: String,
+        token: String,
+        days: Int = 7
+    ): UpcomingSpectatorAlerts {
+        val clampedDays = days.coerceIn(1, 14)
+        val json = executeJson(
+            "GET",
+            baseUrl,
+            "/api/me/spectator-alerts/upcoming?days=$clampedDays",
+            token = token,
+            body = null
+        )
+        return UpcomingSpectatorAlerts.fromJson(json)
+    }
+
+    suspend fun checkSpectatorAlert(
+        baseUrl: String,
+        token: String,
+        groupId: String,
+        date: String,
+        prayer: PrayerName,
+        participantIds: List<String>
+    ): SpectatorAlertCheckResult {
+        val params = buildList {
+            add("group_id=${URLEncoder.encode(groupId.trim(), StandardCharsets.UTF_8.name())}")
+            add("date=${URLEncoder.encode(date.trim(), StandardCharsets.UTF_8.name())}")
+            add("prayer=${prayer.apiKey}")
+            val cleanedIds = participantIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (cleanedIds.isNotEmpty()) {
+                add(
+                    "participant_ids=${
+                        URLEncoder.encode(cleanedIds.joinToString(","), StandardCharsets.UTF_8.name())
+                    }"
+                )
+            }
+        }
+        val json = executeJson(
+            "GET",
+            baseUrl,
+            "/api/me/spectator-alerts/check?${params.joinToString("&")}",
+            token = token,
+            body = null
+        )
+        return SpectatorAlertCheckResult.fromJson(json)
+    }
+
     /**
      * Quick background check used by PrayerReminderReceiver before firing a notification
      * so prayers logged on another device (e.g., iPad/Web) are silently skipped.

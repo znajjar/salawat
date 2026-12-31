@@ -20,6 +20,10 @@ export {
   type ReminderSettingsCardProps,
 } from './ReminderSettingsCard';
 export {
+  SpectatorAlertsCard,
+  type SpectatorAlertsCardProps,
+} from './SpectatorAlertsCard';
+export {
   SegmentedControl,
   type SegmentedControlProps,
   type SegmentedOption,

@@ -25,6 +25,8 @@ import type {
   PublicConfigResponse,
   PushSubscriptionPayload,
   ReminderSettingsDto,
+  SpectatorAlertGroupDto,
+  SpectatorAlertSettingsResponse,
   TestReminderResponse,
   UpcomingScheduleResponse,
   UpdateGroupRequest,
@@ -32,6 +34,7 @@ import type {
   UpdateMemberRoleRequest,
   UpdateMyLocationRequest,
   UpdateReminderSettingsRequest,
+  UpdateSpectatorGroupAlertRequest,
   UserDto,
   UserLocationResponse,
   UserStreakResponse,
@@ -229,6 +232,34 @@ export class ApiClient {
     return this.request('POST', '/api/me/reminders/test', {
       auth: true,
       body: endpoint ? { endpoint } : {},
+    });
+  }
+
+  getSpectatorAlertSettings(): Promise<SpectatorAlertSettingsResponse> {
+    return this.request('GET', '/api/me/spectator-alerts', { auth: true });
+  }
+
+  updateSpectatorGroupAlert(
+    groupId: string,
+    payload: UpdateSpectatorGroupAlertRequest
+  ): Promise<SpectatorAlertGroupDto> {
+    return this.request(
+      'PATCH',
+      `/api/me/spectator-alerts/groups/${encodeURIComponent(groupId)}`,
+      { auth: true, body: payload }
+    );
+  }
+
+  sendTestSpectatorAlert(params?: {
+    groupId?: string | null;
+    endpoint?: string | null;
+  }): Promise<TestReminderResponse> {
+    const body: { group_id?: string; endpoint?: string } = {};
+    if (params?.groupId) body.group_id = params.groupId;
+    if (params?.endpoint) body.endpoint = params.endpoint;
+    return this.request('POST', '/api/me/spectator-alerts/test', {
+      auth: true,
+      body,
     });
   }
 

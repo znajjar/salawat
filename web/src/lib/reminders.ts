@@ -29,6 +29,34 @@ export function buildReminderNotificationTag(prayerDate: string, prayer: PrayerN
   return `salawat-reminder-${prayerDate}-${prayer}`;
 }
 
+export function formatSpectatorParticipantNames(names: readonly string[]): string {
+  const clean = names.map((n) => n.trim()).filter((n) => n.length > 0);
+  if (clean.length === 0) return 'A participant';
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} & ${clean[1]}`;
+  const others = clean.length - 2;
+  const suffix = others === 1 ? 'other' : 'others';
+  return `${clean[0]}, ${clean[1]} & ${others} ${suffix}`;
+}
+
+export function formatSpectatorAlertTitle(
+  names: readonly string[],
+  prayer: PrayerName
+): string {
+  const clean = names.map((n) => n.trim()).filter((n) => n.length > 0);
+  const verb = clean.length <= 1 ? "hasn't" : "haven't";
+  return `${formatSpectatorParticipantNames(clean)} ${verb} prayed ${PRAYER_LABELS[prayer]}`;
+}
+
+export function buildSpectatorAlertUrl(groupId: string): string {
+  const search = new URLSearchParams();
+  search.set('tab', 'leaderboard');
+  if (groupId.trim()) {
+    search.set('group', groupId.trim());
+  }
+  return `/?${search.toString()}`;
+}
+
 export function buildReminderActionUrl(params: {
   prayerDate?: string | null;
   prayer?: PrayerName | null;
@@ -354,6 +382,10 @@ export async function showLocalBrowserNotification(
   prayerContext?: {
     prayerDate: string;
     prayer: PrayerName;
+  },
+  extraData?: {
+    kind?: string;
+    groupId?: string | null;
   }
 ): Promise<boolean> {
   if (typeof window === 'undefined' || typeof Notification === 'undefined') {
@@ -375,6 +407,8 @@ export async function showLocalBrowserNotification(
         tag,
         data: {
           url,
+          kind: extraData?.kind ?? null,
+          groupId: extraData?.groupId ?? null,
           prayerDate: prayerContext?.prayerDate ?? null,
           prayer: prayerContext?.prayer ?? null,
         },

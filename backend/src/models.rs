@@ -663,6 +663,62 @@ pub struct TestReminderResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpectatorAlertParticipantDto {
+    pub user_id: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub timezone: Option<String>,
+    pub location_configured: bool,
+    pub watched: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpectatorAlertGroupDto {
+    pub group_id: String,
+    pub group_name: String,
+    pub group_timezone: String,
+    pub enabled: bool,
+    pub minutes_before_end: u32,
+    pub participants: Vec<SpectatorAlertParticipantDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpectatorAlertSettingsResponse {
+    pub groups: Vec<SpectatorAlertGroupDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpectatorAlertTargetDto {
+    pub user_id: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpcomingSpectatorAlertWindowDto {
+    pub group_id: String,
+    pub group_name: String,
+    pub prayer_date: String,
+    pub prayer: PrayerName,
+    pub window_start: String,
+    pub window_end: String,
+    pub minutes_before_end: u32,
+    pub timezone: String,
+    pub participants: Vec<SpectatorAlertTargetDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpcomingSpectatorAlertsResponse {
+    pub alerts: Vec<UpcomingSpectatorAlertWindowDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpectatorAlertCheckResponse {
+    pub active: bool,
+    pub group_name: Option<String>,
+    pub unlogged_participants: Vec<SpectatorAlertTargetDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TodayPrayerSlotDto {
     pub prayer: String,
     pub state: String,

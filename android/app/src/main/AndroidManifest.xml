@@ -87,6 +87,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notifications.SpectatorAlertReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".notifications.DailyReminderRefreshReceiver"
             android:exported="false" />
 
